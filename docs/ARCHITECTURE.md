@@ -50,7 +50,9 @@ FoodBridge/
       simulation/           # seeded generator and benchmarks
     alembic/
     tests/
-    requirements.txt        # pinned compatible versions
+    requirements.txt        # pinned runtime dependencies
+    requirements-dev.txt    # pinned tests and lint tools, plus runtime dependencies
+    pyproject.toml          # pytest and Ruff settings
     alembic.ini
   scripts/                  # local setup, seed, benchmark
   .github/workflows/        # CI when implemented
@@ -60,7 +62,7 @@ Use feature modules within these layers when useful. Expo Router groups `(auth)`
 ## Local setup on Windows
 P0.4 verified PowerShell 7.6.9, Git 2.55, Node 24.22.3, npm/npx 11.19.1, Python 3.14.6, Microsoft OpenJDK 17.0.21.1, Android SDK APIs 36 and 37, and ADB 37.0.3. The native MySQL service is `MySQL2610` on port 3306. Backend dependency compatibility and MySQL version and authentication checks belong to P0.6 and P0.7. Check the Android minimum supported version when selecting an Expo SDK for the physical phone.
 
-After P0.6 scaffolding, start the liveness API from the repo root. `/api/v1/health` checks the API process and needs no DB credentials, JWT secret or OTP secret.
+Start the P0.6 liveness API from the repo root. `/api/v1/health` checks the API process and needs no DB credentials, JWT secret or OTP secret. The runtime and development dependencies were verified on Windows with CPython 3.14.6.
 ```powershell
 cd backend
 py -3.14 -m venv .venv

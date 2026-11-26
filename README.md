@@ -26,3 +26,30 @@ npm run lint
 ```
 
 Future integrations that need native code outside Expo Go will use a custom Android development build on the physical phone. The initial Expo Go launch only needs Node.js, npm and the phone. See the [technical architecture](docs/ARCHITECTURE.md) for the planned backend and native workflows.
+
+## Run the backend on Windows
+
+From the repository root in PowerShell, verify the Python version, create an isolated environment, and start FastAPI. This setup was tested on CPython 3.14.6. The venv executable can be used directly from PowerShell.
+
+```powershell
+cd backend
+py -3.14 --version
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+In a second PowerShell window, run the liveness check. Expect HTTP 200 and `{"status":"ok"}`. The health endpoint works without MySQL connectivity, a `.env` file, DB credentials, or JWT and OTP secrets.
+
+```powershell
+curl.exe -i http://127.0.0.1:8000/api/v1/health
+```
+
+Run the backend checks from `backend/`.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe -m ruff format --check .
+```
