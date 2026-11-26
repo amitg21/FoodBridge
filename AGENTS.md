@@ -14,8 +14,8 @@ Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before chang
 
 ## Non-negotiable scope
 - Roles: donor, recipient, collector (later), administrator. Organization-based permissions and verification; self-registration never grants administrator or verified status.
-- MVP: donation listings, recipient requirements, eligibility checks, weighted greedy allocation with quantity reservations, cancellation/rematching, in-app OTP handover, confirmed impact.
-- Later: maps, routing, collection partner workflow, push notifications, isolated synthetic scenarios, baseline and min-cost max-flow benchmarks.
+- MVP: donation listings, recipient requirements, eligibility checks, weighted greedy allocation with quantity reservations, cancellation/rematching, in-app OTP handover, confirmed impact, and a FastAPI/MySQL notification inbox with read/unread controls before Gate 4.
+- Later: maps, routing, collection partner workflow, optional Expo Push in Phase 6, isolated synthetic scenarios, baseline and min-cost max-flow benchmarks.
 - Excluded: event surplus prediction, event datasets, QR verification, SMS OTP, paid-service requirements, unnecessary ML, microservices, payments and public donor home addresses.
 - Use synthetic data and simulated handovers throughout development. Real operation requires verified organizations, authorized adult collection partners, food-handling procedures and separate operational/legal review. Do not claim automated food safety certification.
 
@@ -29,8 +29,10 @@ Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before chang
 
 ## Engineering conventions
 - Use `/api/v1` routes, JSON, UTC ISO-8601 timestamps, integer servings and consistent errors as defined in API.md. Server time is authoritative.
+- Keep `/api/v1/health` independent of DB credentials and JWT/OTP secrets. Require DB credentials and add `/api/v1/ready` in P0.7, require JWT secrets when Phase 1 auth is introduced, and require OTP secrets when Phase 4 handover verification is introduced. Optional integrations stay disabled unless explicitly enabled and configured.
 - Enforce access control on each resource/action, not only UI visibility. Passwords use Argon2id; tokens are short-lived with revocable refresh sessions. In-app OTP is for handover, not login; use secure random codes, keyed digest, expiry, attempt limit and atomic consumption.
 - Prevent overselling supply and demand with MySQL transactions, row locks in stable order, unique constraints and idempotency. Use migrations, not schema auto-creation in production. Test concurrency against MySQL, not solely SQLite.
+- Create `locations` in P1.1 and reuse it in Phase 2. Accept offers under lock against their existing supply and demand reservations and current eligibility, including offers that reserve the entire available donation balance. Acceptance leaves the reserved quantities unchanged.
 - Use parameterized ORM queries, validated inputs, bounded pagination and request sizes. Avoid logging secrets or exact pickup coordinates. Only assigned participants may view precise pickup details.
 - Provide loading, empty, error and offline states; cached data is read-only. All acceptance, reservations and OTP operations require server connectivity. Accessibility: contrast, labels, readable sizes and touch targets.
 - Keep dependencies minimal; pin compatible versions and commit lockfiles. No real API keys in mobile source. Route API keys live on backend.

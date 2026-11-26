@@ -1,6 +1,6 @@
 # FoodBridge — REST API contract
 
-Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access token on protected endpoints. All request/response models typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope every list to authorized organization or assigned resource. Public health endpoint contains no sensitive config. Endpoints below planned, not yet implemented.
+Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access token on protected endpoints. All request/response models typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope lists to the authorized user, organization or assigned resource as applicable. Health and readiness responses expose no sensitive configuration. Endpoints below planned, not yet implemented.
 
 ## Error and retry conventions
 ```json
@@ -11,8 +11,8 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 ## Endpoints
 | Method and path | Role / behavior |
 |---|---|
-| GET /health | public; liveness 200, no secrets |
-| GET /ready | public or local; DB check 200/503, no config details |
+| GET /health | P0.6 public liveness. Returns 200 while the API is running, independent of DB connectivity and DB, JWT or OTP credentials. |
+| GET /ready | P0.7 readiness. Checks MySQL using configured DB credentials and any other required runtime dependencies. Returns 200 when ready or 503 when a required dependency is unavailable. Optional integrations do not affect readiness. |
 | POST /auth/register | public; donor/recipient only, pending verification |
 | POST /auth/login | public; access + refresh token |
 | POST /auth/refresh | refresh token rotation |
@@ -34,7 +34,7 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 | POST /matching/run | admin or owner donor for own donation; trigger bounded job, recheck transactions |
 | GET /allocations | donor/recipient own, collector assigned, admin; state filter |
 | GET /allocations/{id} | scoped detail; precise pickup visible only after acceptance/assignment |
-| POST /allocations/{id}/accept | recipient; OFFERED -> ACCEPTED |
+| POST /allocations/{id}/accept | authorized recipient. Validates the existing reservation and current eligibility under lock, then transitions `OFFERED` to `ACCEPTED` without changing quantity counters. |
 | POST /allocations/{id}/reject | recipient; OFFERED -> REJECTED |
 | POST /allocations/{id}/cancel | authorized donor/recipient; pre-pickup release |
 | POST /allocations/{id}/otp/generate | designated issuer; purpose DIRECT/PICKUP/DELIVERY; limited reissue |
@@ -45,10 +45,11 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 | POST /collections/tasks/{id}/accept | assigned collector; accept task |
 | POST /collections/tasks/{id}/exception | participant/admin; report problem, retain reservation post-pickup |
 | GET /collections/tasks/{id}/route | assigned collector/admin; approximate vs road estimate indicated |
-| GET /notifications | own inbox |
-| POST /notifications/{id}/read | owner; idempotent |
-| POST /devices | authenticated; register own push token |
-| DELETE /devices/{id} | owner; revoke |
+| GET /notifications | P4.6 authenticated user's own paginated inbox, newest first by `created_at` and then `id`, both descending. |
+| POST /notifications/{id}/read | P4.6 owner only. Set `read_at` on first transition to read and return the updated notification with 200. Repeat requests preserve the existing timestamp. |
+| POST /notifications/{id}/unread | P4.6 owner only. Clear `read_at` and return the updated notification with 200. Repeat requests leave it unread. |
+| POST /devices | Phase 6 optional Expo Push. Authenticated user registers their own push token. |
+| DELETE /devices/{id} | Phase 6 owner revokes their push token. |
 | GET /analytics/impact | role-scoped confirmed counts |
 | POST /simulations | admin; bounded synthetic configuration only |
 | GET /simulations/{id}/results | admin; explicitly synthetic results |
@@ -65,6 +66,10 @@ Response: `id`, submitted public fields, `donor_org_id`, `lifecycle`, `reserved_
 POST `/requests` fields: `location_id`, `requested_servings`, `capacity_servings`, `urgency`, `accepted_categories`, `supported_storage`, `excluded_allergens`, `availability_start`, `availability_end`, `max_distance_km`. Response adds id, recipient_org_id, lifecycle and balance fields.
 
 Allocation response fields: `id`, `donation_id`, `request_id`, `allocated_servings`, `state`, `score`, `score_breakdown`, `algorithm_version`, `offer_expires_at`, `distance_kind` (STRAIGHT_LINE or ROAD), `distance_km` nullable, `created_at`, `completed_at` nullable. Before acceptance no precise pickup address/coordinates. Do not return OTP digest or private safety/admin notes.
+
+Acceptance requires the authorized recipient, an unexpired offer, current eligibility and the offer's existing reservation on both resources. A fully reserved donation can show `available_servings: 0` and still accept the offer. A state, eligibility or reservation conflict returns 409. Idempotent retries do not reserve or count servings again.
+
+Notification responses include `id`, `title`, `message`, `resource_type`, `resource_id`, `created_at` and nullable `read_at`. A null `read_at` means unread. Offers notify the recipient side, acceptance notifies the donor side, and cancellation, expiry and completion notify both sides. Create rows only for active users on the relevant side who are authorized to view the allocation. Rows are visible after the allocation transaction commits. Read/unread updates to missing or other users' notifications return 404. Inbox and push payloads omit OTPs and precise pickup details. The inbox works without Expo Push or any external notification service.
 
 OTP generation body: `{"purpose":"DIRECT"}`. Response: `{"code":"012345","expires_at":"<UTC>","purpose":"DIRECT"}` example only. Verify body: `{"purpose":"DIRECT","code":"012345"}`. Code is string (leading zeros preserved). Success response includes allocation state and completion timestamp (or IN_TRANSIT for pickup). Never put OTP in logs, notifications or query parameters. Direct: donor issues, recipient verifies. Collector: donor issues PICKUP, collector verifies; recipient issues DELIVERY, collector verifies. OTP confirms handover, not safety.
 

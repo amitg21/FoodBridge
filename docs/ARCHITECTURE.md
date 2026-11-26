@@ -4,7 +4,7 @@
 ```mermaid
 flowchart TD
   M[Expo mobile app] <-->|REST JSON| A[FastAPI modular monolith]
-  A --> S[Domain services: auth, donations, requests, allocations, OTP]
+  A --> S[Domain services: auth, donations, requests, allocations, OTP, inbox]
   S --> R[SQLAlchemy repositories and transactions]
   R --> D[(Native MySQL)]
   S --> E[Pure eligibility and allocation engine]
@@ -60,16 +60,16 @@ Use feature modules within these layers when useful. Expo Router groups `(auth)`
 ## Local setup on Windows
 Reported installed: Git 2.55, Node 24.22.3, npm/npx 11.19.1, Python 3.14.6 via `py`, JDK 17, Android SDK API 36 and 37/build tools 36.0.0, ADB, VS Code, MySQL service MySQL2610 port 3306. Actual Python/Expo/MySQL dependency compatibility, DB authentication and phone testing remain to be verified. Use current official framework setup guides and pin versions after testing; do not assume installed MySQL folder name equals version. Keep Android 13 device support by checking actual minSdk.
 
-From repo root (commands below are intended after scaffolding, not an assertion that files exist):
+After P0.6 scaffolding, start the liveness API from the repo root. `/api/v1/health` checks the API process and needs no DB credentials, JWT secret or OTP secret.
 ```powershell
-Copy-Item .env.example .env
 cd backend
-py -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m alembic upgrade head
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
-Backend settings should load root `.env` using a deterministic path and prefer explicit environment overrides. Use separate `foodbridge_test` credentials/config for test runs; test database must never point to the live/local dev DB. Provision DB and restricted user through local MySQL administration; database password is set privately. Use SQLAlchemy URL.create to handle special characters safely. MySQL should listen locally, not be exposed to the phone or Internet.
+In P0.7, copy `.env.example` to the root `.env` and supply DB credentials for development and tests. Backend settings load the root `.env` by a deterministic path and prefer explicit environment overrides. Provision separate restricted accounts and databases through local MySQL administration, set passwords privately and use SQLAlchemy `URL.create` to handle special characters. Run `python -m alembic upgrade head` from `backend/` with the project venv and explicit test database settings for the migration smoke test. Test runs must never fall back to the dev database. Keep MySQL local to the laptop.
+
+P0.7 adds `/api/v1/ready` to check required runtime dependencies, starting with the MySQL connection. It returns 200 when ready and 503 when a required dependency is unavailable. Liveness remains available during a DB outage. Require `JWT_SECRET` when Phase 1 auth is introduced and `OTP_HMAC_SECRET` when Phase 4 handover verification is introduced. Optional routing, remote push and simulation stay disabled unless explicitly enabled and configured.
 
 Second terminal, after scaffolding:
 ```powershell
@@ -82,9 +82,9 @@ Select compatible Expo SDK and package versions using official Expo docs; `npm c
 ## Domain flow and transactions
 1. Verified donor creates listing and verified recipient creates active request. Server checks input and deadlines.
 2. Matching service loads candidates and calls pure eligibility/scoring engine. Proposed offers are advisory until transaction locks rows and rechecks all conditions.
-3. Persist `OFFERED` allocations reserving both quantities; expire offers promptly. Acceptance changes state only, no second subtraction.
+3. Persist `OFFERED` allocations and reserve both quantities in the same transaction. Expire offers promptly. Under the same lock order, acceptance checks the existing supply and demand reservation and current eligibility, then changes the allocation state without changing quantity counters. Zero unreserved servings are valid for an already reserved offer.
 4. Direct flow: `OFFERED -> ACCEPTED -> COMPLETED` with donor-issued OTP entered by recipient. Collector flow (later): `ACCEPTED -> PICKUP_ASSIGNED -> IN_TRANSIT -> COMPLETED` with two separate confirmations. Rejection/cancellation/expiry only before pickup release balances; after pickup set `EXCEPTION` for manual review and retain reservation.
-5. Completion atomically moves quantities from reserved to completed; append status and audit records. No duplicate impact. Notifications written after/within transaction using durable outbox or DB inbox, dispatch external push only after commit.
+5. Completion atomically moves quantities from reserved to completed and appends status and audit records. In P4.6, the FastAPI/MySQL inbox persists deduplicated offer, acceptance, cancellation, expiry and completion notifications in the same transaction as the corresponding allocation change. FastAPI serves each user's inbox and read/unread updates. In Phase 6, optional Expo Push dispatch runs only after commit.
 6. Overall donation and request status derived from quantities and open/closed/deadline state, not a single allocation status. Partial completion is normal.
 
 ## Failure handling
@@ -93,7 +93,7 @@ Select compatible Expo SDK and package versions using official Expo docs; `npm c
 - Offline: read-only cache, no pending offline writes for reservation/OTP. Clearly show stale data.
 - Routes/maps/push: timeout, cache, fall back to list and approximate distance. No invented road ETA. The core flow remains available.
 - Expiry: request-time validation plus periodic sweep with safe idempotency. Local dev can run one worker/process; avoid duplicate jobs if scaled. Use UTC and injected clock for tests.
-- Privacy: structured logs with IDs, no OTP, tokens, passwords or precise coordinates. Exclude addresses from offer/notification payload until assigned.
+- Privacy: structured logs with IDs, no OTP, tokens, passwords or precise coordinates. Offer details reveal pickup information only after acceptance or assignment to authorized participants. Inbox and push payloads exclude OTPs and precise pickup details.
 
 ## Test and release design
 Unit: eligibility/score/allocation/state machine/OTP. Integration: real separate MySQL DB migrations, transactions, concurrent accept/offer and idempotency. API: auth/role/ownership/validation. Mobile: typecheck, form and navigation tests plus manual physical phone smoke. External APIs mocked in CI. Benchmarks isolated, seed and runtime environment recorded. GitHub Actions and optional deployment containers later; no local virtualization prerequisite. APK and README after complete demo. Never claim real deployment readiness without independent safety/privacy/operational review.

@@ -13,14 +13,17 @@ Status: proposed implementation baseline based on prior user decisions; record a
 | ADR-07 | In-app OTP only | Easier than QR, no SMS cost; secure expiring single-use code per handover, separate pickup/delivery if collector added |
 | ADR-08 | No event surplus prediction | Explicit user exclusion; event organizers can still post actual surplus |
 | ADR-09 | Eligibility before score, greedy MVP, graph simulation V3 | Deliver functional transaction first; advanced optimizer benchmarked, not promised optimal logistics |
-| ADR-10 | Reserve on offer, acceptance no extra subtraction | Prevent double assignment and demand overbooking; expiry and cancellation release once |
+| ADR-10 | Reserve on offer and validate the existing reservation on acceptance | Acceptance checks current eligibility under lock and keeps the counters unchanged even when zero servings remain unreserved. Expiry and cancellation release eligible reservations once. |
 | ADR-11 | Direct pickup in MVP, collector later | Reduces roles and dependencies for first working release; post-pickup exceptions need human review |
-| ADR-12 | Optional maps/routing/push | Accessible integrations improve usability, but list + straight-line score + inbox remain core fallbacks |
+| ADR-12 | Optional maps, routing and Phase 6 Expo Push | The list, straight-line score and MVP inbox work with optional integrations disabled. Enable integrations only with explicit configuration. |
 | ADR-13 | Separate simulation/test persistence | Reproducible, no real notifications or production mutations |
 | ADR-14 | Short-lived JWT + rotated refresh, Argon2id | Server authorization and revocable refresh; avoid external identity vendor |
 | ADR-15 | Exact coordinates private | Only authorized assigned participants; no public personal addresses or continuous tracking |
 | ADR-16 | One active request per org/location; integer servings | Simplifies capacity accounting and graph assumptions; shared capacity across locations is future work |
 | ADR-17 | Local development before optional cloud | No paid services required; no production readiness or real food safety certification claims |
+| ADR-18 | FastAPI/MySQL notification inbox before Gate 4 | P4.6 adds offer, acceptance, cancellation, expiry and completion events with read/unread controls. Inbox events commit with allocation changes. Expo Push is optional in Phase 6. |
+| ADR-19 | Create `locations` in P1.1 | Phase 2 donations and requests reference the existing table. |
+| ADR-20 | Validate configuration when each capability is introduced | P0.6 liveness is independent of credentials. P0.7 readiness checks MySQL and other required dependencies using dedicated credentials. Phase 1 auth requires a JWT secret and Phase 4 handover verification requires a separate OTP HMAC secret. |
 
 ## Initial configuration assumptions (adjustable, not validated)
 - 30/30/25/15 score weights; configurable, versioned.
