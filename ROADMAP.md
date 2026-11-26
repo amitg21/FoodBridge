@@ -1,0 +1,98 @@
+# FoodBridge — development roadmap
+
+## How to use
+Work through one task ID at a time with Codex. A phase is complete only after its gate passes. Suggested schedule: 6–8 weeks part-time, not a deadline. Prefer a complete MVP over partial advanced features. Checkboxes reflect the user's reported setup at kit creation, not independently executed tests.
+
+## Phase 0 — Foundation (week 1)
+- [x] P0.1 Install Git, VS Code, Node/npm/npx, Python/pip, Java 17 and Android SDK/ADB. Verify JAVA_HOME and ANDROID_HOME. User supplied successful command outputs.
+- [x] P0.2 Configure native MySQL; service running and port 3306 reachable. Authentication and server compatibility still untested.
+- [x] P0.3 Create and clone FoodBridge GitHub repository; verify clean main and origin.
+- [ ] P0.4 Add this starter kit and review docs; create develop branch if desired. Gate: 10 files installed without overwriting existing README; no secrets committed.
+- [ ] P0.5 Scaffold Expo TypeScript/Expo Router app in `mobile/`; add theme and a welcome screen. Select compatible SDK/Expo Go versions; commit lockfile. Gate: TypeScript check passes and app starts on physical Android 13.
+- [ ] P0.6 Scaffold FastAPI in `backend/`, create `.venv` with `py -m venv .venv`, pin dependencies, add `/api/v1/health` and pytest. Gate: health returns 200 and tests pass; document Python version actually used.
+- [ ] P0.7 Configure MySQL through dedicated local DB/account; verify server version, charset, authentication, SQLAlchemy and Alembic. Root used only for initial provisioning; use a separate test database. Gate: migration upgrade on empty test database succeeds; readiness check passes.
+- [ ] P0.8 Set up mobile API client and native local development instructions. Gate: physical phone fetches health endpoint over trusted local Wi-Fi or USB `adb reverse`; no credentials or MySQL port exposed. Record the manual test.
+- [ ] P0.9 Add basic lint/type/test scripts and update README with reproducible Windows instructions. Gate: documented commands work and secrets ignored.
+
+**Gate 0:** Phone app launches, backend and DB are reachable, initial tests pass. Stop here before auth. Docker/WSL/emulator are not prerequisites.
+
+## Phase 1 — Identity and authorization (week 1–2)
+- [ ] P1.1 Migrate user, org, membership, location, refresh session, audit tables; enforce unique normalized email and role rules.
+- [ ] P1.2 Register/login/refresh/logout/me; Argon2id, signed expiring access tokens and rotated hashed refresh tokens; reject invalid/disabled accounts.
+- [ ] P1.3 Create organization profile and admin verification; seed a synthetic admin through documented local CLI, not public registration. Enforce organization and role guards in API.
+- [ ] P1.4 Mobile auth routes, registration, secure token storage, session restoration and logout; show pending verification status.
+- [ ] P1.5 Test role escalation, cross-org access, expiry, invalid tokens, revoked sessions and organization verification.
+
+**Gate 1:** A synthetic donor and recipient sign in; admin approves them; unverified and unauthorized actions return appropriate errors.
+
+## Phase 2 — Supply and demand (week 2)
+- [ ] P2.1 Add donation/food handling and demand tables, validations and audit events. Use integer servings, UTC deadlines and location records.
+- [ ] P2.2 Donation create/list/detail/edit/cancel with eligibility metadata. Disallow quantity or safety edits after reservations unless explicitly cancelled via workflow.
+- [ ] P2.3 Recipient requests: demand, urgency, categories, storage, allergen constraints, collection capacity and availability.
+- [ ] P2.4 Mobile forms, dashboards, history, loading/empty/error states; exact pickup location visible only to authorized assigned participants.
+- [ ] P2.5 Expiry sweep plus request-time expiry checks; no listing eligible past deadline. Test invalid, expired, cross-org and duplicate requests.
+
+**Gate 2:** Verified synthetic organizations create and manage valid listings/requests; no matching or external maps needed yet.
+
+## Phase 3 — Matching and rematching (week 3)
+- [ ] P3.1 Implement pure eligibility filter + deterministic Haversine and scoring; unit tests for each rejection reason and tie-break.
+- [ ] P3.2 Implement greedy single-donation split across requests; respect demand and capacity. Return proposed offers and explain score components.
+- [ ] P3.3 Persist offers and reserve quantities atomically under locks; use idempotency, expiry and consistent transaction order. Test concurrent creation and acceptance against MySQL.
+- [ ] P3.4 Recipient offer list and accept/reject/cancel flows; release uncollected reserved quantities and rematch after commit. Bound retry loops and exclude previously rejected recipients for that donation.
+- [ ] P3.5 Add donor allocation details and recipient offer screen, showing only authorized details. Add expiry worker/sweep and tests for split, no match, double acceptance and cancellation.
+
+**Gate 3:** 150 synthetic servings can be split across multiple eligible requests; supply/demand never oversubscribed; cancellation yields a fresh eligible offer when possible.
+
+## Phase 4 — Handover and MVP release (week 4)
+- [ ] P4.1 Implement guarded allocation state machine and status history. Direct recipient pickup for MVP; no collector dependency.
+- [ ] P4.2 Create in-app OTP issue/verify with secure random six digits, HMAC digest, short expiry, attempts, role separation and atomic completion. No SMS or QR. Reissue invalidates prior code without bypassing rate limits.
+- [ ] P4.3 Mobile handover screens; donor displays OTP and recipient enters it; handle expired/wrong/locked code and duplicate network retries.
+- [ ] P4.4 Confirmed impact counters from completed allocations only; synthetic records clearly marked. Add authorization, replay and completion-idempotency tests.
+- [ ] P4.5 Manual Android end-to-end smoke test and regression tests. Document limitations and tag an MVP milestone after user review.
+
+**Gate 4 (MVP):** A simulated donor-to-recipient transaction completes through OTP on the phone and counts exactly once. Works without maps, push service or real organizations.
+
+## Phase 5 — Collection logistics (week 5)
+- [ ] P5.1 Add optional location permission/manual coordinates, interactive map with suitable licensed tile provider, attribution and list fallback.
+- [ ] P5.2 Add backend routing adapter, timeouts, cache, quotas, mocked tests and approximate Haversine fallback clearly labeled (not road travel time).
+- [ ] P5.3 Add authorized adult collector role, admin assignment to accepted allocation and collection task lifecycle. Verify collector cannot browse private addresses.
+- [ ] P5.4 Separate pickup and delivery OTPs; donor issues pickup code for collector; recipient issues delivery code for collector. Pickup does not complete donation. Post-pickup cancellation/expiry goes to admin exception review, not automatic rematching.
+- [ ] P5.5 Implement route ordering for multiple assigned stops (nearest-neighbor baseline; enforce pickup before delivery and explicit time/capacity constraints). Distinguish unverified estimates from feasible routes. No claim of globally optimal routes.
+- [ ] P5.6 Test Android development build, denial of location permission, routing outage, incomplete route and double assignment.
+
+**Gate 5:** Simulated collector flow works; optional integrations fail gracefully and direct handover still works.
+
+## Phase 6 — Notifications (week 5–6)
+- [ ] P6.1 Persist in-app notifications on committed state changes with deduplication; inbox and mark-as-read.
+- [ ] P6.2 Add optional Expo push token registration/revocation, permission prompt, backend dispatch after commit, retry and invalid-token handling. No exact address or OTP in push payloads.
+- [ ] P6.3 Test notifications on physical Android development build; disabled push leaves inbox working.
+
+**Gate 6:** Offer/cancellation/status notifications reliably appear in inbox; push is optional and test failures do not affect core transactions.
+
+## Phase 7 — Simulation and algorithm benchmarking (week 6–7)
+- [ ] P7.1 Seed deterministic fictional scenarios with supply, demand, constraints, coordinates, deadlines and capacity; no external data. Separate test/simulation DB or in-memory runs.
+- [ ] P7.2 Implement first-come-first-served and nearest-recipient baselines with same eligibility and capacities.
+- [ ] P7.3 Add min-cost max-flow solver for a batch of divisible servings; validate against small exact fixtures and invariants. Keep greedy live default until verified.
+- [ ] P7.4 Benchmark all four algorithms using identical scenario snapshots and several fixed seeds; report allocation rate, demand fulfillment, weighted distance proxy and runtime with environment/seed.
+- [ ] P7.5 Add admin simulation results screen; ensure live tables, addresses, OTPs and real push dispatch are untouched.
+
+**Gate 7:** Re-running same seed gives same input and deterministic allocation (runtime varies). No fabricated performance claims; results explicitly synthetic.
+
+## Phase 8 — Analytics and polish (week 7)
+- [ ] P8.1 Add role-scoped impact dashboard, completed servings/allocations, cancellation/expiry, demand fulfillment and allocation rate with clear denominators.
+- [ ] P8.2 Improve accessible labels, keyboard behavior, touch targets, error messages, offline read-only caching and optional Hindi localization if time permits.
+- [ ] P8.3 Demo story: fictional 200-serving donation, multi-recipient split, cancellation, rematch, OTP completion, benchmark chart.
+
+**Gate 8:** UI clear on physical Android 13, analytics match DB fixtures, demo can be reset safely.
+
+## Phase 9 — Release and portfolio (week 8)
+- [ ] P9.1 Review security, privacy, migrations, transaction invariants, secrets, dependency risks and regression tests.
+- [ ] P9.2 CI: backend lint/tests (including separate MySQL integration environment), mobile type/lint checks; document exact commands. Optional Docker/remote hosting only if useful and explicitly approved.
+- [ ] P9.3 Build installable Android demo APK locally or via approved EAS build; document signing and versioning; test on phone. Do not commit credentials or signing keys.
+- [ ] P9.4 Update README, screenshots, architecture, setup steps, measured benchmark report, limitations and demo video. Do not claim real impact based on simulation.
+- [ ] P9.5 Review stable release, tag and merge only with user approval. Public repository or cloud release is optional.
+
+**Gate 9:** Reproducible synthetic demonstration, documented test results, installable APK, no secrets or real personal data; real-world pilot remains a separate decision.
+
+## Reusable Codex task prompt
+Read AGENTS.md, ROADMAP.md and relevant docs. Implement only task <ID>. Inspect current code and branch first. State a short plan and acceptance criteria. Make minimal changes, add tests, run available checks, update docs, and mark the task complete only when verified. Report changed files, actual results, blockers and next suggested task. Do not proceed automatically, push, merge, install system software or change architecture without approval.
