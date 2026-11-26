@@ -5,7 +5,7 @@ Status: proposed implementation baseline based on prior user decisions; record a
 | ID | Decision | Rationale / consequence |
 |---|---|---|
 | ADR-01 | FoodBridge working name; Android-first mobile app | Accessible on physical phone; iOS later, name/trademark availability not verified |
-| ADR-02 | React Native + Expo + TypeScript, Expo Router | One mobile codebase; development build when native features require it; pin tested SDK |
+| ADR-02 | React Native + Expo + TypeScript, Expo Router | Use SDK 58 with Expo Go for initial physical Android 13 testing. Use custom Android development builds when native integrations require their own runtime. |
 | ADR-03 | Python FastAPI modular monolith | Simpler APIs, tests and optimization integration; no forced C++/microservices |
 | ADR-04 | Native MySQL, SQLAlchemy, Alembic | Relational integrity, SQL interview depth; verify actual server version and driver support |
 | ADR-05 | Windows native, no local Docker/WSL/emulator | User keeps virtualization disabled; physical Android 13, backend venv, MySQL service. Docker optional later for remote deployment only |

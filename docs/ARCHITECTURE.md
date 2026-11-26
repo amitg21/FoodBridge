@@ -58,7 +58,7 @@ FoodBridge/
 Use feature modules within these layers when useful. Expo Router groups `(auth)`, `(donor)`, `(recipient)`, `(collector)`, `(admin)` are navigation conventions, not authorization boundaries. Backend protects each endpoint.
 
 ## Local setup on Windows
-Reported installed: Git 2.55, Node 24.22.3, npm/npx 11.19.1, Python 3.14.6 via `py`, JDK 17, Android SDK API 36 and 37/build tools 36.0.0, ADB, VS Code, MySQL service MySQL2610 port 3306. Actual Python/Expo/MySQL dependency compatibility, DB authentication and phone testing remain to be verified. Use current official framework setup guides and pin versions after testing; do not assume installed MySQL folder name equals version. Keep Android 13 device support by checking actual minSdk.
+P0.4 verified PowerShell 7.6.9, Git 2.55, Node 24.22.3, npm/npx 11.19.1, Python 3.14.6, Microsoft OpenJDK 17.0.21.1, Android SDK APIs 36 and 37, and ADB 37.0.3. The native MySQL service is `MySQL2610` on port 3306. Backend dependency compatibility and MySQL version and authentication checks belong to P0.6 and P0.7. Check the Android minimum supported version when selecting an Expo SDK for the physical phone.
 
 After P0.6 scaffolding, start the liveness API from the repo root. `/api/v1/health` checks the API process and needs no DB credentials, JWT secret or OTP secret.
 ```powershell
@@ -71,13 +71,15 @@ In P0.7, copy `.env.example` to the root `.env` and supply DB credentials for de
 
 P0.7 adds `/api/v1/ready` to check required runtime dependencies, starting with the MySQL connection. It returns 200 when ready and 503 when a required dependency is unavailable. Liveness remains available during a DB outage. Require `JWT_SECRET` when Phase 1 auth is introduced and `OTP_HMAC_SECRET` when Phase 4 handover verification is introduced. Optional routing, remote push and simulation stay disabled unless explicitly enabled and configured.
 
-Second terminal, after scaffolding:
+From the repository root, start the mobile app in PowerShell:
 ```powershell
 cd mobile
 npm ci
-npx expo start
+npm start
 ```
-Select compatible Expo SDK and package versions using official Expo docs; `npm ci` is for a committed lockfile. For physical phone testing, use Expo Go initially on trusted Wi-Fi if SDK supports it. For backend connectivity, prefer USB `adb reverse tcp:8000 tcp:8000` and `http://127.0.0.1:8000` when supported by the app; otherwise use the laptop's LAN IPv4 and bind Uvicorn to `0.0.0.0` on a trusted private network only, with scoped firewall permissions. Do not disable firewall or expose port 3306. Set `EXPO_PUBLIC_API_BASE_URL` in `mobile/.env.local`; it is a public URL, never a secret. Android cleartext HTTP may require development-only configuration; use HTTPS for deployed builds. Test actual device communication rather than assuming localhost on phone refers to laptop. Use Expo development builds for native libraries/push if required, with compatible JDK/SDK and physical device. No global Expo CLI required.
+Initial mobile testing uses Expo Go for SDK 58 on the physical Android 13 phone over trusted Wi-Fi. Follow the [README launch instructions](../README.md). Custom Android development builds on the same phone are the future path for native integrations that require their own native runtime. Use a compatible JDK and Android SDK for those builds.
+
+For P0.8 backend connectivity, prefer USB `adb reverse tcp:8000 tcp:8000` and `http://127.0.0.1:8000` when supported by the app. The Wi-Fi path uses the laptop's LAN IPv4 and Uvicorn bound to `0.0.0.0` on a trusted private network with scoped firewall permissions. Keep port 3306 local. Set the public API URL in `mobile/.env.local` as `EXPO_PUBLIC_API_BASE_URL`. Android cleartext HTTP may require development-only configuration. Use HTTPS for deployed builds. Verify API communication on the physical phone.
 
 ## Domain flow and transactions
 1. Verified donor creates listing and verified recipient creates active request. Server checks input and deadlines.

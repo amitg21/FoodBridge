@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "FoodBridge",
+    "slug": "foodbridge",
+    "version": "0.1.0",
+    "platforms": ["android"],
+    "scheme": "foodbridge",
+    "plugins": ["expo-router"]
+  }
+}
