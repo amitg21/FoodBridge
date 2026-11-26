@@ -29,7 +29,7 @@ Status: proposed implementation baseline based on prior user decisions; record a
 - 30/30/25/15 score weights; configurable, versioned.
 - Offer TTL 10 minutes, subject to actual deadline; OTP 5 minutes, 5 wrong attempts per rolling 15-minute window and 3 issues per window; generation must not reset failed attempts. Exact thresholds may be revised with tests. Token access TTL 15 minutes; refresh TTL 7 days. Rate limits are prototype starting values, not security guarantees.
 - Greedy scoring uses Haversine; route API affects later route suggestions, not scoring unless a new algorithm version is documented.
-- Prefer `main` stable and optional `develop`/feature branches. No automatic push/merge. Existing README preserved.
+- Use `develop` for ongoing development and keep `main` stable. Follow the phase gate, review and approval requirements in [AGENTS.md](../AGENTS.md#branching-and-release-policy). Preserve the existing README.
 
 ## Known local facts and unverified items
 User reported successful Git/Node/npm/npx/Python/pip/Java/Javac/ADB commands, corrected JAVA_HOME, installed SDK 36/37, running MySQL2610 on port 3306, clean cloned Git repository. Physical device connectivity, actual server version/authentication, database migration, compatible Expo SDK and Python package versions, and Android build remain untested. Verify during Phase 0. No code or repository changes are implied by these documents.

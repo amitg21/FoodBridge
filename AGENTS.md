@@ -33,8 +33,13 @@ Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before chang
 - Review `git status` and `git diff`, including the staged diff, to ensure the commit includes only task-related changes. Keep unrelated changes out of the commit.
 - Use descriptive Conventional Commits messages.
 - Never commit credentials, local `.env` files, generated dependencies, virtual environments or sensitive information. Keep the tracked `.env.example` limited to safe defaults and empty secret placeholders.
-- Get the user's approval before pushing, merging branches or creating release tags. Force-pushing or rewriting existing Git history requires explicit user approval.
+- Get explicit user approval before pushing, merging branches, opening pull requests or creating release tags. Force-pushing or rewriting existing Git history requires explicit user approval.
 - After each successful commit, report its hash, message, branch and working tree status.
+
+## Branching and release policy
+- Use `develop` as the primary development branch and continue work there after each phase release. Keep `main` stable and functional.
+- Merge `develop` into `main` only after the phase is complete and its documented gate acceptance criteria pass. Run the full regression suite and complete a code review before the phase merge.
+- Prepare a pull request summary covering implemented features, test results, known limitations and remaining work. Recommend a semantic version tag for each completed phase. Follow the approval requirements above when opening the pull request, merging or creating the tag.
 
 ## Engineering conventions
 - Use `/api/v1` routes, JSON, UTC ISO-8601 timestamps, integer servings and consistent errors as defined in API.md. Server time is authoritative.
