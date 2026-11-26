@@ -27,6 +27,15 @@ Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before chang
 5. Update impacted docs and roadmap checkboxes only when criteria are verified. Report changed files, commands, test results, limitations and suggested next task. Stop at the requested boundary.
 6. Never commit secrets, real addresses, tokens, passwords, signing keys, OTP values or personal data. Do not print them in logs. Never delete existing MySQL data or reset a non-test database. Do not push or merge without user direction.
 
+## Git version control policy
+- Create a focused Git commit after each successfully completed roadmap task. Verify the task's acceptance criteria and run the relevant tests, lint checks and type checks before committing. Leave failed or unverified implementations uncommitted.
+- Update `ROADMAP.md` only when the task is genuinely complete.
+- Review `git status` and `git diff`, including the staged diff, to ensure the commit includes only task-related changes. Keep unrelated changes out of the commit.
+- Use descriptive Conventional Commits messages.
+- Never commit credentials, local `.env` files, generated dependencies, virtual environments or sensitive information. Keep the tracked `.env.example` limited to safe defaults and empty secret placeholders.
+- Get the user's approval before pushing, merging branches or creating release tags. Force-pushing or rewriting existing Git history requires explicit user approval.
+- After each successful commit, report its hash, message, branch and working tree status.
+
 ## Engineering conventions
 - Use `/api/v1` routes, JSON, UTC ISO-8601 timestamps, integer servings and consistent errors as defined in API.md. Server time is authoritative.
 - Keep `/api/v1/health` independent of DB credentials and JWT/OTP secrets. Require DB credentials and add `/api/v1/ready` in P0.7, require JWT secrets when Phase 1 auth is introduced, and require OTP secrets when Phase 4 handover verification is introduced. Optional integrations stay disabled unless explicitly enabled and configured.
