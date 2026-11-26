@@ -3,22 +3,11 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 
+from app.main import app
+
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    for name in (
-        "DB_HOST",
-        "DB_PORT",
-        "DB_NAME",
-        "DB_USER",
-        "DB_PASSWORD",
-        "JWT_SECRET",
-        "OTP_HMAC_SECRET",
-    ):
-        monkeypatch.delenv(name, raising=False)
-
-    from app.main import app
-
+def client() -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
 

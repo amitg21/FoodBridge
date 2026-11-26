@@ -69,7 +69,9 @@ py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
-In P0.7, copy `.env.example` to the root `.env` and supply DB credentials for development and tests. Backend settings load the root `.env` by a deterministic path and prefer explicit environment overrides. Provision separate restricted accounts and databases through local MySQL administration, set passwords privately and use SQLAlchemy `URL.create` to handle special characters. Run `python -m alembic upgrade head` from `backend/` with the project venv and explicit test database settings for the migration smoke test. Test runs must never fall back to the dev database. Keep MySQL local to the laptop.
+For P0.7, follow the [Windows MySQL setup](../README.md#configure-local-mysql-for-p07) for the dedicated runtime, migration and test accounts. Pydantic Settings resolve the root `.env` from the backend source path and prefer process environment overrides. SQLAlchemy uses `URL.create`, pre-ping and bounded pool and connection timeouts. The app builds the engine at startup when configuration is valid, opens database connections on demand and disposes the pool on shutdown. Sessions from `Database.sessions` are scoped with a context manager. Callers own transaction boundaries.
+
+Alembic shares the application's MySQL settings and declarative metadata. The baseline revision records migration history without creating business tables. Use `alembic -x target=test upgrade head` for an explicitly isolated smoke test. The test target validates its configured and authenticated database and account before any writes.
 
 P0.7 adds `/api/v1/ready` to check required runtime dependencies, starting with the MySQL connection. It returns 200 when ready and 503 when a required dependency is unavailable. Liveness remains available during a DB outage. Require `JWT_SECRET` when Phase 1 auth is introduced and `OTP_HMAC_SECRET` when Phase 4 handover verification is introduced. Optional routing, remote push and simulation stay disabled unless explicitly enabled and configured.
 

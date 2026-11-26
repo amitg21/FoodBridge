@@ -1,6 +1,6 @@
 # FoodBridge — REST API contract
 
-Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access token on protected endpoints. All request/response models typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope lists to the authorized user, organization or assigned resource as applicable. Health and readiness responses expose no sensitive configuration. P0.6 implements liveness. The other endpoints below are planned.
+Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access token on protected endpoints. All request/response models typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope lists to the authorized user, organization or assigned resource as applicable. Health and readiness responses expose no sensitive configuration. Liveness and readiness are implemented. The other endpoints below are planned.
 
 ## Error and retry conventions
 ```json
@@ -12,7 +12,7 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 | Method and path | Role / behavior |
 |---|---|
 | GET /health | P0.6 public liveness. Returns HTTP 200 and `{"status":"ok"}` while the API is running, independent of DB connectivity and DB, JWT or OTP credentials. |
-| GET /ready | P0.7 readiness. Checks MySQL using configured DB credentials and any other required runtime dependencies. Returns 200 when ready or 503 when a required dependency is unavailable. Optional integrations do not affect readiness. |
+| GET /ready | P0.7 public readiness. Runs `SELECT 1` through the configured MySQL connection pool. Returns HTTP 200 with `{"status":"ok"}` on success. Missing or invalid DB settings and connection failures return HTTP 503 with `DEPENDENCY_UNAVAILABLE`, an empty `details` array and an opaque request ID. Optional integrations do not affect readiness. |
 | POST /auth/register | public; donor/recipient only, pending verification |
 | POST /auth/login | public; access + refresh token |
 | POST /auth/refresh | refresh token rotation |

@@ -1,4 +1,4 @@
-# Test and lint dependencies resolved on Windows with CPython 3.14.6.
+# Test and lint pins on Windows with CPython 3.14.6. Inherit the runtime and migration pins.
 -r requirements.txt
 
 colorama==0.4.6; sys_platform == "win32"
