@@ -13,7 +13,7 @@ flowchart TD
   A --> X[Admin-only isolated simulation]
   X --> E
 ```
-Mobile never connects to MySQL. Keep routing API keys on the backend. Use one API and DB for core prototype, separate simulation/test environments. No Docker, WSL, hypervisor or local emulator required. No microservices, job broker or C++ extension for MVP.
+Mobile never connects to MySQL. FastAPI uses the local classic MySQL listener at `127.0.0.1:3306`. The verified Windows setup disables X Protocol, so port `33060` has no listener. See the [verified MySQL configuration](../README.md#verified-loopback-only-configuration). Keep routing API keys on the backend. Use one API and DB for core prototype, separate simulation/test environments. No Docker, WSL, hypervisor or local emulator required. No microservices, job broker or C++ extension for MVP.
 
 ## Target tree (scaffold incrementally)
 ```text
