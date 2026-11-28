@@ -58,12 +58,13 @@ Scan Expo's QR code in Expo Go with the USB cable connected. If the scanner cann
 
 ### Trusted private Wi-Fi on Windows
 
-Use this option only if both devices are on the same trusted private network, Windows already permits the API and Metro connections on that network, and MySQL port `3306` is restricted to the laptop. The command below shows whether MySQL listens only on loopback. If you see a wildcard address (`::` or `0.0.0.0`) and haven't verified that your firewall blocks MySQL access from other devices, use USB.
+Use this option only if both devices are on the same trusted private network, Windows already permits the API and Metro connections on that network, and MySQL listens only on loopback. The verified local setup has one MySQL TCP listener at `127.0.0.1:3306`. If either MySQL port shows a non-loopback listener, use USB and review the server binding.
 
 ```powershell
 Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory
 Get-NetIPAddress -AddressFamily IPv4 | Select-Object InterfaceAlias, IPAddress
-Get-NetTCPConnection -LocalPort 3306 -State Listen | Select-Object LocalAddress, LocalPort
+Get-NetTCPConnection -LocalPort 3306,33060 -State Listen -ErrorAction SilentlyContinue |
+    Select-Object LocalAddress, LocalPort
 ```
 
 From the repo root in a PowerShell window, enter the IPv4 address of the trusted private Wi-Fi interface. Uvicorn binds only to that address.
@@ -124,6 +125,19 @@ Run the backend checks from `backend/`.
 ```
 
 ### Configure local MySQL for P0.7
+
+#### Verified loopback-only configuration
+
+The `MySQL2610` service reads `C:\ProgramData\MySQL\MySQL Server 26.10\my.ini`. The local configuration uses these values under the existing `[mysqld]` section.
+
+```ini
+bind-address=127.0.0.1
+mysqlx=OFF
+```
+
+After the service restart, the only MySQL TCP listener was `127.0.0.1:3306`. Port `33060` had no listener. Both dedicated FoodBridge accounts authenticated, both schemas were at Alembic `0001 (head)`, all 17 backend tests passed, and live `/api/v1/health` and `/api/v1/ready` returned HTTP 200. Run the listener check in the [Windows device-testing instructions](#trusted-private-wi-fi-on-windows) to confirm the current bindings. Keep the option file and its backups outside the repository.
+
+#### Provision dedicated local accounts
 
 Use the existing `MySQL2610` service on `127.0.0.1:3306`. Open its MySQL client from PowerShell and enter your admin password at its local prompt.
 
