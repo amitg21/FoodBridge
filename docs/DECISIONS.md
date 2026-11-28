@@ -1,0 +1,43 @@
+# FoodBridge — architectural decision log
+
+Status: proposed implementation baseline based on prior user decisions; record amendments here. Do not treat estimated weights or tech versions as verified until tested.
+
+| ID | Decision | Rationale / consequence |
+|---|---|---|
+| ADR-01 | FoodBridge working name; Android-first mobile app | Accessible on physical phone; iOS later, name/trademark availability not verified |
+| ADR-02 | React Native + Expo + TypeScript, Expo Router | Use SDK 58 with Expo Go for initial physical Android 13 testing. Use custom Android development builds when native integrations require their own runtime. |
+| ADR-03 | Python FastAPI modular monolith | Simpler APIs, tests and optimization integration; no forced C++/microservices |
+| ADR-04 | Native MySQL, SQLAlchemy, Alembic | Relational integrity, SQL interview depth; verify actual server version and driver support |
+| ADR-05 | Windows native, no local Docker/WSL/emulator | User keeps virtualization disabled; physical Android 13, backend venv, MySQL service. Docker optional later for remote deployment only |
+| ADR-06 | Self-registration, approved organizations, synthetic demo | No city/NGO/event dataset dependency; do not assume real organizations or users |
+| ADR-07 | In-app OTP only | Easier than QR, no SMS cost; secure expiring single-use code per handover, separate pickup/delivery if collector added |
+| ADR-08 | No event surplus prediction | Explicit user exclusion; event organizers can still post actual surplus |
+| ADR-09 | Eligibility before score, greedy MVP, graph simulation V3 | Deliver functional transaction first; advanced optimizer benchmarked, not promised optimal logistics |
+| ADR-10 | Reserve on offer and validate the existing reservation on acceptance | Acceptance checks current eligibility under lock and keeps the counters unchanged even when zero servings remain unreserved. Expiry and cancellation release eligible reservations once. |
+| ADR-11 | Direct pickup in MVP, collector later | Reduces roles and dependencies for first working release; post-pickup exceptions need human review |
+| ADR-12 | Optional maps, routing and Phase 6 Expo Push | The list, straight-line score and MVP inbox work with optional integrations disabled. Enable integrations only with explicit configuration. |
+| ADR-13 | Separate simulation/test persistence | Reproducible, no real notifications or production mutations |
+| ADR-14 | Short-lived JWT + rotated refresh, Argon2id | Server authorization and revocable refresh; avoid external identity vendor |
+| ADR-15 | Exact coordinates private | Only authorized assigned participants; no public personal addresses or continuous tracking |
+| ADR-16 | One active request per org/location; integer servings | Simplifies capacity accounting and graph assumptions; shared capacity across locations is future work |
+| ADR-17 | Local development before optional cloud | No paid services required; no production readiness or real food safety certification claims |
+| ADR-18 | FastAPI/MySQL notification inbox before Gate 4 | P4.6 adds offer, acceptance, cancellation, expiry and completion events with read/unread controls. Inbox events commit with allocation changes. Expo Push is optional in Phase 6. |
+| ADR-19 | Create `locations` in P1.1 | Phase 2 donations and requests reference the existing table. |
+| ADR-20 | Validate configuration when each capability is introduced | P0.6 liveness is independent of credentials. P0.7 readiness checks MySQL and other required dependencies using dedicated credentials. Phase 1 auth requires a JWT secret and Phase 4 handover verification requires a separate OTP HMAC secret. |
+
+## Initial configuration assumptions (adjustable, not validated)
+- 30/30/25/15 score weights; configurable, versioned.
+- Offer TTL 10 minutes, subject to actual deadline; OTP 5 minutes, 5 wrong attempts per rolling 15-minute window and 3 issues per window; generation must not reset failed attempts. Exact thresholds may be revised with tests. Token access TTL 15 minutes; refresh TTL 7 days. Rate limits are prototype starting values, not security guarantees.
+- Greedy scoring uses Haversine; route API affects later route suggestions, not scoring unless a new algorithm version is documented.
+- Use `develop` for ongoing development and keep `main` stable. Follow the phase gate, review and approval requirements in [AGENTS.md](../AGENTS.md#branching-and-release-policy). Preserve the existing README.
+
+## Known local facts and unverified items
+User reported successful Git/Node/npm/npx/Python/pip/Java/Javac/ADB commands, corrected JAVA_HOME, installed SDK 36/37, running MySQL2610 on port 3306, clean cloned Git repository. Physical device connectivity, actual server version/authentication, database migration, compatible Expo SDK and Python package versions, and Android build remain untested. Verify during Phase 0. No code or repository changes are implied by these documents.
+
+## Decision amendment template
+- Date / ID / status: proposed, accepted, superseded
+- Context and problem
+- Options considered
+- Decision and rationale
+- Consequences / migration / tests
+- Docs and roadmap tasks affected

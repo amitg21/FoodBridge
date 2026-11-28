@@ -1,0 +1,69 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+credentials.json
+service-account*.json
+*firebase-adminsdk*.json
+
+# Node / Expo / native local artifacts
+node_modules/
+.expo/
+.expo-shared/
+.metro-cache/
+.npm/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/**/build/
+mobile/android/.cxx/
+mobile/ios/Pods/
+mobile/ios/build/
+*.apk
+*.aab
+*.ipa
+# Do not ignore source native directories wholesale; decide generated vs committed
+# native projects during Expo setup. Keep package-lock.json tracked.
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+
+# Build / local data / logs
+build/
+dist/
+coverage/
+*.log
+*.sqlite
+*.sqlite3
+*.db
+*.sql.dump
+*.sql.gz
+local-data/
+uploads/
+benchmark-output/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
