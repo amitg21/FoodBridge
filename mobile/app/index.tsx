@@ -1,6 +1,7 @@
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ConnectionStatusPanel } from '../components/ConnectionStatusPanel';
 import { colors, spacing, typography } from '../constants/theme';
 
 export default function WelcomeScreen() {
@@ -13,6 +14,7 @@ export default function WelcomeScreen() {
             FoodBridge
           </Text>
           <Text style={styles.tagline}>Bridging surplus and need.</Text>
+          {__DEV__ && <ConnectionStatusPanel />}
         </View>
       </ScrollView>
     </SafeAreaView>

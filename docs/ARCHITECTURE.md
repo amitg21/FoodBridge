@@ -83,7 +83,9 @@ npm start
 ```
 Initial mobile testing uses Expo Go for SDK 58 on the physical Android 13 phone over trusted Wi-Fi. Follow the [README launch instructions](../README.md). Custom Android development builds on the same phone are the future path for native integrations that require their own native runtime. Use a compatible JDK and Android SDK for those builds.
 
-For P0.8 backend connectivity, prefer USB `adb reverse tcp:8000 tcp:8000` and `http://127.0.0.1:8000` when supported by the app. The Wi-Fi path uses the laptop's LAN IPv4 and Uvicorn bound to `0.0.0.0` on a trusted private network with scoped firewall permissions. Keep port 3306 local. Set the public API URL in `mobile/.env.local` as `EXPO_PUBLIC_API_BASE_URL`. Android cleartext HTTP may require development-only configuration. Use HTTPS for deployed builds. Verify API communication on the physical phone.
+The mobile Fetch client reads `EXPO_PUBLIC_API_BASE_URL` through Expo and validates JSON responses from `/health` and `/ready`, with a five-second deadline per request. The connection panel appears only in development mode, including Expo Go. Android 10 (API 29) is the minimum supported target and Android 13 is the primary physical test device.
+
+For P0.8, prefer USB `adb reverse` with Uvicorn and Metro bound to loopback. On trusted private Wi-Fi, bind Uvicorn to the laptop's specific Wi-Fi IPv4 address and use existing scoped access. Keep MySQL port 3306 local. The phone needs only the API URL. Read the [Windows launch and device checks](../README.md#test-the-phone-to-backend-connection). Use HTTPS for deployed builds.
 
 ## Domain flow and transactions
 1. Verified donor creates listing and verified recipient creates active request. Server checks input and deadlines.
