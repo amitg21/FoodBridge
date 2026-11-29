@@ -24,6 +24,9 @@ Status: proposed implementation baseline based on prior user decisions; record a
 | ADR-18 | FastAPI/MySQL notification inbox before Gate 4 | P4.6 adds offer, acceptance, cancellation, expiry and completion events with read/unread controls. Inbox events commit with allocation changes. Expo Push is optional in Phase 6. |
 | ADR-19 | Create `locations` in P1.1 | Phase 2 donations and requests reference the existing table. |
 | ADR-20 | Validate configuration when each capability is introduced | P0.6 liveness is independent of credentials. P0.7 readiness checks MySQL and other required dependencies using dedicated credentials. Phase 1 auth requires a JWT secret and Phase 4 handover verification requires a separate OTP HMAC secret. |
+| ADR-21 | Compare normalized emails exactly | Share a P1.2 normalizer that trims and lowercases addresses and preserves dots and plus suffixes. Use `utf8mb4_0900_bin` for the unique email column and the controlled role and status columns. Preserve the schema default collation. |
+| ADR-22 | Allow one successor per refresh session | A unique nullable self-reference permits multiple independent initial sessions and one successor per predecessor. P1.2 owns same-user and atomic rotation checks. |
+| ADR-23 | Add idempotency persistence in P1.3 | Organisation verification is its first caller. P1.1 revision `0002` creates the six identity tables. |
 
 ## Initial configuration assumptions (adjustable, not validated)
 - 30/30/25/15 score weights; configurable, versioned.

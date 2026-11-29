@@ -22,7 +22,7 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 | GET/PATCH /organisations/{id} | own membership/admin, no self-verification |
 | POST /organisations/{id}/verify | admin; approve/reject/suspend with reason |
 | POST /locations | verified own org or onboarding as needed |
-| GET/PATCH /locations/{id} | own/admin authorized; exact pickup for assigned participant via allocation detail only |
+| GET/PATCH /locations/{id} | own organisation or specifically authorized admin; participants see precise pickup only via the relevant allocation detail after acceptance or assignment |
 | POST /donations | verified donor; create listing and safety record |
 | GET /donations | donor own/admin; recipient obtains offers instead of browsing private locations |
 | GET/PATCH /donations/{id} | owner/admin read; owner edit before reservation |

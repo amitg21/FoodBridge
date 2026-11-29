@@ -17,9 +17,9 @@ Work through one task ID at a time with Codex. A phase is complete only after it
 **Gate 0 complete (2026-11-29).** The physical Android 13 app reached FastAPI and reported MySQL readiness over USB. The device outage and recovery checks and the full Phase 0 regression passed. Stop here before auth.
 
 ## Phase 1 — Identity and authorization (week 1–2)
-- [ ] P1.1 Migrate user, org, membership, `locations`, refresh session and audit tables. Create `locations` once for reuse in Phase 2. Enforce unique normalized email and role rules.
+- [x] P1.1 Migrate user, org, membership, `locations`, refresh session and audit tables. Create `locations` once for reuse in Phase 2. Enforce unique normalized email and role rules. Verified on 2026-11-30. The dedicated migration account applied revision `0002` to `foodbridge_dev` and confirmed `0002 (head)`. All 47 backend tests passed, including the upgrade, repeat upgrade, downgrade and re-upgrade cycles in the disposable MySQL test schema, schema comparison, identity constraints, runtime grants, liveness and readiness. Ruff lint and formatting and `pip check` passed.
 - [ ] P1.2 Register/login/refresh/logout/me with Argon2id, signed expiring access tokens and rotated hashed refresh tokens. Require a JWT secret when introducing auth. Reject invalid/disabled accounts.
-- [ ] P1.3 Create organization profile and admin verification; seed a synthetic admin through documented local CLI, not public registration. Enforce organization and role guards in API.
+- [ ] P1.3 Create organization profile and admin verification, including persistence for verification idempotency. Seed a synthetic admin only through the documented local CLI. Enforce organization and role guards in API.
 - [ ] P1.4 Mobile auth routes, registration, secure token storage, session restoration and logout; show pending verification status.
 - [ ] P1.5 Test role escalation, cross-org access, expiry, invalid tokens, revoked sessions and organization verification.
 

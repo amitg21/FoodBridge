@@ -165,12 +165,12 @@ CREATE USER 'foodbridge_migrate'@'127.0.0.1' IDENTIFIED WITH caching_sha2_passwo
 CREATE USER 'foodbridge_test'@'127.0.0.1' IDENTIFIED WITH caching_sha2_password BY RANDOM PASSWORD;
 ```
 
-With `partial_revokes` off (`0`), use the grants below. With it on (`1`), omit the backslash before each underscore in the three `ON` clauses. The runtime account gets data privileges only. The other accounts can also create Alembic's version table within their own schema.
+With `partial_revokes` off (`0`), use the grants below. With it on (`1`), omit the backslash before each underscore in the three `ON` clauses. The runtime account gets data privileges only. Revision `0002` needs `CREATE` and `REFERENCES` for its tables with inline keys and foreign keys. The disposable test schema also needs `DROP` for downgrade verification.
 
 ```sql
 GRANT SELECT, INSERT, UPDATE, DELETE ON `foodbridge\_dev`.* TO 'foodbridge_app'@'127.0.0.1';
-GRANT CREATE, SELECT, INSERT, UPDATE, DELETE ON `foodbridge\_dev`.* TO 'foodbridge_migrate'@'127.0.0.1';
-GRANT CREATE, SELECT, INSERT, UPDATE, DELETE ON `foodbridge\_test`.* TO 'foodbridge_test'@'127.0.0.1';
+GRANT CREATE, REFERENCES, SELECT, INSERT, UPDATE, DELETE ON `foodbridge\_dev`.* TO 'foodbridge_migrate'@'127.0.0.1';
+GRANT CREATE, REFERENCES, DROP, SELECT, INSERT, UPDATE, DELETE ON `foodbridge\_test`.* TO 'foodbridge_test'@'127.0.0.1';
 EXIT;
 ```
 
@@ -183,7 +183,9 @@ notepad.exe .env
 
 Keep the `DB_NAME=foodbridge_dev`, `DB_USER=foodbridge_app`, `TEST_DB_NAME=foodbridge_test`, and `TEST_DB_USER=foodbridge_test` values from the template. Fill `DB_PASSWORD` and `TEST_DB_PASSWORD` with the corresponding generated passwords. Keep `.env` private. To preserve punctuation, enclose values in single quotes and escape any literal single quote or backslash with a backslash. If a password contains `${...}`, set that password through its process environment variable to preserve it literally. Leave JWT and OTP secrets blank for P0.7.
 
-From `backend/`, run the MySQL checks. They query development with read-only SQL and run Alembic only in `foodbridge_test`. Run them first with the newly created empty test schema.
+For an existing P0.7 setup, inspect `SHOW GRANTS` for the three accounts. Grant only the missing privileges on their respective schema scopes. With `partial_revokes=0`, use escaped underscores for exact scope. If an existing scope has a wildcard underscore, add the grants on the escaped scope and revoke the old wildcard grant. Verify runtime has no schema-changing privileges and `SHOW COLLATION WHERE Collation = 'utf8mb4_0900_bin'` returns one row before upgrading.
+
+From `backend/`, run the MySQL checks against the dedicated, disposable `foodbridge_test` schema. They query development with read-only SQL. The migration tests cycle the test schema through `0001`, `0002`, and an empty state. They refuse to clear a schema containing unrelated tables or identity records. Keep the test schema exclusively for these checks and take other processes off it during the run.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
@@ -191,7 +193,7 @@ From `backend/`, run the MySQL checks. They query development with read-only SQL
 .\.venv\Scripts\python.exe -m alembic -x target=test current
 ```
 
-To apply the baseline to the dedicated **development** schema, temporarily provide the migration account in a PowerShell 7 session. Start the API separately with the runtime credentials in `.env`.
+After the test checks pass, use the migration account to upgrade the dedicated **development** schema. Enter the password privately in PowerShell 7. The guard verifies the local host and port, schema, and authenticated account before Alembic runs. Start the API separately with the runtime credentials in `.env`.
 
 ```powershell
 $previousDbUser = $env:DB_USER
@@ -199,12 +201,19 @@ $previousDbPassword = $env:DB_PASSWORD
 try {
     $env:DB_USER = 'foodbridge_migrate'
     $env:DB_PASSWORD = Read-Host 'FoodBridge migration account password' -MaskInput
+    .\.venv\Scripts\python.exe -m alembic current
+    if ($LASTEXITCODE -ne 0) { throw 'Could not verify the development migration target.' }
     .\.venv\Scripts\python.exe -m alembic upgrade head
+    if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed. Follow the migration recovery notes before retrying.' }
+    .\.venv\Scripts\python.exe -m alembic current --check-heads
+    if ($LASTEXITCODE -ne 0) { throw 'Could not verify the development revision.' }
 } finally {
     $env:DB_USER = $previousDbUser
     $env:DB_PASSWORD = $previousDbPassword
 }
 ```
+
+For a P1.1 upgrade, expect `0001` before the upgrade and `0002 (head)` afterward. Use the [migration recovery notes](docs/DATABASE.md#recovering-from-a-partially-applied-migration) if SQL execution fails. Development is forward-only.
 
 Restart Uvicorn after editing `.env`. With valid credentials and MySQL reachable, both commands return HTTP 200 and `{"status":"ok"}`. When MySQL is unavailable or configuration is missing, `/ready` returns a generic 503 and `/health` still returns 200.
 

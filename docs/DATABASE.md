@@ -7,11 +7,11 @@ All tables include `id` UUID PK unless noted; mutable records include `created_a
 
 | Table | Fields and constraints |
 |---|---|
-| users | email_normalized UNIQUE, display_name, password_hash, role DONOR/RECIPIENT/COLLECTOR/ADMIN, is_active, created_at |
-| organisations | name, type DONOR/RECIPIENT, verification_status PENDING/VERIFIED/REJECTED/SUSPENDED, verified_by FK users nullable, verified_at nullable |
+| users | email_normalized VARCHAR(254) UNIQUE, display_name, password_hash, role DONOR/RECIPIENT/COLLECTOR/ADMIN, is_active defaults to true |
+| organisations | name, type DONOR/RECIPIENT, verification_status PENDING/VERIFIED/REJECTED/SUSPENDED defaults to PENDING, verified_by FK users nullable, verified_at nullable |
 | organisation_members | user_id FK users, organisation_id FK organisations, membership_role OWNER/MEMBER, UNIQUE(user_id,organisation_id); one active org per donor/recipient user in MVP enforced by service |
 | locations | organisation_id FK, label, address_private, latitude, longitude; precise fields restricted |
-| refresh_sessions | user_id FK, token_digest UNIQUE, expires_at, revoked_at, rotated_from nullable; no plaintext refresh tokens |
+| refresh_sessions | user_id FK, token_digest BINARY(32) UNIQUE, expires_at, revoked_at nullable, rotated_from nullable unique FK to refresh_sessions |
 | donations | donor_org_id FK, location_id FK, food_name, category, total_servings, reserved_servings DEFAULT 0, completed_servings DEFAULT 0, preparation_at, collection_deadline, lifecycle OPEN/CLOSED/EXPIRED/CANCELLED; optional image reference later |
 | food_safety_records | donation_id UNIQUE FK, storage_requirement, handling_declaration, allergen_codes JSON, allergens_known boolean, donor_attested_at; declarations not certification |
 | food_requests | recipient_org_id FK, location_id FK, requested_servings, capacity_servings, reserved_servings DEFAULT 0, completed_servings DEFAULT 0, urgency LOW/MEDIUM/HIGH, accepted_categories JSON, supported_storage JSON, excluded_allergens JSON, availability_start, availability_end, max_distance_km, lifecycle OPEN/CLOSED/EXPIRED/CANCELLED |
@@ -22,8 +22,8 @@ All tables include `id` UUID PK unless noted; mutable records include `created_a
 | notifications (P4.6) | user_id FK, event_key, title, message, resource_type, resource_id, created_at, read_at nullable; NULL means unread; UNIQUE(user_id,event_key) |
 | device_tokens (Phase 6) | user_id FK, token protected, token_fingerprint UNIQUE, platform, enabled, last_seen_at |
 | status_history | allocation_id FK, actor_user_id nullable for system, from_state, to_state, reason_code, created_at |
-| audit_logs | actor_user_id nullable, action, entity_type, entity_id, sanitized_metadata JSON, created_at; append only |
-| idempotency_keys | user_id FK, operation, key, request_digest, safe_result_reference, expires_at; UNIQUE(user_id,operation,key); never store OTP plaintext |
+| audit_logs | actor_user_id nullable FK users, action, entity_type, entity_id, sanitized_metadata JSON, created_at |
+| idempotency_keys (P1.3) | user_id FK, operation, key, request_digest, safe_result_reference, expires_at; UNIQUE(user_id,operation,key); never store OTP plaintext |
 | simulation_runs (isolated) | seed, configuration JSON, generator_version, started_at, status |
 | benchmark_results (isolated) | run_id FK, algorithm, algorithm_version, allocated_servings, demand_fulfilled, distance_proxy, runtime_ms, metadata JSON |
 
@@ -35,6 +35,10 @@ erDiagram
  USERS ||--o{ ORGANISATION_MEMBERS : joins
  ORGANISATIONS ||--o{ ORGANISATION_MEMBERS : has
  ORGANISATIONS ||--o{ LOCATIONS : owns
+ USERS o|--o{ ORGANISATIONS : verifies
+ USERS ||--o{ REFRESH_SESSIONS : holds
+ REFRESH_SESSIONS o|--o| REFRESH_SESSIONS : succeeds
+ USERS o|--o{ AUDIT_LOGS : acts
  ORGANISATIONS ||--o{ DONATIONS : posts
  ORGANISATIONS ||--o{ FOOD_REQUESTS : requests
  DONATIONS ||--|| FOOD_SAFETY_RECORDS : declares
@@ -44,6 +48,14 @@ erDiagram
  ALLOCATIONS ||--o| COLLECTION_TASKS : assigned
  ALLOCATIONS ||--o{ STATUS_HISTORY : records
 ```
+
+### P1.1 identity rules
+
+- The schema keeps its default collation. `email_normalized` and the role, type, and verification-state columns use `utf8mb4_0900_bin`. P1.2 uses the same normalizer for registration and login, trimming surrounding whitespace and lowercasing the address while preserving dots and plus suffixes. Email uniqueness compares the resulting complete string exactly.
+- Database checks enforce canonical uppercase roles and states and coordinate bounds. Foreign keys use restrictive deletes. MySQL reflects each primary key as `PRIMARY`. Timestamp defaults use UTC at microsecond precision, and ORM updates refresh `updated_at`. Any direct SQL update must set it explicitly where applicable.
+- A refresh session may have one successor. Multiple initial sessions can have a null predecessor. P1.2 handles atomic rotation, same-user lineage, expiry and revocation, and stores only a 32-byte digest. It applies Argon2id and persists the password hash.
+- P1.3 uses an atomic service transaction to enforce one active organisation per donor or recipient, matching user and organisation roles, and admin-only verification. Own-organisation members and explicitly authorized admins can manage locations within their scope. An authorized assigned participant receives precise pickup details only through the relevant accepted or assigned allocation. Keep exact details out of public and pre-assignment responses.
+- Audit writers must construct metadata from an allowlist and exclude credentials, tokens and their digests, and private pickup information. Append-only audit writes are an application policy. The existing runtime database account has schema-scoped UPDATE and DELETE, so database privileges do not enforce append-only audit history.
 
 ## Quantity invariants and locks
 `donation_available = total_servings - reserved_servings - completed_servings`.
@@ -61,4 +73,10 @@ Recommended indexes: donations(lifecycle,collection_deadline), requests(lifecycl
 ## Migration and data setup
 P0.7 adds Alembic, DB credentials, readiness and a migration smoke test. Revision `0001` records the baseline in `alembic_version`. The existing `.env.example` names are `foodbridge_dev` for development and `foodbridge_test` for the isolated migration tests. The `foodbridge_app` runtime account has schema-scoped data privileges only. Run development migrations using `foodbridge_migrate` and use `foodbridge_test` for test migrations. See the [Windows MySQL setup](../README.md#configure-local-mysql-for-p07) for exact grants and commands.
 
-Phase 1 adds identity, organizations, memberships, sessions, audit and idempotency, with `locations` created in P1.1. Phase 2 adds donations, requests and safety records, reusing `locations`. Phase 3 adds allocations and history. Phase 4 adds OTP, rate limits and the notifications table in P4.6. Phase 5 adds collections. Phase 6 adds device tokens for optional remote push. Phase 7 adds isolated simulation tables if persistence is needed. Never reset existing MySQL data. Test migrations against a dedicated empty database, then test rollback only on disposable fixtures. Seed scripts must explicitly check the demo or test target. Verify server version and connector support with an authenticated local connection.
+Revision `0002` adds the six P1.1 tables over `0001`. P1.3 adds idempotency persistence for organisation verification. Phase 2 adds donations, requests and safety records, reusing `locations`. Phase 3 adds allocations and history. Phase 4 adds OTP, rate limits and the notifications table in P4.6. Phase 5 adds collections. Phase 6 adds device tokens for optional remote push. Phase 7 adds isolated simulation tables if persistence is needed. Never reset existing development MySQL data. Test migrations against the dedicated disposable test schema. Seed scripts must explicitly check the demo or test target. Verify server version and connector support with an authenticated local connection.
+
+### Recovering from a partially applied migration
+
+MySQL DDL can commit statement by statement. A failed upgrade can leave identity tables present while `alembic_version` still says `0001`. Stop the upgrade and record the failing statement and error. Verify the authenticated target, revision, and existing tables. Compare `SHOW CREATE TABLE` for every existing table with the revision SQL, and check whether any of those tables hold data.
+
+On the disposable test schema, confirm that any leftover objects belong to the failed revision and contain no data. Remove only confirmed leftovers in reverse dependency order after review, then rerun the migration checks. On development, retain all data and use a reviewed forward repair after capturing a backup. Have the migration operator verify all six tables, constraints, and indexes before reconciling the revision marker. Avoid blind retries or stamping a partially migrated schema. Revision `0002` only permits downgrade with `-x target=test -x disposable=yes`.
