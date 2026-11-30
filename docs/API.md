@@ -1,6 +1,6 @@
 # FoodBridge — REST API contract
 
-Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access token on protected endpoints. All request/response models typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope lists to the authorized user, organization or assigned resource as applicable. Health and readiness responses expose no sensitive configuration. Liveness and readiness are implemented. The other endpoints below are planned.
+Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access tokens on protected endpoints. All request and response models are typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope lists to the authorized user, organization or assigned resource as applicable. P1.2 covers liveness, readiness and the five authentication routes below. Other endpoints are planned.
 
 ## Error and retry conventions
 ```json
@@ -12,12 +12,13 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 | Method and path | Role / behavior |
 |---|---|
 | GET /health | P0.6 public liveness. Returns HTTP 200 and `{"status":"ok"}` while the API is running, independent of DB connectivity and DB, JWT or OTP credentials. |
-| GET /ready | P0.7 public readiness. Runs `SELECT 1` through the configured MySQL connection pool. Returns HTTP 200 with `{"status":"ok"}` on success. Missing or invalid DB settings and connection failures return HTTP 503 with `DEPENDENCY_UNAVAILABLE`, an empty `details` array and an opaque request ID. Optional integrations do not affect readiness. |
-| POST /auth/register | public; donor/recipient only, pending verification |
-| POST /auth/login | public; access + refresh token |
-| POST /auth/refresh | refresh token rotation |
-| POST /auth/logout | revoke refresh session |
-| GET/PATCH /users/me | authenticated; own profile only, no role edits |
+| GET /ready | Public. Requires a successful MySQL `SELECT 1` and valid auth configuration. Returns 200 with `{"status":"ok"}` or 503 with `DEPENDENCY_UNAVAILABLE`. The message indicates whether the database or authentication is unavailable. |
+| POST /auth/register | Public. Creates a DONOR or RECIPIENT account and returns 201 with the account fields. Organisation onboarding and verification happen separately. |
+| POST /auth/login | Public. Returns 200 with an access and refresh token pair. |
+| POST /auth/refresh | Public with the refresh token in the body. Returns 200 with a new token pair. |
+| POST /auth/logout | Bearer access token and refresh token in the body. Revokes the caller's corresponding refresh family. Returns 204 for a valid caller with a well-formed token, including already revoked, unknown or unowned tokens. |
+| GET /users/me | Bearer access token. Returns 200 with the caller's account fields. |
+| PATCH /users/me | Planned own-profile editing. Role and verification remain server managed. |
 | POST /organisations | donor/recipient; own org, pending |
 | GET/PATCH /organisations/{id} | own membership/admin, no self-verification |
 | POST /organisations/{id}/verify | admin; approve/reject/suspend with reason |
@@ -55,6 +56,22 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 | GET /simulations/{id}/results | admin; explicitly synthetic results |
 
 Use 201 for creation, 200 for reads/actions with result, 204 where no body. Matching may return 200 synchronous in MVP; use 202+job ID only if background jobs actually implemented. State changes, creates that reserve resources, cancellation and verification use idempotency keys. OTP generation returns plaintext once to authorized issuer only, never persists response in idempotency cache.
+
+## Authentication
+
+| Request or response | Fields |
+|---|---|
+| Register request | `email`, `password`, `display_name`, `role` (`DONOR` or `RECIPIENT`) |
+| Login request | `email`, `password` |
+| Refresh and logout requests | `refresh_token` |
+| Account response | `id`, `email`, `display_name`, `role` |
+| Token-pair response | `access_token`, `refresh_token`, `token_type` (`bearer`), `expires_in` in seconds |
+
+Use `Authorization: Bearer <access_token>` for protected requests. Send credentials and refresh tokens only in JSON bodies. Auth responses use `Cache-Control: no-store`. The accepted email format is an ASCII dot-atom local part and a dot-separated domain. The server trims and lowercases the address and preserves dots and plus suffixes. Display names are trimmed and have 1–120 characters. Registration requires 15–128 password characters, with control characters rejected and whitespace preserved. Auth POST bodies are limited to 8 KiB and reject unexpected fields.
+
+Access JWTs last up to 15 minutes. A login begins a refresh family with a fixed lifetime of up to seven days. A refresh replaces the previous token and preserves the deadline. Reuse of a rotated token revokes the active descendant in that family. Keep one refresh request in flight per family. If two requests use the same token, one can return a new pair before the other revokes its refresh token. The client must sign in again after a rejected refresh. Logout and replay leave already-issued access tokens usable until expiry unless the account is disabled or removed.
+
+Missing or invalid authentication returns a generic 401 `INVALID_CREDENTIALS` with a Bearer challenge. Duplicate registration returns 409 `EMAIL_CONFLICT`, which can reveal whether an address is registered. Invalid request bodies return 422 `INVALID_INPUT`, oversized bodies return 413 `REQUEST_TOO_LARGE`, and throttled requests return 429 `RATE_LIMITED` with `Retry-After`. Missing auth configuration or a database failure on an auth route returns 503 `DEPENDENCY_UNAVAILABLE`. Error bodies omit submitted credentials and tokens.
 
 ## Representative contracts
 POST `/donations` (fictional data, valid times generated relative to demo clock; here illustrative only):

@@ -38,7 +38,7 @@ USB keeps both development servers on loopback and requires no firewall changes.
 
 ```powershell
 Set-Location backend
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
 ```
 
 From the repo root in a second PowerShell window, forward the API and Metro ports and start Expo. Use the `adb.exe` from your Android SDK if it is installed at a different path.
@@ -72,7 +72,7 @@ From the repo root in a PowerShell window, enter the IPv4 address of the trusted
 ```powershell
 $lanIp = Read-Host 'Laptop IPv4 on the trusted private Wi-Fi network'
 Set-Location backend
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host $lanIp --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host $lanIp --port 8000 --no-access-log --no-proxy-headers
 ```
 
 From the repo root in a second PowerShell window, enter the same address and start Expo.
@@ -106,7 +106,7 @@ cd backend
 py -3.14 --version
 py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
 ```
 
 In a second PowerShell window, run the liveness check. Expect HTTP 200 and `{"status":"ok"}`. The health endpoint works without MySQL connectivity, a `.env` file, DB credentials, or JWT and OTP secrets.
@@ -123,6 +123,37 @@ Run the backend checks from `backend/`.
 .\.venv\Scripts\python.exe -m ruff check .
 .\.venv\Scripts\python.exe -m ruff format --check .
 ```
+
+### Configure local authentication
+
+From the repository root, verify Git ignores `.env` and that the existing MySQL credentials are configured. From `backend/`, install the pinned dependencies and generate the JWT signing secret. This command adds a secret only if the existing entry is empty and does not print the secret. Preserve a separate signing key for each environment.
+
+```powershell
+git check-ignore .env
+Set-Location backend
+.\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-dev.txt
+@'
+from pathlib import Path
+from secrets import token_urlsafe
+
+from dotenv import dotenv_values, set_key
+
+path = Path("../.env")
+if not path.is_file():
+    raise SystemExit("Configure the root .env before generating a signing secret.")
+if dotenv_values(path, interpolate=False, encoding="utf-8-sig").get("JWT_SECRET"):
+    print("JWT_SECRET is already set and was kept.")
+else:
+    set_key(path, "JWT_SECRET", token_urlsafe(32), quote_mode="never", encoding="utf-8-sig")
+    print("JWT_SECRET was written to the ignored root .env.")
+'@ | .\.venv\Scripts\python.exe -
+```
+
+Restart Uvicorn after configuring the secret. `JWT_ALGORITHM` supports only `HS256`. The defaults are 15 minutes for access and seven days from login for the refresh family. Both can be shortened. Replacing the signing key invalidates previously issued access tokens. Refresh families continue to use their database expiry and revocation state.
+
+Test auth with synthetic accounts over local loopback or USB forwarding. The Wi-Fi launch option is useful for the connection panel. Use HTTPS for authentication outside the loopback development setup. With valid database and auth settings, `/api/v1/health` and `/api/v1/ready` return 200. With missing or invalid auth configuration, liveness stays 200 and readiness returns 503. See the [authentication contract](docs/API.md#authentication) for routes and errors.
+
+The 2026-12-01 local verification used Windows and CPython 3.14.6. All 88 backend tests passed in 3.30 seconds, including the 40 MySQL integration tests. The pinned auth packages installed from binary wheels, `pip check` passed, and live liveness and readiness each returned HTTP 200 with `{"status":"ok"}`. The test schema finished at revision `0002`. P1.2 requires no database migration.
 
 ### Configure local MySQL for P0.7
 
@@ -215,7 +246,7 @@ try {
 
 For a P1.1 upgrade, expect `0001` before the upgrade and `0002 (head)` afterward. Use the [migration recovery notes](docs/DATABASE.md#recovering-from-a-partially-applied-migration) if SQL execution fails. Development is forward-only.
 
-Restart Uvicorn after editing `.env`. With valid credentials and MySQL reachable, both commands return HTTP 200 and `{"status":"ok"}`. When MySQL is unavailable or configuration is missing, `/ready` returns a generic 503 and `/health` still returns 200.
+Restart Uvicorn after editing `.env`. With valid auth settings and MySQL reachable, both commands return HTTP 200 and `{"status":"ok"}`. When MySQL or authentication configuration is unavailable, `/ready` returns a generic 503 and `/health` still returns 200.
 
 ```powershell
 curl.exe -i http://127.0.0.1:8000/api/v1/health

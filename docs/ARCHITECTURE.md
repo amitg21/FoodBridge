@@ -67,13 +67,17 @@ Start the P0.6 liveness API from the repo root. `/api/v1/health` checks the API 
 cd backend
 py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
 ```
 For P0.7, follow the [Windows MySQL setup](../README.md#configure-local-mysql-for-p07) for the dedicated runtime, migration and test accounts. Pydantic Settings resolve the root `.env` from the backend source path and prefer process environment overrides. SQLAlchemy uses `URL.create`, pre-ping and bounded pool and connection timeouts. The app builds the engine at startup when configuration is valid, opens database connections on demand and disposes the pool on shutdown. Sessions from `Database.sessions` are scoped with a context manager. Callers own transaction boundaries.
 
 Alembic shares the application's MySQL settings and declarative metadata. The baseline revision records migration history without creating business tables. Use `alembic -x target=test upgrade head` for an explicitly isolated smoke test. The test target validates its configured and authenticated database and account before any writes.
 
-P0.7 adds `/api/v1/ready` to check required runtime dependencies, starting with the MySQL connection. It returns 200 when ready and 503 when a required dependency is unavailable. Liveness remains available during a DB outage. Require `JWT_SECRET` when Phase 1 auth is introduced and `OTP_HMAC_SECRET` when Phase 4 handover verification is introduced. Optional routing, remote push and simulation stay disabled unless explicitly enabled and configured.
+`/api/v1/ready` checks MySQL connectivity and valid authentication configuration. It returns 200 when ready and 503 if either is unavailable. Liveness is independent of both. Authentication requires `JWT_SECRET`; the OTP HMAC secret becomes required with Phase 4 handover verification. Optional integrations stay disabled unless explicitly enabled and configured.
+
+Authentication routes use typed schemas and a service over the existing SQLAlchemy sessions. The bearer dependency verifies the JWT and loads the user's current account. JWTs carry only an internal user ID, issuer, audience, and timestamps. Argon2id uses 19 MiB, two passes and one lane per operation. Each process permits four concurrent password operations and uses a dummy hash for unknown accounts. Fixed one-minute windows cap registration at 8 per source IP, login at 30 per IP and 10 per normalized email, and refresh and logout at 120 each per IP. Limiter state is bounded, process-local and resets on restart. Keep one worker for the local prototype.
+
+Use loopback or USB forwarding for synthetic local auth tests and HTTPS for deployed credentials and tokens. Disable raw URL access logging locally. Shared throttling for multiple workers, trusted reverse-proxy configuration, account recovery, email ownership verification, signing-key rotation with overlap, and refresh record cleanup remain deferred. Existing access tokens expire naturally after logout or replay. Account checks still apply on each protected request.
 
 From the repository root, start the mobile app in PowerShell:
 ```powershell

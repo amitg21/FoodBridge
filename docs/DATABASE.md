@@ -57,6 +57,12 @@ erDiagram
 - P1.3 uses an atomic service transaction to enforce one active organisation per donor or recipient, matching user and organisation roles, and admin-only verification. Own-organisation members and explicitly authorized admins can manage locations within their scope. An authorized assigned participant receives precise pickup details only through the relevant accepted or assigned allocation. Keep exact details out of public and pre-assignment responses.
 - Audit writers must construct metadata from an allowlist and exclude credentials, tokens and their digests, and private pickup information. Append-only audit writes are an application policy. The existing runtime database account has schema-scoped UPDATE and DELETE, so database privileges do not enforce append-only audit history.
 
+### P1.2 authentication transactions
+
+Registration inserts the account and sanitized audit event atomically. The unique normalized email index decides concurrent conflicts. Login checks the password before taking a write lock, then reloads the account and confirms the hash and active status under that lock before inserting a session.
+
+Refresh and logout lock the user row first, then use current reads of that user's session rows. Rotation revokes the predecessor and inserts the successor in one transaction. Every successor inherits the first session's absolute expiry. Reuse or logout follows that token's same-user descendants and revokes any active leaf. Replay revocation and its audit event commit before the API returns 401. Successful registration, login, rotation and logout also write sanitized audit events with internal IDs only. Any future cleanup job must preserve the lineage until the family expires. P1.2 uses revision `0002` with the existing runtime grants.
+
 ## Quantity invariants and locks
 `donation_available = total_servings - reserved_servings - completed_servings`.
 `request_available = min(requested_servings, capacity_servings) - reserved_servings - completed_servings`.

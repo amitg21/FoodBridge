@@ -27,6 +27,9 @@ Status: proposed implementation baseline based on prior user decisions; record a
 | ADR-21 | Compare normalized emails exactly | Share a P1.2 normalizer that trims and lowercases addresses and preserves dots and plus suffixes. Use `utf8mb4_0900_bin` for the unique email column and the controlled role and status columns. Preserve the schema default collation. |
 | ADR-22 | Allow one successor per refresh session | A unique nullable self-reference permits multiple independent initial sessions and one successor per predecessor. P1.2 owns same-user and atomic rotation checks. |
 | ADR-23 | Add idempotency persistence in P1.3 | Organisation verification is its first caller. P1.1 revision `0002` creates the six identity tables. |
+| ADR-24 | Fix each refresh family's expiry at login | Rotation preserves the original deadline. Reuse or logout revokes the affected family's active refresh session. Independent logins retain their own families. |
+| ADR-25 | Pin access tokens to HS256, issuer and audience | Generate an environment-specific 32-byte signing key. Fetch the current account for protected requests and use short expiry for already-issued access tokens. |
+| ADR-26 | Bound local authentication abuse | Use a per-process rate limiter and cap concurrent Argon2id work. This supports the single-worker prototype. Shared throttling is deferred. |
 
 ## Initial configuration assumptions (adjustable, not validated)
 - 30/30/25/15 score weights; configurable, versioned.

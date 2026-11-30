@@ -30,7 +30,7 @@ VERSION_TABLE = "alembic_version"
 EXPIRES = datetime(2035, 1, 1)
 
 
-def test_app_account_authentication_and_readiness() -> None:
+def test_app_account_authentication_and_readiness(configured_auth_secret: None) -> None:
     try:
         settings = DatabaseSettings()
     except ValueError, OSError:

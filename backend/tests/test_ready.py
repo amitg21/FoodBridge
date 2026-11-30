@@ -8,14 +8,16 @@ from app.core.database import Database
 from app.main import app
 
 
-def assert_unavailable(client: TestClient) -> None:
+def assert_unavailable(
+    client: TestClient, message: str = "Database is unavailable."
+) -> None:
     response = client.get("/api/v1/ready")
     assert response.status_code == 503
     error = response.json()["error"]
     assert error["request_id"]
     assert error == {
         "code": "DEPENDENCY_UNAVAILABLE",
-        "message": "Database is unavailable.",
+        "message": message,
         "details": [],
         "request_id": error["request_id"],
     }
@@ -35,7 +37,9 @@ def configured_app_database(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_readiness_success(
-    configured_app_database: None, monkeypatch: pytest.MonkeyPatch
+    configured_app_database: None,
+    configured_auth_secret: None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(Database, "is_ready", lambda self: True)
     with TestClient(app) as client:
@@ -45,7 +49,9 @@ def test_readiness_success(
 
 
 def test_liveness_during_connection_failure(
-    configured_app_database: None, monkeypatch: pytest.MonkeyPatch
+    configured_app_database: None,
+    configured_auth_secret: None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connect = Mock(
         side_effect=pymysql.err.OperationalError(2003, "internal connection detail")
@@ -59,3 +65,20 @@ def test_liveness_during_connection_failure(
         assert_unavailable(client)
         connect.assert_called_once()
         assert client.get("/api/v1/health").status_code == 200
+
+
+@pytest.mark.parametrize("jwt_secret", [None, "weak-secret"])
+def test_health_is_live_when_auth_configuration_is_unavailable(
+    configured_app_database: None,
+    monkeypatch: pytest.MonkeyPatch,
+    jwt_secret: str | None,
+) -> None:
+    if jwt_secret is not None:
+        monkeypatch.setenv("JWT_SECRET", jwt_secret)
+    monkeypatch.setattr(Database, "is_ready", lambda self: True)
+    with TestClient(app) as client:
+        assert_unavailable(client, "Authentication is unavailable.")
+        assert client.get("/api/v1/health").json() == {"status": "ok"}
+        response = client.get("/api/v1/users/me")
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "DEPENDENCY_UNAVAILABLE"

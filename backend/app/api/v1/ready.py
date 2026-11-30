@@ -20,10 +20,18 @@ router = APIRouter(tags=["health"])
 )
 def ready(request: Request) -> ReadinessResponse | JSONResponse:
     database: Database | None = request.app.state.database
-    if database is not None and database.is_ready():
+    database_ready = database is not None and database.is_ready()
+    if database_ready and request.app.state.auth is not None:
         return ReadinessResponse()
 
-    response = ReadinessErrorResponse(error=ReadinessError(request_id=uuid4().hex))
+    message = (
+        "Authentication is unavailable."
+        if database_ready
+        else "Database is unavailable."
+    )
+    response = ReadinessErrorResponse(
+        error=ReadinessError(message=message, request_id=uuid4().hex)
+    )
     return JSONResponse(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=response.model_dump()
     )
