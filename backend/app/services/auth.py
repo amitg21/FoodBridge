@@ -20,7 +20,7 @@ from app.core.auth_security import (
 from app.core.config import AuthSettings
 from app.core.database import Database
 from app.models import AuditLog, RefreshSession, User
-from app.schemas.auth import Account, Credentials, Registration, TokenPair
+from app.schemas.auth import Account, Credentials, NewAccount, Registration, TokenPair
 
 
 def account_view(user: User) -> Account:
@@ -46,6 +46,31 @@ def audit(
     )
 
 
+def create_account(
+    database: Database, password_hash: str, data: NewAccount, *, role: str, event: str
+) -> Account:
+    try:
+        with database.sessions.begin() as session:
+            user = User(
+                email_normalized=data.email,
+                display_name=data.display_name,
+                role=role,
+                password_hash=password_hash,
+            )
+            session.add(user)
+            session.flush()
+            audit(session, event, user.id)
+            return account_view(user)
+    except IntegrityError as exc:
+        if exc.orig.args[0] == 1062 and "uq_users_email_normalized" in str(exc.orig):
+            raise AuthError(
+                409,
+                "EMAIL_CONFLICT",
+                "Registration could not be completed for this email.",
+            ) from None
+        raise
+
+
 class AuthService:
     def __init__(self, database: Database, settings: AuthSettings) -> None:
         self.database = database
@@ -55,29 +80,13 @@ class AuthService:
 
     def register(self, data: Registration, ip: str) -> Account:
         self.limits.allow("register", ip, 8)
-        password_hash = self.passwords.hash(data.password)
-        try:
-            with self.database.sessions.begin() as session:
-                user = User(
-                    email_normalized=data.email,
-                    display_name=data.display_name,
-                    role=data.role,
-                    password_hash=password_hash,
-                )
-                session.add(user)
-                session.flush()
-                audit(session, "AUTH_REGISTERED", user.id)
-                return account_view(user)
-        except IntegrityError as exc:
-            if exc.orig.args[0] == 1062 and "uq_users_email_normalized" in str(
-                exc.orig
-            ):
-                raise AuthError(
-                    409,
-                    "EMAIL_CONFLICT",
-                    "Registration could not be completed for this email.",
-                ) from None
-            raise
+        return create_account(
+            self.database,
+            self.passwords.hash(data.password),
+            data,
+            role=data.role,
+            event="AUTH_REGISTERED",
+        )
 
     def login(self, data: Credentials, ip: str) -> TokenPair:
         self.limits.allow("login", ip, 30, email=data.email)

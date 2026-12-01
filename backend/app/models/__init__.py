@@ -1,4 +1,5 @@
 from app.models.base import Base
+from app.models.idempotency import IdempotencyKey
 from app.models.identity import (
     AuditLog,
     Location,
@@ -11,6 +12,7 @@ from app.models.identity import (
 __all__ = [
     "AuditLog",
     "Base",
+    "IdempotencyKey",
     "Location",
     "Organisation",
     "OrganisationMember",

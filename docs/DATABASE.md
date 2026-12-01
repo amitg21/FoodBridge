@@ -23,7 +23,7 @@ All tables include `id` UUID PK unless noted; mutable records include `created_a
 | device_tokens (Phase 6) | user_id FK, token protected, token_fingerprint UNIQUE, platform, enabled, last_seen_at |
 | status_history | allocation_id FK, actor_user_id nullable for system, from_state, to_state, reason_code, created_at |
 | audit_logs | actor_user_id nullable FK users, action, entity_type, entity_id, sanitized_metadata JSON, created_at |
-| idempotency_keys (P1.3) | user_id FK, operation, key, request_digest, safe_result_reference, expires_at; UNIQUE(user_id,operation,key); never store OTP plaintext |
+| idempotency_keys (P1.3) | user_id FK, operation, key digest BINARY(32), request_digest BINARY(32), safe_result_reference, expires_at; UNIQUE(user_id,operation,key); verification references an audit event |
 | simulation_runs (isolated) | seed, configuration JSON, generator_version, started_at, status |
 | benchmark_results (isolated) | run_id FK, algorithm, algorithm_version, allocated_servings, demand_fulfilled, distance_proxy, runtime_ms, metadata JSON |
 
@@ -63,6 +63,12 @@ Registration inserts the account and sanitized audit event atomically. The uniqu
 
 Refresh and logout lock the user row first, then use current reads of that user's session rows. Rotation revokes the predecessor and inserts the successor in one transaction. Every successor inherits the first session's absolute expiry. Reuse or logout follows that token's same-user descendants and revokes any active leaf. Replay revocation and its audit event commit before the API returns 401. Successful registration, login, rotation and logout also write sanitized audit events with internal IDs only. Any future cleanup job must preserve the lineage until the family expires. P1.2 uses revision `0002` with the existing runtime grants.
 
+### P1.3 onboarding and verification transactions
+
+Onboarding locks the authenticated user before checking membership. The organisation and its OWNER row commit together. A membership reserves the user's one organisation slot regardless of verification status. Future membership writers must take the same user lock.
+
+Verification locks the admin row before looking up the key and then locks the target organisation for a new decision. Revision `0003` adds one table with the actor foreign key, inline indexes and a 24-hour logical expiry. Only the key digest and normalized request fingerprint are stored. The decision, audit event and audit reference commit in the same transaction. Replays reconstruct the original decision from its audit event using the original actor and timestamp. Expired keys are replaced when explicitly reused. Unreused expired rows remain until a future cleanup job. The referenced audit event must remain available for the replay window.
+
 ## Quantity invariants and locks
 `donation_available = total_servings - reserved_servings - completed_servings`.
 `request_available = min(requested_servings, capacity_servings) - reserved_servings - completed_servings`.
@@ -79,10 +85,12 @@ Recommended indexes: donations(lifecycle,collection_deadline), requests(lifecycl
 ## Migration and data setup
 P0.7 adds Alembic, DB credentials, readiness and a migration smoke test. Revision `0001` records the baseline in `alembic_version`. The existing `.env.example` names are `foodbridge_dev` for development and `foodbridge_test` for the isolated migration tests. The `foodbridge_app` runtime account has schema-scoped data privileges only. Run development migrations using `foodbridge_migrate` and use `foodbridge_test` for test migrations. See the [Windows MySQL setup](../README.md#configure-local-mysql-for-p07) for exact grants and commands.
 
-Revision `0002` adds the six P1.1 tables over `0001`. P1.3 adds idempotency persistence for organisation verification. Phase 2 adds donations, requests and safety records, reusing `locations`. Phase 3 adds allocations and history. Phase 4 adds OTP, rate limits and the notifications table in P4.6. Phase 5 adds collections. Phase 6 adds device tokens for optional remote push. Phase 7 adds isolated simulation tables if persistence is needed. Never reset existing development MySQL data. Test migrations against the dedicated disposable test schema. Seed scripts must explicitly check the demo or test target. Verify server version and connector support with an authenticated local connection.
+Revision `0002` adds the six P1.1 tables over `0001`. P1.3 revision `0003` adds `idempotency_keys` over `0002`. The migration account needs the existing `CREATE` and `REFERENCES` grants, along with the existing grants for the Alembic revision record. The disposable test account also needs its existing `DROP` grant. Runtime retains its schema-scoped data privileges. Phase 2 adds donations, requests and safety records, reusing `locations`. Phase 3 adds allocations and history. Phase 4 adds OTP, rate limits and the notifications table in P4.6. Phase 5 adds collections. Phase 6 adds device tokens for optional remote push. Phase 7 adds isolated simulation tables if persistence is needed. Never reset existing development MySQL data. Test migrations against the dedicated disposable test schema. Seed scripts must explicitly check the demo or test target. Verify server version and connector support with an authenticated local connection.
 
 ### Recovering from a partially applied migration
 
 MySQL DDL can commit statement by statement. A failed upgrade can leave identity tables present while `alembic_version` still says `0001`. Stop the upgrade and record the failing statement and error. Verify the authenticated target, revision, and existing tables. Compare `SHOW CREATE TABLE` for every existing table with the revision SQL, and check whether any of those tables hold data.
 
 On the disposable test schema, confirm that any leftover objects belong to the failed revision and contain no data. Remove only confirmed leftovers in reverse dependency order after review, then rerun the migration checks. On development, retain all data and use a reviewed forward repair after capturing a backup. Have the migration operator verify all six tables, constraints, and indexes before reconciling the revision marker. Avoid blind retries or stamping a partially migrated schema. Revision `0002` only permits downgrade with `-x target=test -x disposable=yes`.
+
+When a `0003` upgrade reports an error, inspect the `idempotency_keys` table and revision marker. Compare the column definitions, indexes and foreign key with the migration before retrying. Downgrading `0003` deletes the idempotency table and requires `-x target=test -x disposable=yes`.

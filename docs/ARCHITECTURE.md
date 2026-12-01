@@ -79,6 +79,8 @@ Authentication routes use typed schemas and a service over the existing SQLAlche
 
 Use loopback or USB forwarding for synthetic local auth tests and HTTPS for deployed credentials and tokens. Disable raw URL access logging locally. Shared throttling for multiple workers, trusted reverse-proxy configuration, account recovery, email ownership verification, signing-key rotation with overlap, and refresh record cleanup remain deferred. Existing access tokens expire naturally after logout or replay. Account checks still apply on each protected request.
 
+Organisation routes reuse the bearer dependency. The service reloads the actor inside each transaction and locks the actor before writes. A global role controls what sort of organisation a user can onboard and whether the user can verify profiles. A membership controls access to a particular organisation. Location writes lock the organisation before the location row to serialize against suspension. Exact location fields are returned only to matching organisation members in P1.3. Verification stores a hashed idempotency key and an audit-event reference in the same transaction as its state change. See the [organisation API](API.md#organisation-onboarding-and-verification) for the request contracts and [database contract](DATABASE.md#p13-onboarding-and-verification-transactions) for retention and lock order.
+
 From the repository root, start the mobile app in PowerShell:
 ```powershell
 cd mobile

@@ -1,0 +1,117 @@
+from getpass import GetPassWarning
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import uuid4
+from warnings import warn
+
+import pytest
+from pydantic import ValidationError
+
+from app.cli import create_admin
+from app.core.auth_security import AuthError
+from app.schemas.organisations import (
+    LocationPatch,
+    OrganisationCreate,
+    VerificationRequest,
+)
+from app.services.organisations import VERIFICATION_TRANSITIONS, verification_digest
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"latitude": None},
+        {"longitude": "NaN"},
+        {"latitude": "4.1234567"},
+        {"latitude": 91},
+        {"address_private": " "},
+        {"organisation_id": str(uuid4())},
+    ],
+)
+def test_location_patch_rejects_invalid_payloads(body):
+    with pytest.raises(ValidationError):
+        LocationPatch.model_validate(body)
+
+
+def test_organisation_and_verification_validation():
+    with pytest.raises(ValidationError):
+        OrganisationCreate.model_validate({"name": "Synthetic", "type": "ADMIN"})
+    with pytest.raises(ValidationError):
+        VerificationRequest.model_validate(
+            {
+                "action": "APPROVE",
+                "expected_status": "PENDING",
+                "reason": "arbitrary user-supplied text",
+            }
+        )
+    assert ("VERIFIED", "REJECT") not in VERIFICATION_TRANSITIONS
+    payload = VerificationRequest(
+        action="APPROVE", expected_status="PENDING", reason="REVIEW_COMPLETED"
+    )
+    org = uuid4()
+    assert verification_digest(org, payload) == verification_digest(
+        org, payload.model_copy()
+    )
+    assert verification_digest(org, payload) != verification_digest(uuid4(), payload)
+    assert verification_digest(org, payload) != verification_digest(
+        org, payload.model_copy(update={"reason": "POLICY_CONCERN"})
+    )
+
+
+@pytest.mark.parametrize("case", ["success", "duplicate", "mismatch", "no-tty"])
+def test_cli_password_prompt_and_sanitized_output(monkeypatch, capsys, case):
+    password = "synthetic CLI password fixture"
+    database = SimpleNamespace(engine=SimpleNamespace(dispose=Mock()))
+    target = Mock(return_value=database)
+    response = SimpleNamespace(id=uuid4())
+    provision = Mock(return_value=response)
+    prompt = Mock(
+        side_effect=[
+            password,
+            "other synthetic password" if case == "mismatch" else password,
+        ]
+    )
+    if case == "duplicate":
+        provision.side_effect = AuthError(409, "EMAIL_CONFLICT", "Duplicate details.")
+    if case == "no-tty":
+        prompt.side_effect = lambda _message: warn(
+            "No private prompt", GetPassWarning, stacklevel=2
+        )
+    monkeypatch.setattr(create_admin, "getpass", prompt)
+    monkeypatch.setattr(create_admin, "local_database", target)
+    monkeypatch.setattr(create_admin, "provision_admin", provision)
+    status = create_admin.main(
+        ["--email", " Fixture.Admin@EXAMPLE.INVALID ", "--display-name", "Synthetic"]
+    )
+    stdout, stderr = capsys.readouterr()
+    assert password not in stdout + stderr
+    assert status == (0 if case == "success" else 1)
+    if case in {"success", "duplicate"}:
+        assert provision.call_args.args[1].email == "fixture.admin@example.invalid"
+        assert database.engine.dispose.call_count == 1
+    else:
+        target.assert_not_called()
+
+
+def test_cli_needs_the_local_development_database(monkeypatch):
+    database_settings = SimpleNamespace(
+        host="127.0.0.1", port=3306, name="foodbridge_test", user="foodbridge_test"
+    )
+    monkeypatch.setattr(create_admin, "DatabaseSettings", lambda: database_settings)
+    with pytest.raises(AuthError) as rejected:
+        create_admin.local_database()
+    assert rejected.value.status == 403
+
+
+def test_cli_rejects_a_non_synthetic_domain():
+    data = create_admin.NewAccount.model_validate(
+        {
+            "email": "fixture@example.com",
+            "display_name": "Synthetic",
+            "password": "synthetic CLI password fixture",
+        }
+    )
+    with pytest.raises(AuthError) as rejected:
+        create_admin.provision_admin(None, data)
+    assert rejected.value.status == 422

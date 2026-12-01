@@ -1,51 +1,24 @@
-from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from pathlib import Path
 from secrets import token_urlsafe
 from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import delete, select, update
 
-from alembic import command
 from app.api.v1.auth import handle_auth_error, router
 from app.core.auth_security import AuthError, refresh_digest, sign_access, utc_now
-from app.core.config import AuthSettings, load_test_database_settings
-from app.core.database import Database
+from app.core.config import AuthSettings
 from app.models import AuditLog, OrganisationMember, RefreshSession, User
 from app.schemas.auth import Registration
 from app.services.auth import AuthService
 
 pytestmark = pytest.mark.mysql
 PASSWORD = "synthetic password fixture"
-
-
-@pytest.fixture(scope="module")
-def auth_database():
-    settings = load_test_database_settings()
-    assert settings.port == 3306
-    database = Database(settings)
-    try:
-        with database.engine.connect() as connection:
-            assert connection.exec_driver_sql(
-                "SELECT DATABASE(), CURRENT_USER()"
-            ).one() == ("foodbridge_test", "foodbridge_test@127.0.0.1")
-        command.upgrade(
-            Config(
-                str(Path(__file__).resolve().parents[1] / "alembic.ini"),
-                cmd_opts=Namespace(x=["target=test"]),
-            ),
-            "0002",
-        )
-        yield database
-    finally:
-        database.engine.dispose()
 
 
 @pytest.fixture

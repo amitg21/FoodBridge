@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from app.api.v1.auth import handle_auth_error
 from app.api.v1.auth import router as auth_router
 from app.api.v1.health import router as health_router
+from app.api.v1.organisations import router as organisations_router
 from app.api.v1.ready import router as ready_router
 from app.core.auth_security import AuthError
 from app.core.config import AuthSettings, DatabaseSettings
@@ -44,3 +45,4 @@ app.add_exception_handler(AuthError, handle_auth_error)
 app.include_router(health_router, prefix="/api/v1")
 app.include_router(ready_router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
+app.include_router(organisations_router, prefix="/api/v1")

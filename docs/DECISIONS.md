@@ -30,6 +30,10 @@ Status: proposed implementation baseline based on prior user decisions; record a
 | ADR-24 | Fix each refresh family's expiry at login | Rotation preserves the original deadline. Reuse or logout revokes the affected family's active refresh session. Independent logins retain their own families. |
 | ADR-25 | Pin access tokens to HS256, issuer and audience | Generate an environment-specific 32-byte signing key. Fetch the current account for protected requests and use short expiry for already-issued access tokens. |
 | ADR-26 | Bound local authentication abuse | Use a per-process rate limiter and cap concurrent Argon2id work. This supports the single-worker prototype. Shared throttling is deferred. |
+| ADR-27 | Separate organisation membership from global roles | Matching members can read. Owners can manage the name and onboarding locations. Active admins can review and verify profiles. Admin status alone gives no exact location access. |
+| ADR-28 | Check the expected status for an explicit verification action | Active admins approve, reject, or suspend under an organisation row lock. A bounded reason code and latest decision actor/time preserve a sanitized audit trail. |
+| ADR-29 | Replay verification results from their audit events | Revision `0003` stores hashed keys and request fingerprints scoped to actor and operation. Replays return the original decision for 24 hours. Unreused expired keys need future cleanup. |
+| ADR-30 | Provision synthetic admins through the local CLI | Use the dedicated loopback development app account and a private password prompt. Normalize and hash credentials with the existing auth code. Refuse to alter conflicting accounts. |
 
 ## Initial configuration assumptions (adjustable, not validated)
 - 30/30/25/15 score weights; configurable, versioned.

@@ -46,12 +46,14 @@ async def handle_auth_error(_request: Request, error: AuthError) -> JSONResponse
 
 
 class AuthRoute(APIRoute):
+    unavailable_message = "Authentication is unavailable."
+
     def get_route_handler(self):
         handle = super().get_route_handler()
 
         async def route(request: Request) -> Response:
             try:
-                if request.method == "POST":
+                if request.method in {"POST", "PATCH"}:
                     # Limit the stream before FastAPI parses JSON, including chunked bodies.
                     body = bytearray()
                     async for chunk in request.stream():
@@ -76,9 +78,7 @@ class AuthRoute(APIRoute):
                 )
             except SQLAlchemyError:
                 return auth_error_response(
-                    AuthError(
-                        503, "DEPENDENCY_UNAVAILABLE", "Authentication is unavailable."
-                    )
+                    AuthError(503, "DEPENDENCY_UNAVAILABLE", self.unavailable_message)
                 )
             response.headers["Cache-Control"] = "no-store"
             return response

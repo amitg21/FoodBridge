@@ -147,10 +147,25 @@ def migrated_database():
                 == "0001"
             )
 
-        command.upgrade(config, "head")
+        command.upgrade(config, "0002")
+        with database.engine.connect() as connection:
+            assert set(inspect(connection).get_table_names()) == (
+                IDENTITY_TABLES - {"idempotency_keys"}
+            ) | {VERSION_TABLE}
+        command.upgrade(config, "0003")
         assert_identity_schema(database)
         with pytest.raises(SystemExit, match="disposable=yes"):
             command.downgrade(migration_config("target=test"), "0001")
+        assert_identity_schema(database)
+
+        command.downgrade(config, "0002")
+        with database.engine.connect() as connection:
+            assert "idempotency_keys" not in inspect(connection).get_table_names()
+            assert (
+                connection.scalar(text("SELECT version_num FROM alembic_version"))
+                == "0002"
+            )
+        command.upgrade(config, "0003")
         assert_identity_schema(database)
 
         command.downgrade(config, "base")
@@ -179,7 +194,7 @@ def assert_identity_schema(database: Database) -> None:
         inspector = inspect(connection)
         assert set(inspector.get_table_names()) == IDENTITY_TABLES | {VERSION_TABLE}
         assert (
-            connection.scalar(text("SELECT version_num FROM alembic_version")) == "0002"
+            connection.scalar(text("SELECT version_num FROM alembic_version")) == "0003"
         )
         schema_collation = connection.scalar(
             text(
@@ -191,7 +206,7 @@ def assert_identity_schema(database: Database) -> None:
             "SELECT TABLE_NAME, ENGINE, TABLE_COLLATION FROM information_schema.TABLES "
             "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME <> 'alembic_version'"
         ).all()
-        assert len(table_info) == 6
+        assert len(table_info) == len(IDENTITY_TABLES)
         assert all(
             engine == "InnoDB" and collation == schema_collation
             for _, engine, collation in table_info

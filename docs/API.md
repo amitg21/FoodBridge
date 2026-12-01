@@ -1,6 +1,6 @@
 # FoodBridge — REST API contract
 
-Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access tokens on protected endpoints. All request and response models are typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope lists to the authorized user, organization or assigned resource as applicable. P1.2 covers liveness, readiness and the five authentication routes below. Other endpoints are planned.
+Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access tokens on protected endpoints. All request and response models are typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope lists to the authorized user, organization or assigned resource as applicable. P1.2 covers health, readiness and authentication. P1.3 covers the organisation and onboarding location routes.
 
 ## Error and retry conventions
 ```json
@@ -19,11 +19,13 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 | POST /auth/logout | Bearer access token and refresh token in the body. Revokes the caller's corresponding refresh family. Returns 204 for a valid caller with a well-formed token, including already revoked, unknown or unowned tokens. |
 | GET /users/me | Bearer access token. Returns 200 with the caller's account fields. |
 | PATCH /users/me | Planned own-profile editing. Role and verification remain server managed. |
-| POST /organisations | donor/recipient; own org, pending |
-| GET/PATCH /organisations/{id} | own membership/admin, no self-verification |
-| POST /organisations/{id}/verify | admin; approve/reject/suspend with reason |
-| POST /locations | verified own org or onboarding as needed |
-| GET/PATCH /locations/{id} | own organisation or specifically authorized admin; participants see precise pickup only via the relevant allocation detail after acceptance or assignment |
+| POST /organisations | Active donor or recipient with no membership. Creates a PENDING organisation of the matching type and an OWNER membership. Returns 201. |
+| GET /organisations/{id} | Matching organisation member or active admin. Returns the organisation profile. |
+| PATCH /organisations/{id} | Active owner of the matching organisation. Updates the organisation name. |
+| POST /organisations/{id}/verify | Active admin. Requires a verification decision and an `Idempotency-Key` header. |
+| POST /locations | Active owner of a matching PENDING or VERIFIED organisation. Returns 201. |
+| GET /locations/{id} | Active member of the matching organisation. Returns the private location fields. |
+| PATCH /locations/{id} | Active owner of a matching PENDING or VERIFIED organisation. Updates supplied location fields. |
 | POST /donations | verified donor; create listing and safety record |
 | GET /donations | donor own/admin; recipient obtains offers instead of browsing private locations |
 | GET/PATCH /donations/{id} | owner/admin read; owner edit before reservation |
@@ -72,6 +74,34 @@ Use `Authorization: Bearer <access_token>` for protected requests. Send credenti
 Access JWTs last up to 15 minutes. A login begins a refresh family with a fixed lifetime of up to seven days. A refresh replaces the previous token and preserves the deadline. Reuse of a rotated token revokes the active descendant in that family. Keep one refresh request in flight per family. If two requests use the same token, one can return a new pair before the other revokes its refresh token. The client must sign in again after a rejected refresh. Logout and replay leave already-issued access tokens usable until expiry unless the account is disabled or removed.
 
 Missing or invalid authentication returns a generic 401 `INVALID_CREDENTIALS` with a Bearer challenge. Duplicate registration returns 409 `EMAIL_CONFLICT`, which can reveal whether an address is registered. Invalid request bodies return 422 `INVALID_INPUT`, oversized bodies return 413 `REQUEST_TOO_LARGE`, and throttled requests return 429 `RATE_LIMITED` with `Retry-After`. Missing auth configuration or a database failure on an auth route returns 503 `DEPENDENCY_UNAVAILABLE`. Error bodies omit submitted credentials and tokens.
+
+## Organisation onboarding and verification
+
+| Request or response | Fields |
+|---|---|
+| Create organisation | `name` (1–160 characters), `type` (`DONOR` or `RECIPIENT`) |
+| Update organisation | `name` |
+| Organisation profile | `id`, `name`, `type`, `verification_status`, nullable `verified_at` |
+| Verification request | `action` (`APPROVE`, `REJECT`, `SUSPEND`), `expected_status`, `reason` |
+| Verification result | `id` (organisation), `verification_status`, `verified_by`, `verified_at` |
+| Create location | `organisation_id`, `label` (1–120 characters), `address_private` (1–255 characters), numeric `latitude`, numeric `longitude` |
+| Update location | One or more non-null `label`, `address_private`, `latitude` or `longitude` values |
+| Location result | `id`, `organisation_id`, `label`, `address_private`, numeric `latitude`, numeric `longitude` |
+
+All these routes require bearer authentication and an active account. Organisation reads and writes check membership separately from the global account role. An OWNER can edit the profile, and a MEMBER can read it. An active ADMIN can read the profile for verification. Public inputs reject extra fields, including membership roles, verification fields, and location reassignment. Existing membership holds the one-organisation slot across all verification states. The API returns 401 for invalid authentication, 403 for disallowed actions within a visible scope, 404 for missing or out-of-scope resources, and 409 for duplicate onboarding or a conflicting decision. Malformed bodies and missing or malformed idempotency headers return 422.
+
+| Expected current state | Action | Result |
+|---|---|---|
+| PENDING | APPROVE | VERIFIED |
+| PENDING | REJECT | REJECTED |
+| VERIFIED | SUSPEND | SUSPENDED |
+| REJECTED or SUSPENDED | APPROVE | VERIFIED |
+
+Verification requires the expected status to match the locked row and the action to match this table. `reason` is one of `REVIEW_COMPLETED`, `ELIGIBILITY_CONFIRMED`, `INCOMPLETE_INFORMATION`, or `POLICY_CONCERN`. The service records the latest decision actor and UTC time and audits the state change. Reason codes keep free-text personal details out of the audit.
+
+Use a new `Idempotency-Key` of 1–128 ASCII letters, digits, periods, underscores, tildes, or hyphens for each intentional verification. The key is scoped to the active administrator and verification operation. For 24 hours, a retry with the same organisation, action, expected status, and reason returns the original 200 result, even after subsequent decisions. Changing any of those fields with the same unexpired key returns 409. Failed operations do not consume the key. After expiry, the key can be used for a new decision subject to the usual state checks.
+
+Location coordinates allow up to six decimal places, with latitude between −90 and 90 and longitude between −180 and 180. Global ADMIN status alone gives no private location access in P1.3. Location discovery, allocation-based disclosure, and any future location-specific administrative grant are outside these routes.
 
 ## Representative contracts
 POST `/donations` (fictional data, valid times generated relative to demo clock; here illustrative only):

@@ -155,6 +155,18 @@ Test auth with synthetic accounts over local loopback or USB forwarding. The Wi-
 
 The 2026-12-01 local verification used Windows and CPython 3.14.6. All 88 backend tests passed in 3.30 seconds, including the 40 MySQL integration tests. The pinned auth packages installed from binary wheels, `pip check` passed, and live liveness and readiness each returned HTTP 200 with `{"status":"ok"}`. The test schema finished at revision `0002`. P1.2 requires no database migration.
 
+### Provision a synthetic administrator
+
+After applying revision `0003`, run this from `backend/` in an interactive PowerShell terminal with the regular development app settings. Enter and confirm a new password privately at the non-echoing prompts. Use a fictional address under a `.invalid` domain and a unique synthetic name.
+
+```powershell
+.\.venv\Scripts\python.exe -m app.cli.create_admin --email admin@example.invalid --display-name 'Synthetic Admin'
+```
+
+The tool requires the loopback `foodbridge_dev` schema and authenticated `foodbridge_app@127.0.0.1` account. It creates a new ADMIN and a sanitized audit event in one transaction. An existing email returns a conflict without changing that account. Sign in with the usual authentication endpoint, then use the [organisation verification contract](docs/API.md#organisation-onboarding-and-verification). The CLI output contains the created account's UUID.
+
+The 2026-12-02 local Windows verification passed all 115 backend tests. Both schemas reported Alembic `0003 (head)`, and the development upgrade used the dedicated `foodbridge_migrate` account. Live health and readiness each returned HTTP 200. The separate review session passed 54 focused tests, Ruff lint and formatting, and `pip check`. It rendered the upgrade and disposable-test downgrade SQL offline. Windows socket error 10013 prevented that session from querying the live MySQL schemas.
+
 ### Configure local MySQL for P0.7
 
 #### Verified loopback-only configuration
@@ -196,7 +208,7 @@ CREATE USER 'foodbridge_migrate'@'127.0.0.1' IDENTIFIED WITH caching_sha2_passwo
 CREATE USER 'foodbridge_test'@'127.0.0.1' IDENTIFIED WITH caching_sha2_password BY RANDOM PASSWORD;
 ```
 
-With `partial_revokes` off (`0`), use the grants below. With it on (`1`), omit the backslash before each underscore in the three `ON` clauses. The runtime account gets data privileges only. Revision `0002` needs `CREATE` and `REFERENCES` for its tables with inline keys and foreign keys. The disposable test schema also needs `DROP` for downgrade verification.
+With `partial_revokes` off (`0`), use the grants below. With it on (`1`), omit the backslash before each underscore in the three `ON` clauses. The runtime account gets data privileges only. Revisions `0002` and `0003` use `CREATE` and `REFERENCES` for their tables with inline keys and foreign keys. The disposable test schema also needs `DROP` for downgrade verification. A working P1.1 setup already has these grants.
 
 ```sql
 GRANT SELECT, INSERT, UPDATE, DELETE ON `foodbridge\_dev`.* TO 'foodbridge_app'@'127.0.0.1';
@@ -216,12 +228,12 @@ Keep the `DB_NAME=foodbridge_dev`, `DB_USER=foodbridge_app`, `TEST_DB_NAME=foodb
 
 For an existing P0.7 setup, inspect `SHOW GRANTS` for the three accounts. Grant only the missing privileges on their respective schema scopes. With `partial_revokes=0`, use escaped underscores for exact scope. If an existing scope has a wildcard underscore, add the grants on the escaped scope and revoke the old wildcard grant. Verify runtime has no schema-changing privileges and `SHOW COLLATION WHERE Collation = 'utf8mb4_0900_bin'` returns one row before upgrading.
 
-From `backend/`, run the MySQL checks against the dedicated, disposable `foodbridge_test` schema. They query development with read-only SQL. The migration tests cycle the test schema through `0001`, `0002`, and an empty state. They refuse to clear a schema containing unrelated tables or identity records. Keep the test schema exclusively for these checks and take other processes off it during the run.
+From `backend/`, run the regression suite against the dedicated, disposable `foodbridge_test` schema. It queries development with read-only SQL. The migration tests cycle the test schema through `0001`, `0002`, `0003`, and an empty state. They refuse to clear a schema containing unrelated tables or application records. Keep the test schema exclusively for these checks and take other processes off it during the run.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -m mysql
-.\.venv\Scripts\python.exe -m alembic -x target=test current
+.\.venv\Scripts\python.exe -m pytest -x --tb=short
+.\.venv\Scripts\python.exe -m alembic -x target=test current --check-heads
 ```
 
 After the test checks pass, use the migration account to upgrade the dedicated **development** schema. Enter the password privately in PowerShell 7. The guard verifies the local host and port, schema, and authenticated account before Alembic runs. Start the API separately with the runtime credentials in `.env`.
@@ -244,7 +256,7 @@ try {
 }
 ```
 
-For a P1.1 upgrade, expect `0001` before the upgrade and `0002 (head)` afterward. Use the [migration recovery notes](docs/DATABASE.md#recovering-from-a-partially-applied-migration) if SQL execution fails. Development is forward-only.
+For a P1.3 upgrade from P1.2, expect `0002` before the upgrade and `0003 (head)` afterward. Use the [migration recovery notes](docs/DATABASE.md#recovering-from-a-partially-applied-migration) if SQL execution fails. Development is forward-only.
 
 Restart Uvicorn after editing `.env`. With valid auth settings and MySQL reachable, both commands return HTTP 200 and `{"status":"ok"}`. When MySQL or authentication configuration is unavailable, `/ready` returns a generic 503 and `/health` still returns 200.
 

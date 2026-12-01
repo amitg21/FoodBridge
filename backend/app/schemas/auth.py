@@ -45,10 +45,9 @@ class Credentials(BaseModel):
         return value
 
 
-class Registration(Credentials):
+class NewAccount(Credentials):
     password: Annotated[SecretStr, Field(min_length=15, max_length=128)]
     display_name: Annotated[str, Field(max_length=128)]
-    role: Literal["DONOR", "RECIPIENT"]
 
     @field_validator("display_name")
     @classmethod
@@ -59,6 +58,10 @@ class Registration(Credentials):
         ):
             raise ValueError("Enter a valid display name")
         return name
+
+
+class Registration(NewAccount):
+    role: Literal["DONOR", "RECIPIENT"]
 
 
 class RefreshRequest(BaseModel):
