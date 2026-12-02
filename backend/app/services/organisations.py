@@ -22,6 +22,7 @@ from app.schemas.organisations import (
     OrganisationCreate,
     OrganisationPatch,
     OrganisationView,
+    OwnOrganisationView,
     VerificationRequest,
     VerificationResult,
 )
@@ -132,6 +133,30 @@ def require_location_writable(organisation: Organisation) -> None:
 class OrganisationService:
     def __init__(self, database: Database) -> None:
         self.database = database
+
+    def get_own(self, actor_id: str) -> OwnOrganisationView | None:
+        with self.database.sessions() as session:
+            actor = active_actor(session, actor_id)
+            if actor.role not in {"DONOR", "RECIPIENT"}:
+                return None
+            result = session.execute(
+                select(Organisation, OrganisationMember.membership_role)
+                .join(
+                    OrganisationMember,
+                    OrganisationMember.organisation_id == Organisation.id,
+                )
+                .where(
+                    OrganisationMember.user_id == actor.id,
+                    Organisation.type == actor.role,
+                )
+            ).one_or_none()
+            if result is None:
+                return None
+            organisation, membership_role = result
+            return OwnOrganisationView(
+                organisation=organisation_view(organisation),
+                membership_role=membership_role,
+            )
 
     def create(self, actor_id: str, data: OrganisationCreate) -> OrganisationView:
         with self.database.sessions.begin() as session:

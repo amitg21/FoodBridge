@@ -20,7 +20,7 @@ Work through one task ID at a time with Codex. A phase is complete only after it
 - [x] P1.1 Migrate user, org, membership, `locations`, refresh session and audit tables. Create `locations` once for reuse in Phase 2. Enforce unique normalized email and role rules. Verified on 2026-11-30. The dedicated migration account applied revision `0002` to `foodbridge_dev` and confirmed `0002 (head)`. All 47 backend tests passed, including the upgrade, repeat upgrade, downgrade and re-upgrade cycles in the disposable MySQL test schema, schema comparison, identity constraints, runtime grants, liveness and readiness. Ruff lint and formatting and `pip check` passed.
 - [x] P1.2 Register, log in, refresh, log out and read the current user with Argon2id, signed expiring access tokens and rotated, hashed refresh tokens. Require a JWT secret and reject invalid or disabled accounts. Verified on 2026-12-01. The local Windows run passed all 88 backend tests, including MySQL rotation, replay and concurrency tests. Live health and readiness returned HTTP 200. The review session passed 40 focused tests, Ruff lint and formatting, and `pip check`. P1.2 adds no migration. The live test suite verified the test schema at `0002`, and development was last verified at `0002` in P1.1. The review session's fresh loopback queries were blocked by Windows socket permissions.
 - [x] P1.3 Create organization profile and admin verification, including persistence for verification idempotency. Seed a synthetic admin only through the documented local CLI. Enforce organization and role guards in API. Verified on 2026-12-02. The local Windows run passed all 115 backend tests, confirmed both schemas at `0003 (head)` after the dedicated development migration, and received HTTP 200 from live health and readiness. The review session passed 54 focused tests, Ruff lint and formatting, and `pip check`.
-- [ ] P1.4 Mobile auth routes, registration, secure token storage, session restoration and logout; show pending verification status.
+- [x] P1.4 Mobile auth routes, registration, secure token storage, session restoration and logout, with organisation onboarding and verification status. On 2026-12-02, Amit confirmed the full local backend regression and the physical Android 13 acceptance checklist passed. The review session passed 23 mobile tests, TypeScript, ESLint, 54 focused backend tests, Ruff lint and formatting, and the targeted credential scan. Android development and release bundle exports passed.
 - [ ] P1.5 Test role escalation, cross-org access, expiry, invalid tokens, revoked sessions and organization verification.
 
 **Gate 1:** A synthetic donor and recipient sign in; admin approves them; unverified and unauthorized actions return appropriate errors.
@@ -81,8 +81,10 @@ Work through one task ID at a time with Codex. A phase is complete only after it
 
 ## Phase 8 — Analytics and polish (week 7)
 - [ ] P8.1 Add role-scoped impact dashboard, completed servings/allocations, cancellation/expiry, demand fulfillment and allocation rate with clear denominators.
-- [ ] P8.2 Improve accessible labels, keyboard behavior, touch targets, error messages, offline read-only caching and optional Hindi localization if time permits.
+- [ ] P8.2 Polish the emerald UI with custom branding and an app logo, stronger typography and hierarchy, role-specific dashboards, consistent icons and reusable components, semantic verification indicators, and bottom navigation where appropriate. Improve loading, empty and error states, add dark mode and subtle animations, and validate responsive layouts, accessible labels, keyboard behavior and touch targets. Include offline read-only caching and optional Hindi localization if time permits.
 - [ ] P8.3 Demo story: fictional 200-serving donation, multi-recipient split, cancellation, rematch, OTP completion, benchmark chart.
+
+Keep the emerald theme and shared components during development. Fix functional layout, scrolling, and accessibility defects as they arise.
 
 **Gate 8:** UI clear on physical Android 13, analytics match DB fixtures, demo can be reset safely.
 

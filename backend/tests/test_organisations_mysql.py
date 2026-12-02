@@ -30,6 +30,7 @@ from app.services.organisations import OrganisationService
 
 ORG_PATH = "/api/v1/organisations"
 LOC_PATH = "/api/v1/locations"
+OWN_ORG_PATH = "/api/v1/users/me/organisation"
 pytestmark = pytest.mark.mysql
 
 
@@ -124,6 +125,7 @@ def decide(
 def test_onboarding_and_atomic_owner_membership(world, auth_database, role):
     client, actor, headers, _, _ = world
     owner = actor(role)
+    assert client.get(OWN_ORG_PATH, headers=headers(owner)).json() is None
     response = onboard(client, headers(owner), role)
     assert response.status_code == 201
     result = response.json()
@@ -143,6 +145,42 @@ def test_onboarding_and_atomic_owner_membership(world, auth_database, role):
             result["id"],
         )
     assert onboard(client, headers(owner), role).status_code == 409
+    assert client.get(OWN_ORG_PATH, headers=headers(owner)).json() == {
+        "organisation": result,
+        "membership_role": "OWNER",
+    }
+
+
+def test_own_organisation_lookup_requires_auth_and_matching_membership(
+    world, auth_database
+):
+    client, actor, headers, _, _ = world
+    owner, member, outsider = (actor("DONOR") for _ in range(3))
+    admin = actor("ADMIN")
+    mismatched = actor("RECIPIENT")
+    disabled = actor("DONOR", active=False)
+    organisation = onboard(client, headers(owner)).json()
+    with auth_database.sessions.begin() as session:
+        session.add_all(
+            OrganisationMember(
+                user_id=user,
+                organisation_id=organisation["id"],
+                membership_role="MEMBER",
+            )
+            for user in (member, mismatched, disabled)
+        )
+    assert client.get(OWN_ORG_PATH).status_code == 401
+    assert client.get(OWN_ORG_PATH, headers=headers(disabled)).status_code == 401
+    for user in (outsider, admin, mismatched):
+        response = client.get(OWN_ORG_PATH, headers=headers(user))
+        assert response.status_code == 200
+        assert response.json() is None
+    response = client.get(OWN_ORG_PATH, headers=headers(member))
+    assert response.status_code == 200
+    assert response.json() == {
+        "organisation": organisation,
+        "membership_role": "MEMBER",
+    }
 
 
 def test_onboarding_permission_rejections(world):

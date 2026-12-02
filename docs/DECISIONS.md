@@ -34,6 +34,15 @@ Status: proposed implementation baseline based on prior user decisions; record a
 | ADR-28 | Check the expected status for an explicit verification action | Active admins approve, reject, or suspend under an organisation row lock. A bounded reason code and latest decision actor/time preserve a sanitized audit trail. |
 | ADR-29 | Replay verification results from their audit events | Revision `0003` stores hashed keys and request fingerprints scoped to actor and operation. Replays return the original decision for 24 hours. Unreused expired keys need future cleanup. |
 | ADR-30 | Provision synthetic admins through the local CLI | Use the dedicated loopback development app account and a private password prompt. Normalize and hash credentials with the existing auth code. Refuse to alter conflicting accounts. |
+| ADR-31 | Keep mobile access tokens in memory and persist scoped refresh tokens in SecureStore | Single-flight rotation clears the old stored token before transmission and persists the replacement before releasing waiting requests. An ambiguous refresh requires sign-in. |
+| ADR-32 | Resolve organisation membership from the authenticated API | The read-only self lookup supports onboarding after reinstall or sign-in on a different phone. It exposes the matching profile and membership role. |
+| ADR-33 | Schedule the visual redesign for Phase 8 | P1.4's interface is accepted for development. Preserve the emerald theme and shared components, and fix functional layout, scrolling and accessibility issues as they arise. Phase 8 owns branding, dashboard design and visual polish. |
+| ADR-34 | Keep verified Expo SDK 58 pins for mobile authentication | Retain Expo `58.0.26`, Expo Router `58.0.32` and SecureStore `58.0.3`. Review the recommended Expo `~58.1.0` and Expo Router `~58.0.33` as deferred maintenance with mobile and Android regression checks. |
+
+### Deferred verification review
+
+- Evaluate a decision version check for the verification ABA case, where intervening decisions return the organisation to its previous status.
+- Plan cleanup for expired idempotency rows that have never been reused, while preserving the replay window.
 
 ## Initial configuration assumptions (adjustable, not validated)
 - 30/30/25/15 score weights; configurable, versioned.

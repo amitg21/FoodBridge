@@ -14,7 +14,9 @@ export class ApiError extends Error {
   }
 }
 
-function normalizeBaseUrl(value: string | undefined): string {
+type Transport = 'diagnostic' | 'loopback' | 'https';
+
+function normalizeBaseUrl(value: string | undefined, transport: Transport): string {
   const baseUrl = value?.trim().replace(/\/$/, '') ?? '';
   const match = /^https?:\/\/(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::(\d{1,5}))?\/api\/v1$/i.exec(baseUrl);
   if (!match || (match[1] && (Number(match[1]) === 0 || Number(match[1]) > 65535))) {
@@ -22,6 +24,12 @@ function normalizeBaseUrl(value: string | undefined): string {
       'configuration',
       'Set EXPO_PUBLIC_API_BASE_URL to an HTTP(S) URL ending in /api/v1.',
     );
+  }
+  if (baseUrl.toLowerCase().startsWith('http:') && transport !== 'diagnostic') {
+    const loopback = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/api\/v1$/i.test(baseUrl);
+    if (transport !== 'loopback' || !loopback) {
+      throw new ApiError('configuration', 'Use an HTTPS API URL or the development USB loopback connection.');
+    }
   }
   return baseUrl;
 }
@@ -35,9 +43,11 @@ function errorCode(payload: unknown): string | undefined {
 
 export function createApiClient(
   configuredUrl: string | undefined,
-  { timeoutMs = 5000, fetcher = fetch } = {},
+  { timeoutMs = 5000, fetcher = fetch, transport = 'diagnostic' }: {
+    timeoutMs?: number; fetcher?: typeof fetch; transport?: Transport;
+  } = {},
 ) {
-  const baseUrl = normalizeBaseUrl(configuredUrl);
+  const baseUrl = normalizeBaseUrl(configuredUrl, transport);
 
   async function request<T>(
     path: `/${string}`,
@@ -61,12 +71,16 @@ export function createApiClient(
       try {
         response = await fetcher(`${baseUrl}${path}`, {
           ...options,
+          credentials: 'omit',
+          redirect: 'error',
           headers,
           signal: controller.signal,
         });
       } catch {
         throw new ApiError('network', 'The API could not be reached.');
       }
+
+      if (response.status === 204 || response.status === 205) return decode(undefined);
 
       let payload: unknown;
       try {

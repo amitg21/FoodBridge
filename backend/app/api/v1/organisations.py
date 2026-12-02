@@ -11,6 +11,7 @@ from app.schemas.organisations import (
     OrganisationCreate,
     OrganisationPatch,
     OrganisationView,
+    OwnOrganisationView,
     VerificationRequest,
     VerificationResult,
 )
@@ -38,6 +39,13 @@ IdempotencyHeader = Annotated[
         pattern=r"^[A-Za-z0-9._~-]+$",
     ),
 ]
+
+
+@router.get("/users/me/organisation")
+def get_own_organisation(
+    user: CurrentUser, service: Organisations
+) -> OwnOrganisationView | None:
+    return service.get_own(user.id)
 
 
 @router.post("/organisations", status_code=201)

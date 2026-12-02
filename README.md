@@ -97,6 +97,91 @@ Gate 0 was verified on 2026-11-29 with Expo Go on a physical Android 13 phone us
 
 For a development Android bundle check from `mobile/`, run `npm exec -- expo export --platform android --dev --output-dir dist/android-dev`. For the full backend regression from `backend/` with P0.7 provisioned, run `.\.venv\Scripts\python.exe -m pytest`. The MySQL migration test uses the isolated test schema.
 
+## Test mobile authentication on Android 13
+
+P1.4 uses Expo SecureStore `58.0.3`, included in SDK 58 Expo Go. Expo stays pinned to `58.0.26` and Expo Router to `58.0.32`. The online check recommended Expo `~58.1.0` and Expo Router `~58.0.33`. Review those updates as deferred maintenance and repeat the mobile and Android checks before adopting them. A later native build uses the SecureStore config plugin for Android backup exclusions. Biometric prompts are outside this flow. On Android, SecureStore data is lost when the app is uninstalled or its storage is cleared.
+
+The current pins passed all 23 mobile tests, TypeScript, ESLint, and Android development and release bundle exports. The local Expo compatibility manifest accepted all three pins. The targeted scan of 82 repository files and Android bundles found no credential matches. The review session passed 54 focused backend tests and collected 116 tests for the full suite. Windows socket error 10013 blocked its MySQL connection. In local Windows PowerShell, Amit confirmed the full backend regression passed.
+
+On 2026-12-02, Amit confirmed the physical Android 13 acceptance checklist passed. This covered authentication, organisation onboarding, profile retrieval, verification status, SecureStore restoration, logout, protected navigation, and backend outage recovery. The functional emerald interface is accepted for development. Branding and visual polish are scheduled for [Phase 8](ROADMAP.md#phase-8--analytics-and-polish-week-7).
+
+Use synthetic identities over USB. The Wi-Fi instructions above can still be used for the development connection panel. Authentication requires HTTPS in release builds and accepts HTTP only for development loopback.
+
+In PowerShell window 1:
+
+```powershell
+Set-Location 'C:\Users\amitg\Projects\FoodBridge\backend'
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
+```
+
+Attach the phone, enable USB debugging, and authorize the PC. In PowerShell window 2:
+
+```powershell
+Set-Location 'C:\Users\amitg\Projects\FoodBridge\mobile'
+$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+& $adb devices
+& $adb -d reverse tcp:8000 tcp:8000
+& $adb -d reverse tcp:8081 tcp:8081
+& $adb -d reverse --list
+npm ci
+$env:EXPO_PUBLIC_API_BASE_URL = 'http://127.0.0.1:8000/api/v1'
+npm exec -- expo start --go --localhost --port 8081
+```
+
+Open the QR code in SDK 58 Expo Go. If the scanner cannot open it, enter `exp://127.0.0.1:8081` in Expo Go. Keep the USB connection and both PowerShell windows open.
+
+| Android 13 check | Expected behaviour |
+|---|---|
+| Sign in and register | Create separate donor and recipient accounts with unique `.invalid` emails, fictional display names and demo passwords. Check invalid input, password visibility, then sign in as each role. |
+| New and existing organisation | Set up one fictional organisation per account. Check `Pending verification`, sign out and back in, and confirm the existing organisation reappears. Change its name as owner. |
+| Verification status | Use the documented synthetic-admin CLI and [verification API](docs/API.md#organisation-onboarding-and-verification). Enter the organisation UUID from the lookup in the admin request. Use a new idempotency key for each intentional decision. Approve one pending organisation and reject the other. Refresh the status on the phone. Suspend the approved organisation and refresh again. Check all four labels. |
+| Session restoration | Force-close Expo Go using Android app settings and reopen the same FoodBridge project while FastAPI is reachable. Confirm the signed-in home and profile return. Repeat to exercise persistence of the rotated refresh token. |
+| Logout and protected routes | Sign out, use Android Back, then force-close and reopen. Confirm signed-out UI and no profile or organisation access from the old navigation history. If testing a deep link, open `exp://127.0.0.1:8081/--/profile` while signed out and confirm it routes to sign-in. |
+| Backend outage | Stop FastAPI and retry sign-in or organisation lookup. Check the connection error. Restart FastAPI and retry. Repeat a cold start during an outage to check that an unconfirmed renewal asks for a fresh sign-in. |
+| Secure storage | Confirm opening a fresh FoodBridge session brings up sign-in. Confirm the app restores after force-close and remains signed out after logout and reopen. Use a disposable Expo Go install if testing OS-level app-data clearing, since that clears all Expo Go data. |
+
+For admin verification, use the existing `POST /auth/login` and `POST /organisations/{id}/verify` APIs under `http://127.0.0.1:8000/api/v1`. The following PowerShell commands prompt for a synthetic account password and keep tokens in memory. First resolve an organisation ID using the donor or recipient account that owns it.
+
+```powershell
+$api = 'http://127.0.0.1:8000/api/v1'
+function Get-DemoTokens([string] $Email) {
+    $password = Read-Host "Demo password for $Email" -AsSecureString
+    $body = @{
+        email = $Email
+        password = [System.Net.NetworkCredential]::new('', $password).Password
+    } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri "$api/auth/login" -ContentType 'application/json' -Body $body
+}
+
+$member = Get-DemoTokens (Read-Host 'Synthetic donor or recipient email')
+$membership = Invoke-RestMethod -Uri "$api/users/me/organisation" -Headers @{
+    Authorization = "Bearer $($member.access_token)"
+}
+if ($null -eq $membership) { throw 'Create the synthetic organisation on the phone first.' }
+$orgId = $membership.organisation.id
+$admin = Get-DemoTokens (Read-Host 'Synthetic administrator email')
+$headers = @{
+    Authorization = "Bearer $($admin.access_token)"
+    'Idempotency-Key' = [guid]::NewGuid().ToString()
+}
+$decision = @{
+    action = 'APPROVE'
+    expected_status = 'PENDING'
+    reason = 'REVIEW_COMPLETED'
+} | ConvertTo-Json -Compress
+Invoke-RestMethod -Method Post -Uri "$api/organisations/$orgId/verify" -Headers $headers `
+    -ContentType 'application/json' -Body $decision | Select-Object verification_status
+Remove-Variable member, admin, headers
+```
+
+For rejection use `REJECT` with `PENDING`. For suspension use `SUSPEND` with `VERIFIED`. Rerun the block with the relevant synthetic account and decision. Share only verification states, HTTP status codes and test outcomes.
+
+From `backend/` in local PowerShell, run the full regression against the existing isolated test schema. The suite includes the own-organisation lookup and uses Alembic `0003`.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -x --tb=short
+```
+
 ## Run the backend on Windows
 
 From the repository root in PowerShell, verify the Python version, create an isolated environment, and start FastAPI. This setup was tested on CPython 3.14.6. The venv executable can be used directly from PowerShell.

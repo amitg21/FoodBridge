@@ -18,6 +18,7 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 | POST /auth/refresh | Public with the refresh token in the body. Returns 200 with a new token pair. |
 | POST /auth/logout | Bearer access token and refresh token in the body. Revokes the caller's corresponding refresh family. Returns 204 for a valid caller with a well-formed token, including already revoked, unknown or unowned tokens. |
 | GET /users/me | Bearer access token. Returns 200 with the caller's account fields. |
+| GET /users/me/organisation | Bearer access token. Returns 200 with the caller's matching organisation and membership role, or JSON `null` when absent. |
 | PATCH /users/me | Planned own-profile editing. Role and verification remain server managed. |
 | POST /organisations | Active donor or recipient with no membership. Creates a PENDING organisation of the matching type and an OWNER membership. Returns 201. |
 | GET /organisations/{id} | Matching organisation member or active admin. Returns the organisation profile. |
@@ -82,6 +83,7 @@ Missing or invalid authentication returns a generic 401 `INVALID_CREDENTIALS` wi
 | Create organisation | `name` (1–160 characters), `type` (`DONOR` or `RECIPIENT`) |
 | Update organisation | `name` |
 | Organisation profile | `id`, `name`, `type`, `verification_status`, nullable `verified_at` |
+| Own organisation lookup | `organisation` (organisation profile) and `membership_role` (`OWNER` or `MEMBER`), or JSON `null` |
 | Verification request | `action` (`APPROVE`, `REJECT`, `SUSPEND`), `expected_status`, `reason` |
 | Verification result | `id` (organisation), `verification_status`, `verified_by`, `verified_at` |
 | Create location | `organisation_id`, `label` (1–120 characters), `address_private` (1–255 characters), numeric `latitude`, numeric `longitude` |

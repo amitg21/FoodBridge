@@ -67,6 +67,11 @@ class OrganisationView(BaseModel):
     verified_at: AwareDatetime | None
 
 
+class OwnOrganisationView(BaseModel):
+    organisation: OrganisationView
+    membership_role: Literal["OWNER", "MEMBER"]
+
+
 class VerificationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
