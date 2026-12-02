@@ -15,7 +15,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.mysql import BINARY, DATETIME, DECIMAL, TINYINT
+from sqlalchemy.dialects.mysql import BINARY, DATETIME, DECIMAL, INTEGER, TINYINT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -83,6 +83,9 @@ class Organisation(UpdatedRecord, Base):
     type: Mapped[str] = mapped_column(String(9, collation=EXACT_COLLATION))
     verification_status: Mapped[str] = mapped_column(
         String(9, collation=EXACT_COLLATION), server_default=text("'PENDING'")
+    )
+    verification_version: Mapped[int] = mapped_column(
+        INTEGER(unsigned=True), server_default=text("0")
     )
     verified_by: Mapped[str | None] = mapped_column(
         CHAR(36),

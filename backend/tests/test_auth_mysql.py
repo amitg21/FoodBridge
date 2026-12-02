@@ -208,13 +208,26 @@ def test_login_me_disabled_deleted_and_missing_credentials(
     assert tokens["expires_in"] == 900
     assert successful.headers["cache-control"] == "no-store"
     assert client.get("/api/v1/users/me", headers=headers(tokens)).json() == user
-    assert client.get("/api/v1/users/me").status_code == 401
-    assert (
-        client.get(
-            "/api/v1/users/me", headers={"Authorization": "Bearer malformed"}
-        ).status_code
-        == 401
+    now = utc_now()
+    expired_token = sign_access(
+        auth_app.state.auth.settings,
+        user["id"],
+        now - timedelta(minutes=16),
+        now - timedelta(minutes=1),
     )
+    missing = client.get("/api/v1/users/me")
+    public_error = missing.json()["error"]
+    for access_token in ("malformed", expired_token):
+        rejected = client.get(
+            "/api/v1/users/me", headers=headers({"access_token": access_token})
+        )
+        assert rejected.status_code == missing.status_code == 401
+        assert rejected.json()["error"] == {
+            **public_error,
+            "request_id": rejected.json()["error"]["request_id"],
+        }
+        assert rejected.headers["www-authenticate"] == "Bearer"
+        assert rejected.headers["cache-control"] == "no-store"
 
     with auth_database.sessions.begin() as session:
         session.get(User, user["id"]).role = "RECIPIENT"
@@ -317,6 +330,36 @@ def test_refresh_rejects_expired_and_logged_out_sessions(
     assert repeated.status_code == 204 and repeated.content == b""
     assert refresh(client, rotated["refresh_token"]).status_code == 401
     assert client.get("/api/v1/users/me", headers=headers(rotated)).status_code == 200
+
+
+def test_successive_refreshes_stop_at_original_family_deadline(
+    client, accounts, auth_database, monkeypatch
+):
+    now = utc_now().replace(microsecond=0)
+    deadline = now + timedelta(days=7)
+    monkeypatch.setattr("app.services.auth.utc_now", lambda: now)
+    user = accounts()
+    initial = login(client, user)
+    assert initial.status_code == 200
+
+    now += timedelta(days=3)
+    rotated = refresh(client, initial.json()["refresh_token"])
+    assert rotated.status_code == 200
+    assert rotated.json()["expires_in"] == 900
+
+    now = deadline - timedelta(seconds=1)
+    final = refresh(client, rotated.json()["refresh_token"])
+    assert final.status_code == 200
+    assert final.json()["expires_in"] == 1
+
+    now = deadline
+    assert refresh(client, final.json()["refresh_token"]).status_code == 401
+    with auth_database.sessions() as session:
+        family = session.scalars(
+            select(RefreshSession).where(RefreshSession.user_id == user["id"])
+        ).all()
+        assert len(family) == 3
+        assert {row.expires_at for row in family} == {deadline}
 
 
 def test_logout_cannot_revoke_another_users_family(client, accounts):

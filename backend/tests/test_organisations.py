@@ -1,4 +1,5 @@
 from getpass import GetPassWarning
+from hashlib import sha256
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
@@ -42,18 +43,25 @@ def test_organisation_and_verification_validation():
             {
                 "action": "APPROVE",
                 "expected_status": "PENDING",
+                "expected_version": 0,
                 "reason": "arbitrary user-supplied text",
             }
         )
     assert ("VERIFIED", "REJECT") not in VERIFICATION_TRANSITIONS
     payload = VerificationRequest(
-        action="APPROVE", expected_status="PENDING", reason="REVIEW_COMPLETED"
+        action="APPROVE",
+        expected_status="PENDING",
+        expected_version=0,
+        reason="REVIEW_COMPLETED",
     )
     org = uuid4()
     assert verification_digest(org, payload) == verification_digest(
         org, payload.model_copy()
     )
     assert verification_digest(org, payload) != verification_digest(uuid4(), payload)
+    assert verification_digest(org, payload) != verification_digest(
+        org, payload.model_copy(update={"expected_version": 1})
+    )
     assert verification_digest(org, payload) != verification_digest(
         org, payload.model_copy(update={"reason": "POLICY_CONCERN"})
     )
@@ -92,6 +100,29 @@ def test_cli_password_prompt_and_sanitized_output(monkeypatch, capsys, case):
         assert database.engine.dispose.call_count == 1
     else:
         target.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [None, -1, 1.5, "1", True, 2**32])
+def test_verification_version_rejects_invalid_json_values(value):
+    with pytest.raises(ValidationError):
+        VerificationRequest(
+            action="APPROVE",
+            expected_status="PENDING",
+            expected_version=value,
+            reason="REVIEW_COMPLETED",
+        )
+
+
+def test_omitted_verification_version_preserves_legacy_fingerprint():
+    org = uuid4()
+    data = VerificationRequest(
+        action="APPROVE", expected_status="PENDING", reason="REVIEW_COMPLETED"
+    )
+    legacy = f"{org}:APPROVE:PENDING:REVIEW_COMPLETED".encode("ascii")
+    assert verification_digest(org, data) == sha256(legacy).digest()
+    assert verification_digest(
+        org, data.model_copy(update={"expected_version": 0})
+    ) != (sha256(legacy).digest())
 
 
 def test_cli_needs_the_local_development_database(monkeypatch):

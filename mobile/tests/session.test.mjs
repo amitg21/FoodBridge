@@ -91,6 +91,93 @@ test('rotation is single-flight and waiting requests wait for the SecureStore wr
   assert.equal(typeof api.refresh, 'function');
 });
 
+test('rotation updates the signed-in profile before waiting requests resume', async () => {
+  const { api, session, stored } = fixture();
+  await session.login(credentials);
+  const updated = { ...account, role: 'RECIPIENT', display_name: 'Updated Synthetic User' };
+  api.currentUser = async (access) => {
+    assert.equal(access, 'access-B');
+    assert.equal(stored(), null);
+    return updated;
+  };
+
+  await session.authorized(async (access) => {
+    if (access === 'access-A') throw unauthorized();
+    assert.deepEqual(session.getSnapshot(), { status: 'signed-in', account: updated });
+    assert.equal(stored(), pair('B').refresh_token);
+  });
+});
+
+test('rotation ends the session if the replacement access token resolves to a different account', async () => {
+  const { api, session, calls, stored } = fixture();
+  await session.login(credentials);
+  api.currentUser = async () => ({ ...account, id: 'different-synthetic-id' });
+
+  await assert.rejects(session.authorized(async (access) => {
+    assert.equal(access, 'access-A');
+    throw unauthorized();
+  }), /session ended/i);
+
+  assert.equal(stored(), null);
+  assert.equal(session.getSnapshot().status, 'signed-out');
+  assert.deepEqual(calls.filter(([action]) => action === 'write'), [['write', pair('A').refresh_token]]);
+  assert.ok(calls.some(([action, access]) => action === 'logout' && access === 'access-B'));
+});
+
+test('a queued request rejected with the replacement token never starts a second rotation', async () => {
+  const { api, session, calls, stored } = fixture();
+  await session.login(credentials);
+  const refreshing = deferred();
+  const replacement = deferred();
+  const finishOriginal = deferred();
+  api.refresh = async (value) => {
+    calls.push(['refresh', value]);
+    refreshing.resolve();
+    return replacement.promise;
+  };
+  const original = assert.rejects(session.authorized(async (access) => {
+    if (access === 'access-A') throw unauthorized();
+    return finishOriginal.promise;
+  }), /session ended/i);
+  await refreshing.promise;
+  const queued = assert.rejects(session.authorized(async (access) => {
+    assert.equal(access, 'access-B');
+    throw unauthorized();
+  }), { status: 401 });
+  replacement.resolve(pair('B'));
+  await queued;
+  finishOriginal.resolve();
+  await original;
+
+  assert.equal(calls.filter(([action]) => action === 'refresh').length, 1);
+  assert.equal(session.getSnapshot().status, 'signed-out');
+  assert.equal(stored(), null);
+});
+
+test('logout during the refreshed profile lookup discards the replacement token', async () => {
+  const { api, session, calls, stored } = fixture();
+  await session.login(credentials);
+  const checkingProfile = deferred();
+  const profile = deferred();
+  api.currentUser = async () => {
+    checkingProfile.resolve();
+    return profile.promise;
+  };
+  const request = assert.rejects(session.authorized(async (access) => {
+    assert.equal(access, 'access-A');
+    throw unauthorized();
+  }), /session ended/i);
+  await checkingProfile.promise;
+  await session.logout();
+  profile.resolve(account);
+  await request;
+
+  assert.equal(session.getSnapshot().status, 'signed-out');
+  assert.equal(stored(), null);
+  assert.deepEqual(calls.filter(([action]) => action === 'write'), [['write', pair('A').refresh_token]]);
+  assert.ok(calls.some(([action, access]) => action === 'logout' && access === 'access-B'));
+});
+
 test('a timeout during rotation ends the session and the previous refresh token is never retried', async () => {
   const { api, session, calls, stored } = fixture();
   await session.login(credentials);

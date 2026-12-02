@@ -10,11 +10,13 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
 OrganisationType = Literal["DONOR", "RECIPIENT"]
 VerificationState = Literal["PENDING", "VERIFIED", "REJECTED", "SUSPENDED"]
+VerificationVersion = Annotated[int, Field(strict=True, ge=0, le=2**32 - 1)]
 Decision = Literal["APPROVE", "REJECT", "SUSPEND"]
 Reason = Literal[
     "REVIEW_COMPLETED",
@@ -64,6 +66,7 @@ class OrganisationView(BaseModel):
     name: str
     type: OrganisationType
     verification_status: VerificationState
+    verification_version: VerificationVersion
     verified_at: AwareDatetime | None
 
 
@@ -78,11 +81,23 @@ class VerificationRequest(BaseModel):
     action: Decision
     expected_status: VerificationState
     reason: Reason
+    expected_version: VerificationVersion | None = Field(
+        default=None,
+        description="Required for new decisions. Omit only to replay a pre-0004 request.",
+    )
+
+    @field_validator("expected_version")
+    @classmethod
+    def reject_null_version(cls, version: int | None) -> int:
+        if version is None:
+            raise ValueError("The expected verification version cannot be null")
+        return version
 
 
 class VerificationResult(BaseModel):
     id: UUID
     verification_status: VerificationState
+    verification_version: VerificationVersion
     verified_by: UUID
     verified_at: AwareDatetime
 

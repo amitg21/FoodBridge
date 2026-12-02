@@ -164,23 +164,46 @@ $headers = @{
     Authorization = "Bearer $($admin.access_token)"
     'Idempotency-Key' = [guid]::NewGuid().ToString()
 }
+$snapshot = Invoke-RestMethod -Uri "$api/organisations/$orgId" -Headers @{
+    Authorization = $headers.Authorization
+}
 $decision = @{
     action = 'APPROVE'
-    expected_status = 'PENDING'
+    expected_status = $snapshot.verification_status
+    expected_version = $snapshot.verification_version
     reason = 'REVIEW_COMPLETED'
 } | ConvertTo-Json -Compress
 Invoke-RestMethod -Method Post -Uri "$api/organisations/$orgId/verify" -Headers $headers `
-    -ContentType 'application/json' -Body $decision | Select-Object verification_status
-Remove-Variable member, admin, headers
+    -ContentType 'application/json' -Body $decision | Select-Object verification_status, verification_version
+Remove-Variable member, admin, headers, membership, snapshot
 ```
 
-For rejection use `REJECT` with `PENDING`. For suspension use `SUSPEND` with `VERIFIED`. Rerun the block with the relevant synthetic account and decision. Share only verification states, HTTP status codes and test outcomes.
+For rejection use `REJECT` when the profile is `PENDING`. For suspension use `SUSPEND` when it is `VERIFIED`. Read a fresh profile for each intentional decision. For a network retry of the same submitted decision, keep its original body and idempotency key. Share only verification states, HTTP status codes and test outcomes.
 
-From `backend/` in local PowerShell, run the full regression against the existing isolated test schema. The suite includes the own-organisation lookup and uses Alembic `0003`.
+From `backend/` in local PowerShell, run the full regression against the existing isolated test schema. The suite covers organisation lookup and the revision `0004` verification precondition. See the [revision 0004 setup](#verification-version-migration-0004) before running it.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -x --tb=short
 ```
+
+### P1.5 verified baseline
+
+Amit confirmed **126 backend tests passed in 5.47 seconds** on Windows. The dedicated migration account applied revision `0004` to development. The final read-only review confirmed that `foodbridge_dev` and `foodbridge_test` report `0004 (head)` and that the application account has only schema-scoped data privileges. Live health and readiness each returned HTTP 200. Ruff lint and formatting and `pip check` passed.
+
+After the targeted `cross-spawn` 7.1.2 update, the Windows review passed **28 mobile tests**, TypeScript, ESLint, Expo CLI and Metro startup, Android fingerprint generation, and Android development and release bundle exports. The credential scan found zero matches across 145 repository and export files. Both npm audits reported zero critical, zero high and three moderate package entries. The offline Expo compatibility check accepted the pins. Online validation remains unverified.
+
+P1.5 is complete for the local MVP. Public deployment requires compatible upstream remediation of the [remaining tooling advisories](docs/DECISIONS.md#p15-security-maintenance) and a renewed security assessment. Complete the separate [Gate 1 Windows and Android 13 runbook](docs/GATE_1_ACCEPTANCE.md) before closing Phase 1.
+
+### Verification version migration 0004
+
+If a fresh disposable test schema has no `organisations` table, first run `python -m alembic -x target=test upgrade 0003` from `backend/` in the project virtual environment. Review `SHOW GRANTS` for the existing dedicated accounts. If `ALTER` is missing, the DBA can use the following table-scoped grant on the two existing `organisations` tables. Use the test grant before the disposable-schema checks. Use the development grant only after reviewing the migration and approving the development upgrade. These exact table scopes use literal underscores. The existing schema grants already provide `CREATE` and `INSERT`.
+
+```sql
+GRANT ALTER ON `foodbridge_test`.`organisations` TO 'foodbridge_test'@'127.0.0.1';
+GRANT ALTER ON `foodbridge_dev`.`organisations` TO 'foodbridge_migrate'@'127.0.0.1';
+```
+
+For a verified `0003` to `0004` development upgrade, back up the development schema and stop the API. Use the dedicated migration account procedure below, verify that `alembic current` reports `0003`, run `alembic upgrade 0004`, and verify the new revision. Restart the API with its runtime account.
 
 ## Run the backend on Windows
 
@@ -313,7 +336,7 @@ Keep the `DB_NAME=foodbridge_dev`, `DB_USER=foodbridge_app`, `TEST_DB_NAME=foodb
 
 For an existing P0.7 setup, inspect `SHOW GRANTS` for the three accounts. Grant only the missing privileges on their respective schema scopes. With `partial_revokes=0`, use escaped underscores for exact scope. If an existing scope has a wildcard underscore, add the grants on the escaped scope and revoke the old wildcard grant. Verify runtime has no schema-changing privileges and `SHOW COLLATION WHERE Collation = 'utf8mb4_0900_bin'` returns one row before upgrading.
 
-From `backend/`, run the regression suite against the dedicated, disposable `foodbridge_test` schema. It queries development with read-only SQL. The migration tests cycle the test schema through `0001`, `0002`, `0003`, and an empty state. They refuse to clear a schema containing unrelated tables or application records. Keep the test schema exclusively for these checks and take other processes off it during the run.
+From `backend/`, run the regression suite against the dedicated, disposable `foodbridge_test` schema. It queries development with read-only SQL. The migration tests cycle the test schema through `0001`, `0002`, `0003`, `0004`, and an empty state. They refuse to clear a schema containing unrelated tables or application records. Keep the test schema exclusively for these checks and take other processes off it during the run.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt

@@ -89,6 +89,7 @@ def organisation_view(row: Organisation) -> OrganisationView:
         name=row.name,
         type=row.type,
         verification_status=row.verification_status,
+        verification_version=row.verification_version,
         verified_at=row.verified_at.replace(tzinfo=UTC)
         if row.verified_at is not None
         else None,
@@ -110,6 +111,7 @@ def verification_result(event: AuditLog) -> VerificationResult:
     return VerificationResult(
         id=event.entity_id,
         verification_status=event.sanitized_metadata["to_status"],
+        verification_version=event.sanitized_metadata.get("verification_version", 0),
         verified_by=event.actor_user_id,
         verified_at=event.created_at.replace(tzinfo=UTC),
     )
@@ -118,6 +120,9 @@ def verification_result(event: AuditLog) -> VerificationResult:
 def verification_digest(organisation_id: UUID, data: VerificationRequest) -> bytes:
     # These fields occupy a fixed order and their validated values cannot contain a separator.
     payload = f"{organisation_id}:{data.action}:{data.expected_status}:{data.reason}"
+    # Omission reproduces the pre-0004 fingerprint for an existing replay only.
+    if data.expected_version is not None:
+        payload += f":{data.expected_version}"
     return sha256(payload.encode("ascii")).digest()
 
 
@@ -247,12 +252,19 @@ class OrganisationService:
                     )
                 return verification_result(event)
 
+            if data.expected_version is None:
+                raise AuthError(422, "INVALID_INPUT", "Invalid request input.")
+
             row = session.get(Organisation, str(organisation_id), with_for_update=True)
             if row is None:
                 raise not_found()
             previous = row.verification_status
             target = VERIFICATION_TRANSITIONS.get((previous, data.action))
-            if previous != data.expected_status or target is None:
+            if (
+                previous != data.expected_status
+                or row.verification_version != data.expected_version
+                or target is None
+            ):
                 raise AuthError(
                     409,
                     "VERIFICATION_STATE_CONFLICT",
@@ -261,6 +273,7 @@ class OrganisationService:
 
             now = utc_now()
             row.verification_status = target
+            row.verification_version += 1
             row.verified_by = actor.id
             row.verified_at = now
             event = AuditLog(
@@ -272,6 +285,7 @@ class OrganisationService:
                 sanitized_metadata={
                     "from_status": previous,
                     "to_status": target,
+                    "verification_version": row.verification_version,
                     "reason": data.reason,
                 },
             )

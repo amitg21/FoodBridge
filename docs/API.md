@@ -82,10 +82,10 @@ Missing or invalid authentication returns a generic 401 `INVALID_CREDENTIALS` wi
 |---|---|
 | Create organisation | `name` (1–160 characters), `type` (`DONOR` or `RECIPIENT`) |
 | Update organisation | `name` |
-| Organisation profile | `id`, `name`, `type`, `verification_status`, nullable `verified_at` |
+| Organisation profile | `id`, `name`, `type`, `verification_status`, `verification_version`, nullable `verified_at` |
 | Own organisation lookup | `organisation` (organisation profile) and `membership_role` (`OWNER` or `MEMBER`), or JSON `null` |
-| Verification request | `action` (`APPROVE`, `REJECT`, `SUSPEND`), `expected_status`, `reason` |
-| Verification result | `id` (organisation), `verification_status`, `verified_by`, `verified_at` |
+| Verification request | `action` (`APPROVE`, `REJECT`, `SUSPEND`), `expected_status`, `expected_version` (integer), `reason` |
+| Verification result | `id` (organisation), `verification_status`, `verification_version`, `verified_by`, `verified_at` |
 | Create location | `organisation_id`, `label` (1–120 characters), `address_private` (1–255 characters), numeric `latitude`, numeric `longitude` |
 | Update location | One or more non-null `label`, `address_private`, `latitude` or `longitude` values |
 | Location result | `id`, `organisation_id`, `label`, `address_private`, numeric `latitude`, numeric `longitude` |
@@ -99,9 +99,9 @@ All these routes require bearer authentication and an active account. Organisati
 | VERIFIED | SUSPEND | SUSPENDED |
 | REJECTED or SUSPENDED | APPROVE | VERIFIED |
 
-Verification requires the expected status to match the locked row and the action to match this table. `reason` is one of `REVIEW_COMPLETED`, `ELIGIBILITY_CONFIRMED`, `INCOMPLETE_INFORMATION`, or `POLICY_CONCERN`. The service records the latest decision actor and UTC time and audits the state change. Reason codes keep free-text personal details out of the audit.
+For a new decision, read the organisation profile and submit its `verification_status` as `expected_status` and its `verification_version` as `expected_version`. Both must match the locked row. A stale snapshot or invalid transition returns `409 VERIFICATION_STATE_CONFLICT`. Missing or invalid versions for new decisions return 422. Versions are JSON integers from 0 to 4294967295. Existing and new organisations start at 0 when revision `0004` is applied or when they are created. Each successful transition increments the version once. Profile edits, rejected decisions, rolled-back transactions and exact idempotent replays leave it unchanged. A newer version can reject a stale decision even when the current status matches its expected status. `reason` is one of `REVIEW_COMPLETED`, `ELIGIBILITY_CONFIRMED`, `INCOMPLETE_INFORMATION`, or `POLICY_CONCERN`. The service records the latest decision actor and UTC time and audits the state change. Reason codes keep free-text personal details out of the audit.
 
-Use a new `Idempotency-Key` of 1–128 ASCII letters, digits, periods, underscores, tildes, or hyphens for each intentional verification. The key is scoped to the active administrator and verification operation. For 24 hours, a retry with the same organisation, action, expected status, and reason returns the original 200 result, even after subsequent decisions. Changing any of those fields with the same unexpired key returns 409. Failed operations do not consume the key. After expiry, the key can be used for a new decision subject to the usual state checks.
+Use a new `Idempotency-Key` of 1–128 ASCII letters, digits, periods, underscores, tildes, or hyphens for each intentional verification. The key is scoped to the active administrator and verification operation. For 24 hours, a retry with the same organisation, action, expected status, expected version, and reason returns the original 200 result, including its original version, even after subsequent decisions. An exact retry of an unexpired pre-`0004` request must still omit `expected_version` and returns its stored result with version 0. These compatibility retries leave the audit history and current version untouched. Changing any of those fields with the same unexpired key returns 409. Failed operations do not consume the key. After expiry, the key can be used for a new decision subject to the usual state checks.
 
 Location coordinates allow up to six decimal places, with latitude between −90 and 90 and longitude between −180 and 180. Global ADMIN status alone gives no private location access in P1.3. Location discovery, allocation-based disclosure, and any future location-specific administrative grant are outside these routes.
 

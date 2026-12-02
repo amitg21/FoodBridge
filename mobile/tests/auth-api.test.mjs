@@ -8,7 +8,7 @@ const url = 'http://127.0.0.1:8000/api/v1';
 const id = '11111111-1111-4111-8111-111111111111';
 const account = { id, email: 'donor+test@example.invalid', display_name: 'Synthetic Donor', role: 'DONOR' };
 const pair = { access_token: 'fixture.header.signature', refresh_token: 'A'.repeat(43), token_type: 'bearer', expires_in: 900 };
-const organisation = { id, name: 'Synthetic Pantry', type: 'DONOR', verification_status: 'PENDING', verified_at: null };
+const organisation = { id, name: 'Synthetic Pantry', type: 'DONOR', verification_status: 'PENDING', verification_version: 0, verified_at: null };
 
 test('registration and login send the exact backend fields and decode successful results', async () => {
   const registration = { email: account.email, display_name: account.display_name, password: 'synthetic password only', role: 'DONOR' };
@@ -90,6 +90,7 @@ test('onboarding uses server membership and status and omits private location fi
     assert.equal(organisationMode(account, { ...membership, membership_role: 'MEMBER' }), 'member');
     assert.equal(organisationMode({ ...account, role: 'RECIPIENT' }, membership), 'unavailable');
     assert.equal(membership.organisation.verification_status, status);
+    assert.equal(membership.organisation.verification_version, 0);
     assert.ok(message.title);
     assert.equal('address_private' in membership.organisation, false);
   }
@@ -101,6 +102,19 @@ test('onboarding uses server membership and status and omits private location fi
     [url + '/organisations', 'POST', { name: organisation.name, type: 'DONOR' }],
     [url + '/organisations/' + id, 'PATCH', { name: organisation.name }],
   ]);
+});
+
+test('organisation decoding accepts pre-0004 profiles and validates a supplied version', async () => {
+  const { verification_version, ...legacy } = organisation;
+  let profile = legacy;
+  const api = createAuthApi(url, { development: true, fetcher: async () => Response.json(profile) });
+  assert.deepEqual(await api.createOrganisation(pair.access_token, legacy.name, 'DONOR'), legacy);
+  for (const version of [null, -1, 1.5, '1', true, 0x100000000]) {
+    profile = { ...legacy, verification_version: version };
+    await assert.rejects(api.renameOrganisation(pair.access_token, id, legacy.name), { kind: 'invalid-response' });
+  }
+  profile = { ...legacy, verification_version };
+  assert.deepEqual(await api.renameOrganisation(pair.access_token, id, legacy.name), organisation);
 });
 
 test('form policies protect credential formats and preserve significant whitespace in passwords', () => {

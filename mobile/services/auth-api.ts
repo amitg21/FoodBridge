@@ -13,6 +13,7 @@ export type Organisation = {
   name: string;
   type: OrganisationType;
   verification_status: VerificationStatus;
+  verification_version?: number;
   verified_at: string | null;
 };
 export type Membership = { organisation: Organisation; membership_role: 'OWNER' | 'MEMBER' };
@@ -58,14 +59,19 @@ function decodePair(payload: unknown): TokenPair {
 }
 
 function decodeOrganisation(payload: unknown): Organisation {
-  const { id, name, type, verification_status, verified_at } = record(payload);
+  const { id, name, type, verification_status, verification_version, verified_at } = record(payload);
   if (!isId(id) || typeof name !== 'string' || !name || !isOrganisationRole(type) ||
       !(verification_status === 'PENDING' || verification_status === 'VERIFIED' ||
         verification_status === 'REJECTED' || verification_status === 'SUSPENDED') ||
       !(verified_at === null || (typeof verified_at === 'string' && Number.isFinite(Date.parse(verified_at))))) {
     return malformed();
   }
-  return { id, name, type, verification_status, verified_at };
+  const organisation: Organisation = { id, name, type, verification_status, verified_at };
+  // Existing mobile readers can use a profile from a backend that is still at 0003.
+  if (verification_version === undefined) return organisation;
+  if (typeof verification_version !== 'number' || !Number.isInteger(verification_version) ||
+      verification_version < 0 || verification_version > 0xffffffff) return malformed();
+  return { ...organisation, verification_version };
 }
 
 function decodeMembership(payload: unknown): Membership | null {

@@ -109,6 +109,8 @@ def decide(
     action="APPROVE",
     expected="PENDING",
     reason="REVIEW_COMPLETED",
+    *,
+    version=0,
 ):
     return client.post(
         f"{ORG_PATH}/{org_id}/verify",
@@ -116,6 +118,7 @@ def decide(
         json={
             "action": action,
             "expected_status": expected,
+            "expected_version": version,
             "reason": reason,
         },
     )
@@ -134,6 +137,7 @@ def test_onboarding_and_atomic_owner_membership(world, auth_database, role):
         "name": "Synthetic Board",
         "type": role,
         "verification_status": "PENDING",
+        "verification_version": 0,
         "verified_at": None,
     }
     with auth_database.sessions() as session:
@@ -190,6 +194,7 @@ def test_onboarding_permission_rejections(world):
         ("verification_status", "VERIFIED"),
         ("verified_by", str(uuid4())),
         ("verified_at", "2035-01-01"),
+        ("verification_version", 1),
         ("membership_role", "OWNER"),
         ("role", "ADMIN"),
     ):
@@ -257,6 +262,18 @@ def test_verification_roles_and_state_transitions(world, auth_database):
     assert (
         decide(client, org_id, headers(admin, "invalid"), "SUSPEND").status_code == 409
     )
+    request_headers = headers(admin, "missing-version")
+    missing_version = client.post(
+        f"{ORG_PATH}/{org_id}/verify",
+        headers=request_headers,
+        json={
+            "action": "APPROVE",
+            "expected_status": "PENDING",
+            "reason": "REVIEW_COMPLETED",
+        },
+    )
+    assert missing_version.status_code == 422
+    assert missing_version.json()["error"]["code"] == "INVALID_INPUT"
     for index, (action, expected, state) in enumerate(
         [
             ("REJECT", "PENDING", "REJECTED"),
@@ -266,28 +283,60 @@ def test_verification_roles_and_state_transitions(world, auth_database):
         ]
     ):
         result = decide(
-            client, org_id, headers(admin, f"decision-{index}"), action, expected
+            client,
+            org_id,
+            headers(admin, f"decision-{index}"),
+            action,
+            expected,
+            version=index,
         )
         assert result.status_code == 200
         assert result.json()["verification_status"] == state
+        assert result.json()["verification_version"] == index + 1
         assert result.json()["verified_by"] == admin
-    assert (
-        decide(
-            client, org_id, headers(admin, "stale"), "SUSPEND", "PENDING"
-        ).status_code
-        == 409
+    stale = decide(
+        client, org_id, headers(admin, "stale"), "SUSPEND", "VERIFIED", version=2
     )
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "VERIFICATION_STATE_CONFLICT"
+    wrong_status = decide(
+        client, org_id, headers(admin, "wrong-status"), "SUSPEND", "PENDING", version=4
+    )
+    assert wrong_status.status_code == 409
+
+    renamed = client.patch(
+        f"{ORG_PATH}/{org_id}",
+        headers=headers(donor),
+        json={"name": "Synthetic Renamed"},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["verification_version"] == 4
     with auth_database.sessions() as session:
         org = session.get(Organisation, org_id)
         audit = session.scalars(
             select(AuditLog).where(AuditLog.entity_id == org_id)
         ).all()
+        assert org.verification_version == 4
+        versions = {
+            item.sanitized_metadata["verification_version"]: item for item in audit
+        }
         assert len(audit) == 4
-        latest = next(item for item in audit if item.created_at == org.verified_at)
+        assert set(versions) == {1, 2, 3, 4}
+        latest = versions[4]
+        assert latest.created_at == org.verified_at
+        assert (
+            len(
+                session.scalars(
+                    select(IdempotencyKey).where(IdempotencyKey.user_id == admin)
+                ).all()
+            )
+            == 4
+        )
         assert latest.actor_user_id == admin
         assert latest.sanitized_metadata == {
             "from_status": "SUSPENDED",
             "to_status": "VERIFIED",
+            "verification_version": 4,
             "reason": "REVIEW_COMPLETED",
         }
 
@@ -310,6 +359,10 @@ def test_idempotency_replays_original_result_and_isolates_scope(world, auth_data
         )
     initial = decide(client, org_id, headers(first, key))
     assert initial.status_code == 200
+    assert initial.json()["verification_version"] == 1
+    different_version = decide(client, org_id, headers(first, key), version=1)
+    assert different_version.status_code == 409
+    assert different_version.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
     assert (
         decide(client, org_id, headers(first, key), reason="POLICY_CONCERN").json()[
             "error"
@@ -317,10 +370,17 @@ def test_idempotency_replays_original_result_and_isolates_scope(world, auth_data
         == "IDEMPOTENCY_CONFLICT"
     )
     assert (
-        decide(client, org_id, headers(second, key), "SUSPEND", "VERIFIED").status_code
+        decide(
+            client, org_id, headers(second, key), "SUSPEND", "VERIFIED", version=1
+        ).status_code
         == 200
     )
     assert decide(client, org_id, headers(first, key)).json() == initial.json()
+    current = client.get(f"{ORG_PATH}/{org_id}", headers=headers(first)).json()
+    assert (current["verification_status"], current["verification_version"]) == (
+        "SUSPENDED",
+        2,
+    )
     with auth_database.sessions.begin() as session:
         saved = session.scalars(
             select(IdempotencyKey).where(
@@ -330,11 +390,144 @@ def test_idempotency_replays_original_result_and_isolates_scope(world, auth_data
         ).one()
         assert saved.key == sha256(key.encode()).digest()
         assert session.get(AuditLog, saved.safe_result_reference) is not None
+        assert (
+            len(
+                session.scalars(
+                    select(AuditLog).where(AuditLog.entity_id == org_id)
+                ).all()
+            )
+            == 2
+        )
+        saved.expires_at = utc_now() - timedelta(seconds=1)
+    renewed = decide(
+        client, org_id, headers(first, key), "APPROVE", "SUSPENDED", version=2
+    )
+    assert renewed.status_code == 200
+    assert renewed.json()["verification_version"] == 3
+
+
+def test_pre_version_replay_preserves_original_decision_until_expiry(
+    world, auth_database
+):
+    client, actor, headers, _, _ = world
+    admin = actor("ADMIN")
+    org_id = onboard(client, headers(actor("DONOR"))).json()["id"]
+    old_key = "synthetic-before-0004"
+    decided_at = utc_now()
+    body = {
+        "action": "APPROVE",
+        "expected_status": "PENDING",
+        "reason": "REVIEW_COMPLETED",
+    }
+    with auth_database.sessions.begin() as session:
+        row = session.get(Organisation, org_id)
+        row.verification_status = "VERIFIED"
+        row.verified_by, row.verified_at = admin, decided_at
+        legacy_event = AuditLog(
+            actor_user_id=admin,
+            action="ORGANISATION_VERIFICATION",
+            entity_type="organisation",
+            entity_id=org_id,
+            created_at=decided_at,
+            sanitized_metadata={
+                "from_status": "PENDING",
+                "to_status": "VERIFIED",
+                "reason": body["reason"],
+            },
+        )
+        session.add(legacy_event)
+        session.flush()
+        event_id = legacy_event.id
+        fingerprint = f"{org_id}:APPROVE:PENDING:REVIEW_COMPLETED".encode("ascii")
+        saved = IdempotencyKey(
+            user_id=admin,
+            operation="organisation.verify",
+            key=sha256(old_key.encode()).digest(),
+            request_digest=sha256(fingerprint).digest(),
+            safe_result_reference=event_id,
+            expires_at=decided_at + timedelta(hours=24),
+        )
+        session.add(saved)
+        session.flush()
+        record_id = saved.id
+
+    changed = decide(
+        client, org_id, headers(admin, "suspension"), "SUSPEND", "VERIFIED"
+    )
+    assert changed.status_code == 200
+    assert changed.json()["verification_version"] == 1
+    url = f"{ORG_PATH}/{org_id}/verify"
+    replay = client.post(url, headers=headers(admin, old_key), json=body)
+    assert replay.status_code == 200
+    assert replay.json() == {
+        "id": org_id,
+        "verification_status": "VERIFIED",
+        "verification_version": 0,
+        "verified_by": admin,
+        "verified_at": decided_at.replace(tzinfo=UTC)
+        .isoformat()
+        .replace("+00:00", "Z"),
+    }
+    assert decide(client, org_id, headers(admin, old_key)).status_code == 409
+    with auth_database.sessions.begin() as session:
+        row = session.get(Organisation, org_id)
+        assert (row.verification_status, row.verification_version) == ("SUSPENDED", 1)
+        assert (
+            len(
+                session.scalars(
+                    select(AuditLog).where(AuditLog.entity_id == org_id)
+                ).all()
+            )
+            == 2
+        )
+        saved = session.get(IdempotencyKey, record_id)
+        assert saved.safe_result_reference == event_id
         saved.expires_at = utc_now() - timedelta(seconds=1)
     assert (
-        decide(client, org_id, headers(first, key), "APPROVE", "SUSPENDED").status_code
-        == 200
+        client.post(url, headers=headers(admin, old_key), json=body).status_code == 422
     )
+    with auth_database.sessions() as session:
+        assert session.get(IdempotencyKey, record_id).safe_result_reference == event_id
+        assert session.get(Organisation, org_id).verification_version == 1
+
+
+def test_verification_rechecks_current_admin_authority_before_idempotent_replay(
+    world, auth_database
+):
+    client, actor, headers, _, _ = world
+    admin = actor("ADMIN")
+    org_id = onboard(client, headers(actor("DONOR"))).json()["id"]
+    approval = headers(admin, "original-approval")
+    suspension = {**approval, "Idempotency-Key": "new-suspension"}
+    assert decide(client, org_id, approval).status_code == 200
+
+    with auth_database.sessions.begin() as session:
+        session.get(User, admin).role = "RECIPIENT"
+    for request in (
+        decide(client, org_id, approval),
+        decide(client, org_id, suspension, "SUSPEND", "VERIFIED", version=1),
+    ):
+        assert request.status_code == 403
+        assert request.json()["error"]["code"] == "FORBIDDEN"
+
+    with auth_database.sessions.begin() as session:
+        user = session.get(User, admin)
+        user.role = "ADMIN"
+        user.is_active = False
+    assert decide(client, org_id, approval).status_code == 401
+
+    with auth_database.sessions() as session:
+        organisation = session.get(Organisation, org_id)
+        assert organisation.verification_status == "VERIFIED"
+        assert organisation.verification_version == 1
+        event = session.scalars(
+            select(AuditLog).where(AuditLog.entity_id == org_id)
+        ).one()
+        key = session.scalars(
+            select(IdempotencyKey).where(IdempotencyKey.user_id == admin)
+        ).one()
+        assert event.actor_user_id == admin
+        assert key.key == sha256(b"original-approval").digest()
 
 
 def parallel_call(values, call):
@@ -381,7 +574,10 @@ def test_concurrent_verification_commits_one_decision(world, auth_database, dupl
             org_id,
             "simultaneous-key",
             VerificationRequest(
-                action=item[1], expected_status="PENDING", reason="REVIEW_COMPLETED"
+                action=item[1],
+                expected_status="PENDING",
+                expected_version=0,
+                reason="REVIEW_COMPLETED",
             ),
         ),
     )
@@ -392,9 +588,11 @@ def test_concurrent_verification_commits_one_decision(world, auth_database, dupl
         errors = [item for item in results if isinstance(item, AuthError)]
         assert [item.code for item in errors] == ["VERIFICATION_STATE_CONFLICT"]
     with auth_database.sessions() as session:
-        assert session.scalars(
+        assert session.get(Organisation, str(org_id)).verification_version == 1
+        audit = session.scalars(
             select(AuditLog).where(AuditLog.entity_id == str(org_id))
         ).one()
+        assert audit.sanitized_metadata["verification_version"] == 1
 
 
 def test_onboarding_rolls_back_after_membership_write_fails(world, auth_database):
@@ -440,7 +638,9 @@ def test_verification_rolls_back_state_audit_and_key_together(world, auth_databa
     finally:
         event.remove(auth_database.sessions, "after_flush", reject)
     with auth_database.sessions() as session:
-        assert session.get(Organisation, org_id).verification_status == "PENDING"
+        organisation = session.get(Organisation, org_id)
+        assert organisation.verification_status == "PENDING"
+        assert organisation.verification_version == 0
         assert (
             session.scalar(select(AuditLog.id).where(AuditLog.entity_id == org_id))
             is None
@@ -451,7 +651,9 @@ def test_verification_rolls_back_state_audit_and_key_together(world, auth_databa
             )
             is None
         )
-    assert decide(client, org_id, auth).status_code == 200
+    retried = decide(client, org_id, auth)
+    assert retried.status_code == 200
+    assert retried.json()["verification_version"] == 1
 
 
 def test_location_creation_validation_and_privacy(world, auth_database):
@@ -531,7 +733,7 @@ def test_location_creation_validation_and_privacy(world, auth_database):
     assert decide(client, org_id, headers(admin, "approve")).status_code == 200
     assert (
         decide(
-            client, org_id, headers(admin, "suspend"), "SUSPEND", "VERIFIED"
+            client, org_id, headers(admin, "suspend"), "SUSPEND", "VERIFIED", version=1
         ).status_code
         == 200
     )
@@ -539,10 +741,9 @@ def test_location_creation_validation_and_privacy(world, auth_database):
         client.patch(url, headers=headers(owner), json={"label": "New"}).status_code
         == 409
     )
-    assert (
-        "address_private"
-        not in client.get(f"{ORG_PATH}/{org_id}", headers=headers(admin)).json()
-    )
+    profile = client.get(f"{ORG_PATH}/{org_id}", headers=headers(admin)).json()
+    assert profile["verification_version"] == 2
+    assert not {"address_private", "latitude", "longitude"} & profile.keys()
 
 
 def test_synthetic_admin_provisioning_hashes_and_never_elevates(world, auth_database):

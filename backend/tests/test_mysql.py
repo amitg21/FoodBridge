@@ -153,6 +153,7 @@ def migrated_database():
                 IDENTITY_TABLES - {"idempotency_keys"}
             ) | {VERSION_TABLE}
         command.upgrade(config, "0003")
+        check_verification_version_migration(database, config)
         assert_identity_schema(database)
         with pytest.raises(SystemExit, match="disposable=yes"):
             command.downgrade(migration_config("target=test"), "0001")
@@ -165,7 +166,7 @@ def migrated_database():
                 connection.scalar(text("SELECT version_num FROM alembic_version"))
                 == "0002"
             )
-        command.upgrade(config, "0003")
+        command.upgrade(config, "head")
         assert_identity_schema(database)
 
         command.downgrade(config, "base")
@@ -189,13 +190,73 @@ def migrated_database():
         database.engine.dispose()
 
 
+def check_verification_version_migration(database: Database, config: Config) -> None:
+    organisation_id = str(uuid4())
+    admin_id = str(uuid4())
+    decided_at = datetime(2026, 11, 30, 12, 0, 0, 123456)
+    with database.engine.begin() as connection:
+        connection.execute(
+            insert(User).values(
+                id=admin_id,
+                email_normalized=f"{admin_id}@example.invalid",
+                role="ADMIN",
+                display_name="Synthetic Verifier",
+                password_hash="fixture-only",
+            )
+        )
+        connection.execute(
+            insert(Organisation).values(
+                id=organisation_id,
+                name="Synthetic before upgrade",
+                type="DONOR",
+                verification_status="VERIFIED",
+                verified_by=admin_id,
+                verified_at=decided_at,
+            )
+        )
+
+    def assert_preserved(*, versioned: bool) -> None:
+        fields = "name, verification_status, verified_by, verified_at"
+        if versioned:
+            fields += ", verification_version"
+        with database.engine.connect() as connection:
+            stored = connection.exec_driver_sql(
+                f"SELECT {fields} FROM organisations WHERE id = %s", (organisation_id,)
+            ).one()
+        expected = ("Synthetic before upgrade", "VERIFIED", admin_id, decided_at)
+        assert stored == (expected + (0,) if versioned else expected)
+
+    command.upgrade(config, "0004")
+    assert_preserved(versioned=True)
+    with pytest.raises(SystemExit, match="disposable=yes"):
+        command.downgrade(migration_config("target=test"), "0003")
+    assert_preserved(versioned=True)
+    command.downgrade(config, "0003")
+    assert_preserved(versioned=False)
+    command.upgrade(config, "0004")
+    assert_preserved(versioned=True)
+
+    with database.engine.begin() as connection:
+        connection.execute(
+            delete(Organisation).where(Organisation.id == organisation_id)
+        )
+        connection.execute(delete(User).where(User.id == admin_id))
+
+
 def assert_identity_schema(database: Database) -> None:
     with database.engine.connect() as connection:
         inspector = inspect(connection)
         assert set(inspector.get_table_names()) == IDENTITY_TABLES | {VERSION_TABLE}
         assert (
-            connection.scalar(text("SELECT version_num FROM alembic_version")) == "0003"
+            connection.scalar(text("SELECT version_num FROM alembic_version")) == "0004"
         )
+        version = next(
+            column
+            for column in inspector.get_columns("organisations")
+            if column["name"] == "verification_version"
+        )
+        assert version["type"].unsigned
+        assert version["default"] in {"0", "'0'"}
         schema_collation = connection.scalar(
             text(
                 "SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA "
@@ -337,6 +398,7 @@ def test_identity_graph_round_trips_defaults_and_exact_email(identity_graph) -> 
     assert donor.created_at == donor.updated_at
     assert donor.email_normalized == "donor.with+tag@example.invalid"
     assert org.verification_status == "PENDING"
+    assert org.verification_version == 0
     assert org.verifier is admin
     assert org.memberships == [member]
     assert org.locations == [location]

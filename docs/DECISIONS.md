@@ -38,11 +38,18 @@ Status: proposed implementation baseline based on prior user decisions; record a
 | ADR-32 | Resolve organisation membership from the authenticated API | The read-only self lookup supports onboarding after reinstall or sign-in on a different phone. It exposes the matching profile and membership role. |
 | ADR-33 | Schedule the visual redesign for Phase 8 | P1.4's interface is accepted for development. Preserve the emerald theme and shared components, and fix functional layout, scrolling and accessibility issues as they arise. Phase 8 owns branding, dashboard design and visual polish. |
 | ADR-34 | Keep verified Expo SDK 58 pins for mobile authentication | Retain Expo `58.0.26`, Expo Router `58.0.32` and SecureStore `58.0.3`. Review the recommended Expo `~58.1.0` and Expo Router `~58.0.33` as deferred maintenance with mobile and Android regression checks. |
+| ADR-35 | Version each organisation verification decision | Revision `0004` initializes each organisation to version 0. New decisions check both version and status under the row lock, so a decision from an earlier occurrence of a status is rejected. Record the committed version on the audit event for exact idempotent replay. Use 0 for the result version of unexpired pre-migration replays. |
 
 ### Deferred verification review
 
-- Evaluate a decision version check for the verification ABA case, where intervening decisions return the organisation to its previous status.
 - Plan cleanup for expired idempotency rows that have never been reused, while preserving the replay window.
+
+### P1.5 security maintenance
+
+- **Phase 1 Gate follow-up.** The [Gate 1 runbook](GATE_1_ACCEPTANCE.md) verifies the versioned administrator workflow with synthetic accounts on Windows and Android 13. Gate 1 stays open until Amit confirms the full scenario.
+- **Windows tooling security.** The targeted lockfile update moved the single shared `cross-spawn` instance from 7.0.6 to 7.1.2 within all consumers’ declared ranges. Both npm audits stopped reporting the critical entry. Windows Metro startup, Android fingerprint generation, and both Android exports passed with the existing Expo pins. [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+- **Remaining build tooling advisories.** Both audits report three moderate package entries from `expo` → `@expo/fingerprint` → `minimatch`. Android development and release source maps contained none of these fingerprint or glob-matching modules. The inspected Fingerprint code uses the default glob optimization level and does not call `minimatch.escape()`. Accepted for the local MVP with fingerprint ignore patterns and inputs under trusted project control. Before public deployment, adopt compatible upstream fixes for both advisories, repeat the security assessment of the runtime and build environment, and rerun fingerprint, Windows Metro and Android export checks. Keep the current Expo pins for P1.5. The currently published Fingerprint releases checked still require `minimatch ^10.2.6`, while both fixes are available in 11.0.8. [Glob amplification advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249) · [Glob escaping advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4)
+- **Prototype limitations.** Throttling is process-local, existing access tokens can survive refresh revocation until expiry, and expiry retains unused idempotency rows until cleanup is implemented. Retain the hosted-deployment work listed in [architecture](ARCHITECTURE.md).
 
 ## Initial configuration assumptions (adjustable, not validated)
 - 30/30/25/15 score weights; configurable, versioned.

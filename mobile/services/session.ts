@@ -156,7 +156,7 @@ export function createSession(api: SessionApi, storage: SessionStorage) {
     });
   }
 
-  function refresh(expected: number, current: TokenPair) {
+  function refresh(expected: number, current: TokenPair, accountId: string) {
     if (refreshFlight?.generation === expected) return refreshFlight.operation;
     let issued: TokenPair | undefined;
     const operation = (async () => {
@@ -165,8 +165,12 @@ export function createSession(api: SessionApi, storage: SessionStorage) {
         assertCurrent(expected);
         issued = await api.refresh(current.refresh_token);
         assertCurrent(expected);
+        const account = await api.currentUser(issued.access_token);
+        assertCurrent(expected);
+        if (account.id !== accountId) throw new SessionError(sessionEnded);
         await persist(expected, issued);
         pair = issued;
+        publish({ status: 'signed-in', account });
         return issued;
       } catch (error) {
         const notice = error instanceof SessionError
@@ -185,7 +189,9 @@ export function createSession(api: SessionApi, storage: SessionStorage) {
   async function authorized<T>(request: (accessToken: string) => Promise<T>): Promise<T> {
     const expected = generation;
     if (state.status !== 'signed-in' || !pair) throw new SessionError(sessionEnded);
-    const first = refreshFlight?.generation === expected ? await refreshFlight.operation : pair;
+    const accountId = state.account.id;
+    const pending = refreshFlight?.generation === expected ? refreshFlight.operation : undefined;
+    const first = pending ? await pending : pair;
     assertCurrent(expected);
     try {
       const result = await request(first.access_token);
@@ -194,11 +200,18 @@ export function createSession(api: SessionApi, storage: SessionStorage) {
     } catch (error) {
       assertCurrent(expected);
       if (!isUnauthorized(error)) throw error;
+      if (pending) {
+        // This request already used the replacement token from the shared rotation.
+        if (pair === first && refreshFlight?.generation !== expected) {
+          await end(expected, sessionEnded, first);
+        }
+        throw error;
+      }
     }
 
     const next = refreshFlight?.generation === expected
       ? await refreshFlight.operation
-      : pair && pair !== first ? pair : await refresh(expected, first);
+      : pair && pair !== first ? pair : await refresh(expected, first, accountId);
     assertCurrent(expected);
     try {
       const result = await request(next.access_token);
@@ -206,7 +219,9 @@ export function createSession(api: SessionApi, storage: SessionStorage) {
       return result;
     } catch (error) {
       assertCurrent(expected);
-      if (isUnauthorized(error) && pair === next) await end(expected, sessionEnded, next);
+      if (isUnauthorized(error) && pair === next && refreshFlight?.generation !== expected) {
+        await end(expected, sessionEnded, next);
+      }
       throw error;
     }
   }
