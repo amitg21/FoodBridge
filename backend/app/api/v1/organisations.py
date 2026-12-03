@@ -1,0 +1,104 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Header
+
+from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
+from app.schemas.organisations import (
+    LocationCreate,
+    LocationPatch,
+    LocationView,
+    OrganisationCreate,
+    OrganisationPatch,
+    OrganisationView,
+    OwnOrganisationView,
+    VerificationRequest,
+    VerificationResult,
+)
+from app.services.organisations import OrganisationService
+
+
+class OrganisationRoute(AuthRoute):
+    unavailable_message = "Organisation service is unavailable."
+
+
+router = APIRouter(tags=["organisations"], route_class=OrganisationRoute)
+
+
+def get_organisations(auth: Authentication) -> OrganisationService:
+    return OrganisationService(auth.database)
+
+
+Organisations = Annotated[OrganisationService, Depends(get_organisations)]
+IdempotencyHeader = Annotated[
+    str,
+    Header(
+        alias="Idempotency-Key",
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9._~-]+$",
+    ),
+]
+
+
+@router.get("/users/me/organisation")
+def get_own_organisation(
+    user: CurrentUser, service: Organisations
+) -> OwnOrganisationView | None:
+    return service.get_own(user.id)
+
+
+@router.post("/organisations", status_code=201)
+def create_organisation(
+    body: OrganisationCreate, user: CurrentUser, service: Organisations
+) -> OrganisationView:
+    return service.create(user.id, body)
+
+
+@router.get("/organisations/{organisation_id}")
+def get_organisation(
+    organisation_id: UUID, user: CurrentUser, service: Organisations
+) -> OrganisationView:
+    return service.get(user.id, organisation_id)
+
+
+@router.patch("/organisations/{organisation_id}")
+def update_organisation(
+    organisation_id: UUID,
+    body: OrganisationPatch,
+    user: CurrentUser,
+    service: Organisations,
+) -> OrganisationView:
+    return service.update(user.id, organisation_id, body)
+
+
+@router.post("/organisations/{organisation_id}/verify")
+def verify_organisation(
+    organisation_id: UUID,
+    body: VerificationRequest,
+    key: IdempotencyHeader,
+    user: CurrentUser,
+    service: Organisations,
+) -> VerificationResult:
+    return service.verify(user.id, organisation_id, key, body)
+
+
+@router.post("/locations", status_code=201)
+def create_location(
+    body: LocationCreate, user: CurrentUser, service: Organisations
+) -> LocationView:
+    return service.create_location(user.id, body)
+
+
+@router.get("/locations/{location_id}")
+def get_location(
+    location_id: UUID, user: CurrentUser, service: Organisations
+) -> LocationView:
+    return service.get_location(user.id, location_id)
+
+
+@router.patch("/locations/{location_id}")
+def update_location(
+    location_id: UUID, body: LocationPatch, user: CurrentUser, service: Organisations
+) -> LocationView:
+    return service.update_location(user.id, location_id, body)

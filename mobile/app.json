@@ -5,6 +5,6 @@
     "version": "0.1.0",
     "platforms": ["android"],
     "scheme": "foodbridge",
-    "plugins": ["expo-router"]
+    "plugins": ["expo-router", ["expo-secure-store", { "configureAndroidBackup": true }]]
   }
 }

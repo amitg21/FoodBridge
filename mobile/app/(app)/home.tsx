@@ -1,0 +1,132 @@
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
+
+import { Busy, Button, Card, Copy, Field, Heading, Message, Screen } from '../../components/form';
+import { isOrganisationRole } from '../../services/auth-api';
+import type { Account, Membership, OrganisationType } from '../../services/auth-api';
+import { authMessage, organisationMode, verificationLabels } from '../../services/form-policy';
+import { useSession } from '../../services/session-provider';
+
+type OrganisationState =
+  | { kind: 'loading' }
+  | { kind: 'failed'; message: string }
+  | { kind: 'ready'; membership: Membership | null };
+
+function OrganisationPanel({ account, role }: { account: Account; role: OrganisationType }) {
+  const { api, session } = useSession();
+  const [data, setData] = useState<OrganisationState>({ kind: 'loading' });
+  const [name, setName] = useState('');
+  const [error, setError] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const ticket = useRef(0);
+
+  const load = useCallback(async () => {
+    const request = ++ticket.current;
+    setData({ kind: 'loading' });
+    setError('');
+    setSubmitted(false);
+    try {
+      const membership = await session.authorized(api.ownOrganisation);
+      if (ticket.current !== request) return;
+      setName(membership?.organisation.name ?? '');
+      setData({ kind: 'ready', membership });
+    } catch (failure) {
+      if (ticket.current === request) setData({ kind: 'failed', message: authMessage(failure) });
+    }
+  }, [api, session]);
+
+  useFocusEffect(useCallback(() => {
+    void load();
+    return () => { ++ticket.current; };
+  }, [load]));
+
+  if (data.kind === 'loading') return <Card><Busy label="Loading your organisation…" /></Card>;
+  if (data.kind === 'failed') return <Card>
+    <Message tone="error">{data.message}</Message>
+    <Button label="Retry organisation lookup" secondary disabled={busy} onPress={() => void load()} />
+  </Card>;
+
+  const membership = data.membership;
+  const mode = organisationMode(account, membership);
+  if (mode === 'unavailable') return <Card>
+    <Message tone="error">Your organisation could not be confirmed.</Message>
+    <Button label="Refresh organisation" secondary onPress={() => void load()} />
+  </Card>;
+
+  const invalidName = !name.trim() || Array.from(name.trim()).length > 160 || /[\p{Cc}\p{Cs}]/u.test(name.trim());
+
+  async function save() {
+    if (saving.current || (mode !== 'onboard' && mode !== 'owner')) return;
+    setSubmitted(true);
+    setError('');
+    if (invalidName) return;
+    saving.current = true;
+    const request = ++ticket.current;
+    setBusy(true);
+    try {
+      const organisation = await session.authorized((access) => membership
+        ? api.renameOrganisation(access, membership.organisation.id, name.trim())
+        : api.createOrganisation(access, name.trim(), role));
+      if (ticket.current === request) {
+        setData({ kind: 'ready', membership: { organisation, membership_role: 'OWNER' } });
+        setName(organisation.name);
+        setSubmitted(false);
+      }
+    } catch (failure) {
+      if (ticket.current === request) setError(authMessage(failure));
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+
+  if (!membership) return <Card>
+    <Heading>Set up your organisation</Heading>
+    <Copy>Create a fictional {role.toLowerCase()} organisation to request verification.</Copy>
+    <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={160}
+      error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
+    {error ? <Message tone="error">{error} Check whether an organisation already exists before resubmitting.</Message> : null}
+    <Button label={busy ? 'Creating…' : 'Create organisation'} busy={busy} onPress={() => void save()} />
+    {error ? <Button label="Check for an existing organisation" secondary disabled={busy} onPress={() => void load()} /> : null}
+  </Card>;
+
+  const status = verificationLabels[membership.organisation.verification_status];
+  return <Card>
+    <Heading>{membership.organisation.name}</Heading>
+    <Message>{status.title}</Message>
+    <Copy>{status.detail}</Copy>
+    {mode === 'owner' && <>
+      <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={160}
+        error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
+      <Button label={busy ? 'Saving…' : 'Save name'} busy={busy}
+        disabled={name.trim() === membership.organisation.name} onPress={() => void save()} />
+    </>}
+    {error ? <Message tone="error">{error}</Message> : null}
+    <Button label="Refresh verification status" secondary disabled={busy} onPress={() => void load()} />
+    {membership.organisation.verification_status !== 'VERIFIED' && <Copy>Verification is required for future food-sharing actions.</Copy>}
+  </Card>;
+}
+
+export default function HomeScreen() {
+  const router = useRouter();
+  const { session, state } = useSession();
+  if (state.status !== 'signed-in') return null;
+  const { account } = state;
+  const { role } = account;
+  return <Screen>
+    <Heading large>FoodBridge</Heading>
+    <Copy>{role === 'DONOR' ? 'Donor home' : role === 'RECIPIENT' ? 'Recipient home' : 'Account home'} · {account.display_name}</Copy>
+    {isOrganisationRole(role)
+      ? <OrganisationPanel key={account.id} account={account} role={role} />
+      : <Card><Copy>{role === 'ADMIN'
+          ? 'Use the documented backend workflow to verify organisations.'
+          : 'Collection features are planned for a later phase.'}</Copy></Card>}
+    {isOrganisationRole(role) && <Copy>{role === 'DONOR'
+      ? 'Donation listings will be available in a later phase.'
+      : 'Food requests will be available in a later phase.'}</Copy>}
+    <Button label="View profile" secondary onPress={() => router.push('/profile')} />
+    <Button label="Sign out" secondary onPress={() => void session.logout()} />
+  </Screen>;
+}

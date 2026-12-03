@@ -1,0 +1,137 @@
+from decimal import Decimal
+from typing import Annotated, Literal, Self
+from unicodedata import category
+from uuid import UUID
+
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+OrganisationType = Literal["DONOR", "RECIPIENT"]
+VerificationState = Literal["PENDING", "VERIFIED", "REJECTED", "SUSPENDED"]
+VerificationVersion = Annotated[int, Field(strict=True, ge=0, le=2**32 - 1)]
+Decision = Literal["APPROVE", "REJECT", "SUSPEND"]
+Reason = Literal[
+    "REVIEW_COMPLETED",
+    "ELIGIBILITY_CONFIRMED",
+    "INCOMPLETE_INFORMATION",
+    "POLICY_CONCERN",
+]
+
+
+def safe_text(value: str) -> str:
+    if any(category(char) in {"Cc", "Cs"} for char in value):
+        raise ValueError("Text contains unsupported characters")
+    return value
+
+
+OrganisationName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=160),
+    AfterValidator(safe_text),
+]
+LocationLabel = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
+    AfterValidator(safe_text),
+]
+Address = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=255),
+    AfterValidator(safe_text),
+]
+Latitude = Annotated[Decimal, Field(ge=-90, le=90, decimal_places=6)]
+Longitude = Annotated[Decimal, Field(ge=-180, le=180, decimal_places=6)]
+
+
+class OrganisationPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: OrganisationName
+
+
+class OrganisationCreate(OrganisationPatch):
+    type: OrganisationType
+
+
+class OrganisationView(BaseModel):
+    id: UUID
+    name: str
+    type: OrganisationType
+    verification_status: VerificationState
+    verification_version: VerificationVersion
+    verified_at: AwareDatetime | None
+
+
+class OwnOrganisationView(BaseModel):
+    organisation: OrganisationView
+    membership_role: Literal["OWNER", "MEMBER"]
+
+
+class VerificationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Decision
+    expected_status: VerificationState
+    reason: Reason
+    expected_version: VerificationVersion | None = Field(
+        default=None,
+        description="Required for new decisions. Omit only to replay a pre-0004 request.",
+    )
+
+    @field_validator("expected_version")
+    @classmethod
+    def reject_null_version(cls, version: int | None) -> int:
+        if version is None:
+            raise ValueError("The expected verification version cannot be null")
+        return version
+
+
+class VerificationResult(BaseModel):
+    id: UUID
+    verification_status: VerificationState
+    verification_version: VerificationVersion
+    verified_by: UUID
+    verified_at: AwareDatetime
+
+
+class LocationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    organisation_id: UUID
+    label: LocationLabel
+    address_private: Address
+    latitude: Latitude
+    longitude: Longitude
+
+
+class LocationPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: LocationLabel | None = None
+    address_private: Address | None = None
+    latitude: Latitude | None = None
+    longitude: Longitude | None = None
+
+    @model_validator(mode="after")
+    def require_changes(self) -> Self:
+        changes = self.model_dump(exclude_unset=True)
+        if not changes or any(value is None for value in changes.values()):
+            raise ValueError("Provide at least one location field without null values")
+        return self
+
+
+class LocationView(BaseModel):
+    id: UUID
+    organisation_id: UUID
+    label: str
+    address_private: str
+    latitude: float
+    longitude: float

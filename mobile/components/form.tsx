@@ -1,0 +1,130 @@
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import {
+  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView,
+  StyleSheet, Text, TextInput, View,
+} from 'react-native';
+import type { TextInputProps } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { colors, spacing, typography } from '../constants/theme';
+
+export function Screen({ children, centered = false }: { children: ReactNode; centered?: boolean }) {
+  return (
+    <SafeAreaView style={styles.screen}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.fill}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scroll, centered && styles.centered]}>
+          <View style={styles.column}>{children}</View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+export function Heading({ children, large = false }: { children: ReactNode; large?: boolean }) {
+  return <Text accessibilityRole="header" style={large ? styles.brand : styles.heading}>{children}</Text>;
+}
+
+export function Copy({ children }: { children: ReactNode }) {
+  return <Text style={styles.copy}>{children}</Text>;
+}
+
+export function Card({ children }: { children: ReactNode }) {
+  return <View style={styles.card}>{children}</View>;
+}
+
+export function Message({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'error' }) {
+  return <Text accessibilityLiveRegion="polite" style={[styles.message, tone === 'error' && styles.error]}>{children}</Text>;
+}
+
+export function Busy({ label }: { label: string }) {
+  return <View accessible accessibilityLabel={label} accessibilityState={{ busy: true }} style={styles.loading}>
+    <ActivityIndicator color={colors.primary} /><Copy>{label}</Copy>
+  </View>;
+}
+
+export function Button({ label, onPress, secondary = false, busy = false, disabled = false }: {
+  label: string; onPress: () => void; secondary?: boolean; busy?: boolean; disabled?: boolean;
+}) {
+  return <Pressable
+    accessibilityRole="button" accessibilityState={{ disabled: disabled || busy, busy }}
+    disabled={disabled || busy} onPress={onPress}
+    style={({ pressed }) => [styles.button, secondary && styles.secondary, (pressed || disabled || busy) && styles.dimmed]}
+  >
+    {busy && <ActivityIndicator color={secondary ? colors.primaryDark : colors.surface} />}
+    <Text style={[styles.buttonText, secondary && styles.secondaryText]}>{label}</Text>
+  </Pressable>;
+}
+
+export function Field({ label, password = false, error, ...props }: TextInputProps & {
+  label: string; password?: boolean; error?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  const [focused, setFocused] = useState(false);
+  return <View style={styles.field}>
+    <Text style={styles.label}>{label}</Text>
+    <View style={[styles.inputRow, focused && styles.focused, error && styles.invalid]}>
+      <TextInput {...props} style={styles.input}
+        accessibilityLabel={label} accessibilityHint={error}
+        placeholderTextColor={colors.muted}
+        secureTextEntry={password && !visible}
+        autoComplete={password ? 'off' : props.autoComplete}
+        importantForAutofill={password ? 'no' : props.importantForAutofill}
+        onFocus={(event) => { setFocused(true); props.onFocus?.(event); }}
+        onBlur={(event) => { setFocused(false); props.onBlur?.(event); }}
+      />
+      {password && <Pressable accessibilityRole="button" accessibilityLabel={visible ? 'Hide password' : 'Show password'}
+        disabled={props.editable === false} onPress={() => setVisible(!visible)} style={styles.toggle}>
+        <Text style={styles.secondaryText}>{visible ? 'Hide' : 'Show'}</Text>
+      </Pressable>}
+    </View>
+    {error && <Text style={styles.errorText} accessibilityLiveRegion="polite">{error}</Text>}
+  </View>;
+}
+
+export function Choice<T extends string>({ label, value, options, onChange, disabled }: {
+  label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void; disabled?: boolean;
+}) {
+  return <View style={styles.field}>
+    <Text style={styles.label}>{label}</Text>
+    <View accessibilityRole="radiogroup" style={styles.choices}>
+      {options.map((option) => <Pressable key={option.value} accessibilityRole="radio"
+        accessibilityState={{ checked: option.value === value, disabled }}
+        disabled={disabled} onPress={() => onChange(option.value)}
+        style={[styles.choice, option.value === value && styles.selected]}>
+        <Text style={styles.secondaryText}>{option.label}</Text>
+      </Pressable>)}
+    </View>
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
+  fill: { flex: 1 },
+  scroll: { flexGrow: 1, paddingHorizontal: spacing.large, paddingVertical: spacing.large },
+  centered: { justifyContent: 'center' },
+  column: { width: '100%', maxWidth: 500, alignSelf: 'center', gap: spacing.medium },
+  brand: { ...typography.title, color: colors.primary },
+  heading: { fontSize: 26, fontWeight: '700', color: colors.text },
+  copy: { fontSize: 16, lineHeight: 24, color: colors.muted },
+  card: { padding: spacing.medium, gap: spacing.medium, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 18 },
+  message: { padding: spacing.medium, borderRadius: 12, color: colors.primaryDark, backgroundColor: colors.soft, fontSize: 15, lineHeight: 22 },
+  error: { color: colors.danger, backgroundColor: colors.errorBackground },
+  loading: { flexDirection: 'row', alignItems: 'center', gap: spacing.small, flexWrap: 'wrap' },
+  button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 50, gap: spacing.small, padding: 12, borderRadius: 12, backgroundColor: colors.primary },
+  buttonText: { fontSize: 16, fontWeight: '700', color: colors.surface, textAlign: 'center' },
+  secondary: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.primary },
+  secondaryText: { fontSize: 15, color: colors.primaryDark, fontWeight: '700', textAlign: 'center' },
+  dimmed: { opacity: 0.7 },
+  field: { gap: 6 },
+  label: { color: colors.text, fontSize: 15, fontWeight: '700' },
+  inputRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.background, borderColor: colors.inputBorder, borderWidth: 1, borderRadius: 10 },
+  input: { flex: 1, minHeight: 50, fontSize: 16, color: colors.text, paddingHorizontal: 12 },
+  focused: { borderColor: colors.primary },
+  toggle: { alignItems: 'center', justifyContent: 'center', minWidth: 58, minHeight: 48, paddingHorizontal: 8 },
+  invalid: { borderColor: colors.danger },
+  errorText: { fontSize: 14, color: colors.danger },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.small },
+  choice: { flexGrow: 1, minHeight: 48, padding: 12, justifyContent: 'center', borderRadius: 10, borderWidth: 1, borderColor: colors.inputBorder },
+  selected: { borderColor: colors.primary, backgroundColor: colors.soft },
+});

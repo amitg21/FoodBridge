@@ -1,5 +1,6 @@
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, StringConstraints, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -41,6 +42,43 @@ class DatabaseSettings(BaseSettings):
         }:
             raise ValueError("Set the dedicated MySQL account password")
         return password
+
+
+class AuthSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=ROOT_ENV,
+        env_file_encoding="utf-8-sig",
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
+
+    jwt_secret: SecretStr
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    access_token_minutes: int = Field(default=15, ge=1, le=15)
+    refresh_token_days: int = Field(default=7, ge=1, le=7)
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def validate_signing_key(cls, secret: SecretStr) -> SecretStr:
+        value = secret.get_secret_value()
+        if len(value) == 43 and value.isascii():
+            key = (
+                urlsafe_b64decode(value + "=")
+                if all(char.isalnum() or char in "-_" for char in value)
+                else b""
+            )
+            if (
+                len(key) == 32
+                and len(set(key)) >= 16
+                and urlsafe_b64encode(key).decode().rstrip("=") == value
+            ):
+                return secret
+        raise ValueError(
+            "Generate a 32-byte signing key with secrets.token_urlsafe(32)"
+        )
+
+    def signing_key(self) -> bytes:
+        return urlsafe_b64decode(self.jwt_secret.get_secret_value() + "=")
 
 
 def load_test_database_settings() -> DatabaseSettings:

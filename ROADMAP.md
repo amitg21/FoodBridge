@@ -17,13 +17,13 @@ Work through one task ID at a time with Codex. A phase is complete only after it
 **Gate 0 complete (2026-11-29).** The physical Android 13 app reached FastAPI and reported MySQL readiness over USB. The device outage and recovery checks and the full Phase 0 regression passed. Stop here before auth.
 
 ## Phase 1 — Identity and authorization (week 1–2)
-- [ ] P1.1 Migrate user, org, membership, `locations`, refresh session and audit tables. Create `locations` once for reuse in Phase 2. Enforce unique normalized email and role rules.
-- [ ] P1.2 Register/login/refresh/logout/me with Argon2id, signed expiring access tokens and rotated hashed refresh tokens. Require a JWT secret when introducing auth. Reject invalid/disabled accounts.
-- [ ] P1.3 Create organization profile and admin verification; seed a synthetic admin through documented local CLI, not public registration. Enforce organization and role guards in API.
-- [ ] P1.4 Mobile auth routes, registration, secure token storage, session restoration and logout; show pending verification status.
-- [ ] P1.5 Test role escalation, cross-org access, expiry, invalid tokens, revoked sessions and organization verification.
+- [x] P1.1 Migrate user, org, membership, `locations`, refresh session and audit tables. Create `locations` once for reuse in Phase 2. Enforce unique normalized email and role rules. Verified on 2026-11-30. The dedicated migration account applied revision `0002` to `foodbridge_dev` and confirmed `0002 (head)`. All 47 backend tests passed, including the upgrade, repeat upgrade, downgrade and re-upgrade cycles in the disposable MySQL test schema, schema comparison, identity constraints, runtime grants, liveness and readiness. Ruff lint and formatting and `pip check` passed.
+- [x] P1.2 Register, log in, refresh, log out and read the current user with Argon2id, signed expiring access tokens and rotated, hashed refresh tokens. Require a JWT secret and reject invalid or disabled accounts. Verified on 2026-12-01. The local Windows run passed all 88 backend tests, including MySQL rotation, replay and concurrency tests. Live health and readiness returned HTTP 200. The review session passed 40 focused tests, Ruff lint and formatting, and `pip check`. P1.2 adds no migration. The live test suite verified the test schema at `0002`, and development was last verified at `0002` in P1.1. The review session's fresh loopback queries were blocked by Windows socket permissions.
+- [x] P1.3 Create organization profile and admin verification, including persistence for verification idempotency. Seed a synthetic admin only through the documented local CLI. Enforce organization and role guards in API. Verified on 2026-12-02. The local Windows run passed all 115 backend tests, confirmed both schemas at `0003 (head)` after the dedicated development migration, and received HTTP 200 from live health and readiness. The review session passed 54 focused tests, Ruff lint and formatting, and `pip check`.
+- [x] P1.4 Mobile auth routes, registration, secure token storage, session restoration and logout, with organisation onboarding and verification status. On 2026-12-02, Amit confirmed the full local backend regression and the physical Android 13 acceptance checklist passed. The review session passed 23 mobile tests, TypeScript, ESLint, 54 focused backend tests, Ruff lint and formatting, and the targeted credential scan. Android development and release bundle exports passed.
+- [x] P1.5 Test role escalation, cross-organisation access, token expiry, invalid tokens, revoked sessions and organisation verification. Verification versions reject stale decisions even when the status returns to its earlier value. The accepted Windows baseline is 126 backend tests in 5.47 seconds, 28 mobile tests, both schemas at `0004 (head)`, and live health and readiness HTTP 200. The critical `cross-spawn` advisory was resolved. Remaining moderate tooling advisories require compatible upstream remediation and a renewed security assessment before public deployment.
 
-**Gate 1:** A synthetic donor and recipient sign in; admin approves them; unverified and unauthorized actions return appropriate errors.
+**Gate 1 complete (2026-12-03). Phase 1 complete.** Amit confirmed all Windows PowerShell 5.1 API checks and physical Android 13 checks. Both synthetic organisations were verified, stale and unauthorized requests returned the expected errors, and session restoration, logout, protected navigation and backend outage recovery passed. See the [Gate 1 acceptance record](docs/GATE_1_ACCEPTANCE.md#accepted-result-2026-12-03).
 
 ## Phase 2 — Supply and demand (week 2)
 - [ ] P2.1 Add donation/food handling and demand tables, validations and audit events. Use integer servings, UTC deadlines and foreign keys to the `locations` table created in P1.1.
@@ -81,8 +81,10 @@ Work through one task ID at a time with Codex. A phase is complete only after it
 
 ## Phase 8 — Analytics and polish (week 7)
 - [ ] P8.1 Add role-scoped impact dashboard, completed servings/allocations, cancellation/expiry, demand fulfillment and allocation rate with clear denominators.
-- [ ] P8.2 Improve accessible labels, keyboard behavior, touch targets, error messages, offline read-only caching and optional Hindi localization if time permits.
+- [ ] P8.2 Polish the emerald UI with custom branding and an app logo, stronger typography and hierarchy, role-specific dashboards, consistent icons and reusable components, semantic verification indicators, and bottom navigation where appropriate. Improve loading, empty and error states, add dark mode and subtle animations, and validate responsive layouts, accessible labels, keyboard behavior and touch targets. Include offline read-only caching and optional Hindi localization if time permits.
 - [ ] P8.3 Demo story: fictional 200-serving donation, multi-recipient split, cancellation, rematch, OTP completion, benchmark chart.
+
+Keep the emerald theme and shared components during development. Fix functional layout, scrolling, and accessibility defects as they arise.
 
 **Gate 8:** UI clear on physical Android 13, analytics match DB fixtures, demo can be reset safely.
 

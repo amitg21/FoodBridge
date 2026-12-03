@@ -38,7 +38,7 @@ USB keeps both development servers on loopback and requires no firewall changes.
 
 ```powershell
 Set-Location backend
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
 ```
 
 From the repo root in a second PowerShell window, forward the API and Metro ports and start Expo. Use the `adb.exe` from your Android SDK if it is installed at a different path.
@@ -72,7 +72,7 @@ From the repo root in a PowerShell window, enter the IPv4 address of the trusted
 ```powershell
 $lanIp = Read-Host 'Laptop IPv4 on the trusted private Wi-Fi network'
 Set-Location backend
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host $lanIp --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host $lanIp --port 8000 --no-access-log --no-proxy-headers
 ```
 
 From the repo root in a second PowerShell window, enter the same address and start Expo.
@@ -97,6 +97,116 @@ Gate 0 was verified on 2026-11-29 with Expo Go on a physical Android 13 phone us
 
 For a development Android bundle check from `mobile/`, run `npm exec -- expo export --platform android --dev --output-dir dist/android-dev`. For the full backend regression from `backend/` with P0.7 provisioned, run `.\.venv\Scripts\python.exe -m pytest`. The MySQL migration test uses the isolated test schema.
 
+## Test mobile authentication on Android 13
+
+P1.4 uses Expo SecureStore `58.0.3`, included in SDK 58 Expo Go. Expo stays pinned to `58.0.26` and Expo Router to `58.0.32`. The online check recommended Expo `~58.1.0` and Expo Router `~58.0.33`. Review those updates as deferred maintenance and repeat the mobile and Android checks before adopting them. A later native build uses the SecureStore config plugin for Android backup exclusions. Biometric prompts are outside this flow. On Android, SecureStore data is lost when the app is uninstalled or its storage is cleared.
+
+The current pins passed all 23 mobile tests, TypeScript, ESLint, and Android development and release bundle exports. The local Expo compatibility manifest accepted all three pins. The targeted scan of 82 repository files and Android bundles found no credential matches. The review session passed 54 focused backend tests and collected 116 tests for the full suite. Windows socket error 10013 blocked its MySQL connection. In local Windows PowerShell, Amit confirmed the full backend regression passed.
+
+On 2026-12-02, Amit confirmed the physical Android 13 acceptance checklist passed. This covered authentication, organisation onboarding, profile retrieval, verification status, SecureStore restoration, logout, protected navigation, and backend outage recovery. The functional emerald interface is accepted for development. Branding and visual polish are scheduled for [Phase 8](ROADMAP.md#phase-8--analytics-and-polish-week-7).
+
+Use synthetic identities over USB. The Wi-Fi instructions above can still be used for the development connection panel. Authentication requires HTTPS in release builds and accepts HTTP only for development loopback.
+
+In PowerShell window 1:
+
+```powershell
+Set-Location 'C:\Users\amitg\Projects\FoodBridge\backend'
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
+```
+
+Attach the phone, enable USB debugging, and authorize the PC. In PowerShell window 2:
+
+```powershell
+Set-Location 'C:\Users\amitg\Projects\FoodBridge\mobile'
+$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+& $adb devices
+& $adb -d reverse tcp:8000 tcp:8000
+& $adb -d reverse tcp:8081 tcp:8081
+& $adb -d reverse --list
+npm ci
+$env:EXPO_PUBLIC_API_BASE_URL = 'http://127.0.0.1:8000/api/v1'
+npm exec -- expo start --go --localhost --port 8081
+```
+
+Open the QR code in SDK 58 Expo Go. If the scanner cannot open it, enter `exp://127.0.0.1:8081` in Expo Go. Keep the USB connection and both PowerShell windows open.
+
+| Android 13 check | Expected behaviour |
+|---|---|
+| Sign in and register | Create separate donor and recipient accounts with unique `.invalid` emails, fictional display names and demo passwords. Check invalid input, password visibility, then sign in as each role. |
+| New and existing organisation | Set up one fictional organisation per account. Check `Pending verification`, sign out and back in, and confirm the existing organisation reappears. Change its name as owner. |
+| Verification status | Use the documented synthetic-admin CLI and [verification API](docs/API.md#organisation-onboarding-and-verification). Enter the organisation UUID from the lookup in the admin request. Use a new idempotency key for each intentional decision. Approve one pending organisation and reject the other. Refresh the status on the phone. Suspend the approved organisation and refresh again. Check all four labels. |
+| Session restoration | Force-close Expo Go using Android app settings and reopen the same FoodBridge project while FastAPI is reachable. Confirm the signed-in home and profile return. Repeat to exercise persistence of the rotated refresh token. |
+| Logout and protected routes | Sign out, use Android Back, then force-close and reopen. Confirm signed-out UI and no profile or organisation access from the old navigation history. If testing a deep link, open `exp://127.0.0.1:8081/--/profile` while signed out and confirm it routes to sign-in. |
+| Backend outage | Stop FastAPI and retry sign-in or organisation lookup. Check the connection error. Restart FastAPI and retry. Repeat a cold start during an outage to check that an unconfirmed renewal asks for a fresh sign-in. |
+| Secure storage | Confirm opening a fresh FoodBridge session brings up sign-in. Confirm the app restores after force-close and remains signed out after logout and reopen. Use a disposable Expo Go install if testing OS-level app-data clearing, since that clears all Expo Go data. |
+
+For admin verification, use the existing `POST /auth/login` and `POST /organisations/{id}/verify` APIs under `http://127.0.0.1:8000/api/v1`. The following PowerShell commands prompt for a synthetic account password and keep tokens in memory. First resolve an organisation ID using the donor or recipient account that owns it.
+
+```powershell
+$api = 'http://127.0.0.1:8000/api/v1'
+function Get-DemoTokens([string] $Email) {
+    $password = Read-Host "Demo password for $Email" -AsSecureString
+    $body = @{
+        email = $Email
+        password = [System.Net.NetworkCredential]::new('', $password).Password
+    } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri "$api/auth/login" -ContentType 'application/json' -Body $body
+}
+
+$member = Get-DemoTokens (Read-Host 'Synthetic donor or recipient email')
+$membership = Invoke-RestMethod -Uri "$api/users/me/organisation" -Headers @{
+    Authorization = "Bearer $($member.access_token)"
+}
+if ($null -eq $membership) { throw 'Create the synthetic organisation on the phone first.' }
+$orgId = $membership.organisation.id
+$admin = Get-DemoTokens (Read-Host 'Synthetic administrator email')
+$headers = @{
+    Authorization = "Bearer $($admin.access_token)"
+    'Idempotency-Key' = [guid]::NewGuid().ToString()
+}
+$snapshot = Invoke-RestMethod -Uri "$api/organisations/$orgId" -Headers @{
+    Authorization = $headers.Authorization
+}
+$decision = @{
+    action = 'APPROVE'
+    expected_status = $snapshot.verification_status
+    expected_version = $snapshot.verification_version
+    reason = 'REVIEW_COMPLETED'
+} | ConvertTo-Json -Compress
+Invoke-RestMethod -Method Post -Uri "$api/organisations/$orgId/verify" -Headers $headers `
+    -ContentType 'application/json' -Body $decision | Select-Object verification_status, verification_version
+Remove-Variable member, admin, headers, membership, snapshot
+```
+
+For rejection use `REJECT` when the profile is `PENDING`. For suspension use `SUSPEND` when it is `VERIFIED`. Read a fresh profile for each intentional decision. For a network retry of the same submitted decision, keep its original body and idempotency key. Share only verification states, HTTP status codes and test outcomes.
+
+From `backend/` in local PowerShell, run the full regression against the existing isolated test schema. The suite covers organisation lookup and the revision `0004` verification precondition. See the [revision 0004 setup](#verification-version-migration-0004) before running it.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -x --tb=short
+```
+
+### Phase 1 verified baseline
+
+Amit confirmed **126 backend tests passed in 5.47 seconds** on Windows. The dedicated migration account applied revision `0004` to development. The final read-only review confirmed that `foodbridge_dev` and `foodbridge_test` report `0004 (head)` and that the application account has only schema-scoped data privileges. Live health and readiness each returned HTTP 200. Ruff lint and formatting and `pip check` passed.
+
+After the targeted `cross-spawn` 7.1.2 update, the Windows review passed **28 mobile tests**, TypeScript, ESLint, Expo CLI and Metro startup, Android fingerprint generation, and Android development and release bundle exports. The credential scan found zero matches across 145 repository and export files. Both npm audits reported zero critical, zero high and three moderate package entries. The offline Expo compatibility check accepted the pins. Online validation remains unverified.
+
+**Phase 1 and Gate 1 were accepted on 2026-12-03.** Amit confirmed the full run on Windows PowerShell `5.1.26100.9818` and a physical Android 13 phone. Synthetic donor and recipient onboarding, administrator approvals, stale decision and idempotent replay checks, organisation isolation, session restoration, logout, protected navigation and outage recovery passed. See the [Gate 1 acceptance record](docs/GATE_1_ACCEPTANCE.md#accepted-result-2026-12-03).
+
+This baseline is for the local MVP. Public deployment requires compatible upstream remediation of the [remaining tooling advisories](docs/DECISIONS.md#p15-security-maintenance) and a renewed security assessment. The major UI redesign remains scheduled for [Phase 8](ROADMAP.md#phase-8--analytics-and-polish-week-7).
+
+### Verification version migration 0004
+
+If a fresh disposable test schema has no `organisations` table, first run `python -m alembic -x target=test upgrade 0003` from `backend/` in the project virtual environment. Review `SHOW GRANTS` for the existing dedicated accounts. If `ALTER` is missing, the DBA can use the following table-scoped grant on the two existing `organisations` tables. Use the test grant before the disposable-schema checks. Use the development grant only after reviewing the migration and approving the development upgrade. These exact table scopes use literal underscores. The existing schema grants already provide `CREATE` and `INSERT`.
+
+```sql
+GRANT ALTER ON `foodbridge_test`.`organisations` TO 'foodbridge_test'@'127.0.0.1';
+GRANT ALTER ON `foodbridge_dev`.`organisations` TO 'foodbridge_migrate'@'127.0.0.1';
+```
+
+For a verified `0003` to `0004` development upgrade, back up the development schema and stop the API. Use the dedicated migration account procedure below, verify that `alembic current` reports `0003`, run `alembic upgrade 0004`, and verify the new revision. Restart the API with its runtime account.
+
 ## Run the backend on Windows
 
 From the repository root in PowerShell, verify the Python version, create an isolated environment, and start FastAPI. This setup was tested on CPython 3.14.6. The venv executable can be used directly from PowerShell.
@@ -106,7 +216,7 @@ cd backend
 py -3.14 --version
 py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
 ```
 
 In a second PowerShell window, run the liveness check. Expect HTTP 200 and `{"status":"ok"}`. The health endpoint works without MySQL connectivity, a `.env` file, DB credentials, or JWT and OTP secrets.
@@ -123,6 +233,49 @@ Run the backend checks from `backend/`.
 .\.venv\Scripts\python.exe -m ruff check .
 .\.venv\Scripts\python.exe -m ruff format --check .
 ```
+
+### Configure local authentication
+
+From the repository root, verify Git ignores `.env` and that the existing MySQL credentials are configured. From `backend/`, install the pinned dependencies and generate the JWT signing secret. This command adds a secret only if the existing entry is empty and does not print the secret. Preserve a separate signing key for each environment.
+
+```powershell
+git check-ignore .env
+Set-Location backend
+.\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-dev.txt
+@'
+from pathlib import Path
+from secrets import token_urlsafe
+
+from dotenv import dotenv_values, set_key
+
+path = Path("../.env")
+if not path.is_file():
+    raise SystemExit("Configure the root .env before generating a signing secret.")
+if dotenv_values(path, interpolate=False, encoding="utf-8-sig").get("JWT_SECRET"):
+    print("JWT_SECRET is already set and was kept.")
+else:
+    set_key(path, "JWT_SECRET", token_urlsafe(32), quote_mode="never", encoding="utf-8-sig")
+    print("JWT_SECRET was written to the ignored root .env.")
+'@ | .\.venv\Scripts\python.exe -
+```
+
+Restart Uvicorn after configuring the secret. `JWT_ALGORITHM` supports only `HS256`. The defaults are 15 minutes for access and seven days from login for the refresh family. Both can be shortened. Replacing the signing key invalidates previously issued access tokens. Refresh families continue to use their database expiry and revocation state.
+
+Test auth with synthetic accounts over local loopback or USB forwarding. The Wi-Fi launch option is useful for the connection panel. Use HTTPS for authentication outside the loopback development setup. With valid database and auth settings, `/api/v1/health` and `/api/v1/ready` return 200. With missing or invalid auth configuration, liveness stays 200 and readiness returns 503. See the [authentication contract](docs/API.md#authentication) for routes and errors.
+
+The 2026-12-01 local verification used Windows and CPython 3.14.6. All 88 backend tests passed in 3.30 seconds, including the 40 MySQL integration tests. The pinned auth packages installed from binary wheels, `pip check` passed, and live liveness and readiness each returned HTTP 200 with `{"status":"ok"}`. The test schema finished at revision `0002`. P1.2 requires no database migration.
+
+### Provision a synthetic administrator
+
+After applying revision `0003`, run this from `backend/` in an interactive PowerShell terminal with the regular development app settings. Enter and confirm a new password privately at the non-echoing prompts. Use a fictional address under a `.invalid` domain and a unique synthetic name.
+
+```powershell
+.\.venv\Scripts\python.exe -m app.cli.create_admin --email admin@example.invalid --display-name 'Synthetic Admin'
+```
+
+The tool requires the loopback `foodbridge_dev` schema and authenticated `foodbridge_app@127.0.0.1` account. It creates a new ADMIN and a sanitized audit event in one transaction. An existing email returns a conflict without changing that account. Sign in with the usual authentication endpoint, then use the [organisation verification contract](docs/API.md#organisation-onboarding-and-verification). The CLI output contains the created account's UUID.
+
+The 2026-12-02 local Windows verification passed all 115 backend tests. Both schemas reported Alembic `0003 (head)`, and the development upgrade used the dedicated `foodbridge_migrate` account. Live health and readiness each returned HTTP 200. The separate review session passed 54 focused tests, Ruff lint and formatting, and `pip check`. It rendered the upgrade and disposable-test downgrade SQL offline. Windows socket error 10013 prevented that session from querying the live MySQL schemas.
 
 ### Configure local MySQL for P0.7
 
@@ -165,12 +318,12 @@ CREATE USER 'foodbridge_migrate'@'127.0.0.1' IDENTIFIED WITH caching_sha2_passwo
 CREATE USER 'foodbridge_test'@'127.0.0.1' IDENTIFIED WITH caching_sha2_password BY RANDOM PASSWORD;
 ```
 
-With `partial_revokes` off (`0`), use the grants below. With it on (`1`), omit the backslash before each underscore in the three `ON` clauses. The runtime account gets data privileges only. The other accounts can also create Alembic's version table within their own schema.
+With `partial_revokes` off (`0`), use the grants below. With it on (`1`), omit the backslash before each underscore in the three `ON` clauses. The runtime account gets data privileges only. Revisions `0002` and `0003` use `CREATE` and `REFERENCES` for their tables with inline keys and foreign keys. The disposable test schema also needs `DROP` for downgrade verification. A working P1.1 setup already has these grants.
 
 ```sql
 GRANT SELECT, INSERT, UPDATE, DELETE ON `foodbridge\_dev`.* TO 'foodbridge_app'@'127.0.0.1';
-GRANT CREATE, SELECT, INSERT, UPDATE, DELETE ON `foodbridge\_dev`.* TO 'foodbridge_migrate'@'127.0.0.1';
-GRANT CREATE, SELECT, INSERT, UPDATE, DELETE ON `foodbridge\_test`.* TO 'foodbridge_test'@'127.0.0.1';
+GRANT CREATE, REFERENCES, SELECT, INSERT, UPDATE, DELETE ON `foodbridge\_dev`.* TO 'foodbridge_migrate'@'127.0.0.1';
+GRANT CREATE, REFERENCES, DROP, SELECT, INSERT, UPDATE, DELETE ON `foodbridge\_test`.* TO 'foodbridge_test'@'127.0.0.1';
 EXIT;
 ```
 
@@ -183,15 +336,17 @@ notepad.exe .env
 
 Keep the `DB_NAME=foodbridge_dev`, `DB_USER=foodbridge_app`, `TEST_DB_NAME=foodbridge_test`, and `TEST_DB_USER=foodbridge_test` values from the template. Fill `DB_PASSWORD` and `TEST_DB_PASSWORD` with the corresponding generated passwords. Keep `.env` private. To preserve punctuation, enclose values in single quotes and escape any literal single quote or backslash with a backslash. If a password contains `${...}`, set that password through its process environment variable to preserve it literally. Leave JWT and OTP secrets blank for P0.7.
 
-From `backend/`, run the MySQL checks. They query development with read-only SQL and run Alembic only in `foodbridge_test`. Run them first with the newly created empty test schema.
+For an existing P0.7 setup, inspect `SHOW GRANTS` for the three accounts. Grant only the missing privileges on their respective schema scopes. With `partial_revokes=0`, use escaped underscores for exact scope. If an existing scope has a wildcard underscore, add the grants on the escaped scope and revoke the old wildcard grant. Verify runtime has no schema-changing privileges and `SHOW COLLATION WHERE Collation = 'utf8mb4_0900_bin'` returns one row before upgrading.
+
+From `backend/`, run the regression suite against the dedicated, disposable `foodbridge_test` schema. It queries development with read-only SQL. The migration tests cycle the test schema through `0001`, `0002`, `0003`, `0004`, and an empty state. They refuse to clear a schema containing unrelated tables or application records. Keep the test schema exclusively for these checks and take other processes off it during the run.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -m mysql
-.\.venv\Scripts\python.exe -m alembic -x target=test current
+.\.venv\Scripts\python.exe -m pytest -x --tb=short
+.\.venv\Scripts\python.exe -m alembic -x target=test current --check-heads
 ```
 
-To apply the baseline to the dedicated **development** schema, temporarily provide the migration account in a PowerShell 7 session. Start the API separately with the runtime credentials in `.env`.
+After the test checks pass, use the migration account to upgrade the dedicated **development** schema. Enter the password privately in PowerShell 7. The guard verifies the local host and port, schema, and authenticated account before Alembic runs. Start the API separately with the runtime credentials in `.env`.
 
 ```powershell
 $previousDbUser = $env:DB_USER
@@ -199,14 +354,21 @@ $previousDbPassword = $env:DB_PASSWORD
 try {
     $env:DB_USER = 'foodbridge_migrate'
     $env:DB_PASSWORD = Read-Host 'FoodBridge migration account password' -MaskInput
+    .\.venv\Scripts\python.exe -m alembic current
+    if ($LASTEXITCODE -ne 0) { throw 'Could not verify the development migration target.' }
     .\.venv\Scripts\python.exe -m alembic upgrade head
+    if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed. Follow the migration recovery notes before retrying.' }
+    .\.venv\Scripts\python.exe -m alembic current --check-heads
+    if ($LASTEXITCODE -ne 0) { throw 'Could not verify the development revision.' }
 } finally {
     $env:DB_USER = $previousDbUser
     $env:DB_PASSWORD = $previousDbPassword
 }
 ```
 
-Restart Uvicorn after editing `.env`. With valid credentials and MySQL reachable, both commands return HTTP 200 and `{"status":"ok"}`. When MySQL is unavailable or configuration is missing, `/ready` returns a generic 503 and `/health` still returns 200.
+For a P1.3 upgrade from P1.2, expect `0002` before the upgrade and `0003 (head)` afterward. Use the [migration recovery notes](docs/DATABASE.md#recovering-from-a-partially-applied-migration) if SQL execution fails. Development is forward-only.
+
+Restart Uvicorn after editing `.env`. With valid auth settings and MySQL reachable, both commands return HTTP 200 and `{"status":"ok"}`. When MySQL or authentication configuration is unavailable, `/ready` returns a generic 503 and `/health` still returns 200.
 
 ```powershell
 curl.exe -i http://127.0.0.1:8000/api/v1/health
