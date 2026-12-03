@@ -1,6 +1,6 @@
 # Gate 1 acceptance runbook
 
-Run this on the local Windows development checkout with a physical Android 13 phone, USB debugging and SDK 58 Expo Go. Use only disposable demo accounts under `example.invalid`, fictional organisation names and the synthetic location below. Keep passwords in the phone's password fields or PowerShell's masked prompts. Close any terminal transcript before starting. The API checks below print status codes and verification states only.
+Run this on the local Windows development checkout in **Windows PowerShell 5.1** with a physical Android 13 phone, USB debugging and SDK 58 Expo Go. Use only disposable demo accounts under `example.invalid`, fictional organisation names and the synthetic location below. Enter passwords only in the phone's password fields, PowerShell's secure prompts or the administrator CLI's private prompt. Stop any terminal transcript before starting. The API checks report outcomes without printing credentials or response bodies.
 
 ## 1. Start the backend and connect Android
 
@@ -23,20 +23,33 @@ if ($LASTEXITCODE -ne 0) { throw 'API USB forwarding failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Metro USB forwarding failed.' }
 & $adb -d reverse --list
 $env:EXPO_PUBLIC_API_BASE_URL = 'http://127.0.0.1:8000/api/v1'
-npm exec -- expo start --go --localhost --port 8081
+npm.cmd exec -- expo start --go --localhost --port 8081
 ```
 
 Open `exp://127.0.0.1:8081` in Expo Go. Keep the USB cable attached and leave Metro running.
 
-In a third window, use PowerShell 7 (`pwsh`). Check both API endpoints, generate fresh demo emails, and provision the administrator using the existing CLI. The CLI prompts privately for a new password and confirmation. Use different demo passwords with at least 15 characters for all three accounts.
+In Windows PowerShell window C, check both API endpoints, generate fresh demo emails, and provision the administrator using the existing CLI. The CLI prompts privately for a new password and confirmation. Use different demo passwords with at least 15 characters for all three accounts. Keep window C open for step 3.
 
 ```powershell
 Set-Location 'C:\Users\amitg\Projects\FoodBridge\backend'
+$PSVersionTable.PSVersion
 $api = 'http://127.0.0.1:8000/api/v1'
 foreach ($endpoint in 'health', 'ready') {
-    $check = Invoke-WebRequest -Uri "$api/$endpoint" -TimeoutSec 5
-    if ([int]$check.StatusCode -ne 200) { throw "$endpoint failed." }
-    "$endpoint HTTP 200"
+    try {
+        $check = Invoke-WebRequest -UseBasicParsing -Uri "$api/$endpoint" -TimeoutSec 5 -MaximumRedirection 0 -ErrorAction Stop
+    } catch {
+        $failedResponse = $_.Exception.Response
+        if ($null -ne $failedResponse) {
+            throw "$endpoint returned HTTP $([int]$failedResponse.StatusCode), expected 200."
+        }
+        throw "$endpoint check failed. Confirm Uvicorn and MySQL are running."
+    }
+    try { $payload = ConvertFrom-Json -InputObject $check.Content -ErrorAction Stop }
+    catch { throw "$endpoint returned invalid JSON." }
+    if ([int]$check.StatusCode -ne 200 -or $payload.status -cne 'ok') {
+        throw "$endpoint did not return HTTP 200 and status ok."
+    }
+    "$endpoint HTTP 200 (status ok)"
 }
 $run = [guid]::NewGuid().ToString('N').Substring(0, 10)
 $donorEmail = "gate1-donor-$run@example.invalid"
@@ -48,6 +61,8 @@ $adminEmail = "gate1-admin-$run@example.invalid"
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic admin provisioning failed.' }
 ```
 
+Expect PowerShell version `5.1`, `health HTTP 200 (status ok)`, `ready HTTP 200 (status ok)`, two synthetic emails and a confirmation that the synthetic administrator was created.
+
 ## 2. Register, sign in and onboard on Android
 
 1. Register the generated donor email with display name **Gate 1 Synthetic Donor** and role **Donor**. Sign in and create **Gate 1 Demo Pantry**. Confirm **Pending verification** and use **View profile** to check the donor identity. Sign out.
@@ -56,35 +71,55 @@ if ($LASTEXITCODE -ne 0) { throw 'Synthetic admin provisioning failed.' }
 
 ## 3. Verify authorization, decisions and replay
 
-In PowerShell window C, paste the following block. Enter the same demo passwords at the masked prompts. The script reads the mobile-created organisations, checks blocked access, approves both profiles using their current `expected_status` and `expected_version`, and tests a duplicate retry and a stale decision. It briefly suspends and reapproves the synthetic donor to check that a suspended organisation cannot edit a location. On success the donor is **Verified** at version 3 and the recipient is **Verified** at version 1.
+In the same Windows PowerShell window C, paste the whole block. Enter the three demo passwords when `Read-Host -AsSecureString` prompts. The script uses the .NET HTTP client included with Windows PowerShell 5.1 to check both success and error responses. It reads the mobile-created organisations, tests blocked access, approves both using the current status and version, and checks duplicate replay and stale decisions. It briefly suspends the synthetic donor to check that a suspended organisation cannot edit a location. The donor finishes **Verified** at version 3 and the recipient finishes **Verified** at version 1.
 
 ```powershell
+Add-Type -AssemblyName System.Net.Http -ErrorAction Stop
+$gateHandler = [System.Net.Http.HttpClientHandler]::new()
+$gateHandler.UseProxy = $false
+$gateHandler.AllowAutoRedirect = $false
+$gateClient = [System.Net.Http.HttpClient]::new($gateHandler)
+$gateClient.Timeout = [TimeSpan]::FromSeconds(10)
+
 function Invoke-GateApi {
     param(
         [string]$Method, [string]$Path, [int]$Status,
         [hashtable]$Headers = @{}, [hashtable]$Body,
         [string]$ErrorCode
     )
-    $request = @{
-        Uri = "$api$Path"
-        Method = $Method
-        Headers = $Headers
-        TimeoutSec = 10
-        SkipHttpErrorCheck = $true
-        ErrorAction = 'Stop'
+    $request = [System.Net.Http.HttpRequestMessage]::new(
+        [System.Net.Http.HttpMethod]::new($Method.ToUpperInvariant()), [uri]"$api$Path"
+    )
+    $response = $null
+    try {
+        foreach ($header in $Headers.GetEnumerator()) {
+            $request.Headers.Add([string]$header.Key, [string]$header.Value)
+        }
+        if ($null -ne $Body) {
+            $json = ConvertTo-Json -InputObject $Body -Compress -ErrorAction Stop
+            $request.Content = [System.Net.Http.StringContent]::new(
+                $json, [System.Text.Encoding]::UTF8, 'application/json'
+            )
+        }
+        $response = $gateClient.SendAsync($request).GetAwaiter().GetResult()
+        $actualStatus = [int]$response.StatusCode
+        $content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+    } catch {
+        throw "$Method $Path failed to send or read the local API response."
+    } finally {
+        if ($null -ne $response) { $response.Dispose() }
+        $request.Dispose()
     }
-    if ($null -ne $Body) {
-        $request.ContentType = 'application/json'
-        $request.Body = ConvertTo-Json -InputObject $Body -Compress
+    if ($actualStatus -ne $Status) {
+        throw "$Method $Path returned HTTP $actualStatus, expected $Status."
     }
-    try { $response = Invoke-WebRequest @request }
-    catch { throw "$Method $Path failed to reach the local API." }
-    if ([int]$response.StatusCode -ne $Status) {
-        throw "$Method $Path returned HTTP $($response.StatusCode), expected $Status."
+    if ($Status -eq 204) {
+        if ($content) { throw "$Method $Path returned a body with HTTP 204." }
+        return
     }
-    if ($Status -eq 204) { return }
-    $result = $response.Content | ConvertFrom-Json
-    if ($ErrorCode -and $result.error.code -ne $ErrorCode) {
+    try { $result = ConvertFrom-Json -InputObject $content -ErrorAction Stop }
+    catch { throw "$Method $Path returned invalid JSON." }
+    if ($ErrorCode -and $result.error.code -cne $ErrorCode) {
         throw "$Method $Path did not return $ErrorCode."
     }
     return $result
@@ -93,10 +128,14 @@ function Invoke-GateApi {
 function Get-GateSession([string]$Email) {
     $password = Read-Host "Demo password for $Email" -AsSecureString
     try {
-        Invoke-GateApi -Method Post -Path '/auth/login' -Status 200 -Body @{
+        $session = Invoke-GateApi -Method Post -Path '/auth/login' -Status 200 -Body @{
             email = $Email
             password = [System.Net.NetworkCredential]::new('', $password).Password
         }
+        if (-not $session.access_token -or -not $session.refresh_token -or $session.token_type -cne 'bearer') {
+            throw 'Login did not return the expected session fields.'
+        }
+        return $session
     } finally { $password.Dispose() }
 }
 
@@ -110,7 +149,7 @@ function New-GateDecision($Snapshot, [string]$Action, [string]$Reason) {
 }
 
 function Assert-GateVersion($Profile, [string]$State, [int]$Version) {
-    if ($Profile.verification_status -ne $State -or $Profile.verification_version -ne $Version) {
+    if ($null -eq $Profile.verification_version -or $Profile.verification_status -cne $State -or $Profile.verification_version -ne $Version) {
         throw "Expected verification state $State and version $Version."
     }
 }
@@ -183,7 +222,13 @@ try {
         New-GateDecision $current 'APPROVE' 'REVIEW_COMPLETED'
     ) -Headers ($adminAuth + @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() })
     Assert-GateVersion $restored 'VERIFIED' 3
+    $null = Invoke-GateApi -Method Post -Path "$donorPath/verify" -Status 409 -ErrorCode 'VERIFICATION_STATE_CONFLICT' -Body (
+        New-GateDecision $donorApproved 'SUSPEND' 'POLICY_CONCERN'
+    ) -Headers ($adminAuth + @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() })
+    $current = Invoke-GateApi -Method Get -Path $donorPath -Headers $adminAuth -Status 200
+    Assert-GateVersion $current 'VERIFIED' 3
     'Passed: private location read returned HTTP 404; suspended write returned HTTP 409; replay preserved version; both organisations are verified.'
+    'Passed: the stale version returned HTTP 409 even though the current status matched.'
 } finally {
     foreach ($session in @($donorSession, $recipientSession, $adminSession)) {
         if ($session) {
@@ -196,8 +241,18 @@ try {
             }
         }
     }
+    $gateClient.Dispose()
     Remove-Variable -Name donorSession,recipientSession,adminSession,session,donorAuth,recipientAuth,adminAuth,donorDecision -ErrorAction SilentlyContinue
 }
+```
+
+Expected output:
+
+```text
+Passed: HTTP 401 without sign-in, HTTP 403 for self-approval, and HTTP 404 for cross-organisation read and write.
+Passed: both approvals returned HTTP 200; the stale snapshot returned HTTP 409.
+Passed: private location read returned HTTP 404; suspended write returned HTTP 409; replay preserved version; both organisations are verified.
+Passed: the stale version returned HTTP 409 even though the current status matched.
 ```
 
 ## 4. Verify physical Android session and recovery
@@ -215,11 +270,33 @@ $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
 
 ## 5. Record the result
 
-Record the date, Android and Expo Go versions, health and readiness status, the three API **Passed** messages, both mobile verification labels, and the restoration, outage and logout outcomes. Share only those results. Stop the API and Metro with `Ctrl+C` when finished. Remove the two temporary forwards from window C if they are no longer in use.
+Record the date, Android version, Expo Go version if known, health and readiness status, the four API **Passed** messages, both mobile verification labels, and the restoration, outage and logout outcomes. Share only those results. Stop the API and Metro with `Ctrl+C` when finished. Remove the two temporary forwards from window C if they are no longer in use.
 
 ```powershell
 & $adb -d reverse --remove tcp:8000
 & $adb -d reverse --remove tcp:8081
 ```
 
-Gate 1 stays open until Amit personally confirms all required checks. A failed check should include the step and the safe status or error code.
+A failed check should include the step and the safe status or error code.
+
+## Accepted result (2026-12-03)
+
+Amit personally ran the complete runbook and approved Gate 1 for Phase 1. The run used Windows PowerShell `5.1.26100.9818` and a physical Android 13 phone with Expo Go. The Expo Go application version was not recorded.
+
+| Windows and API checks | Confirmed result |
+|---|---|
+| Health and readiness | Both returned HTTP 200 with `status: ok`. |
+| Synthetic onboarding | Fresh donor and recipient accounts registered, signed in and created their organisations. The existing CLI provisioned the synthetic administrator. |
+| Authentication and organisation isolation | HTTP 401 without sign-in, HTTP 403 for self-approval and HTTP 404 for cross-organisation reads and writes. |
+| Admin decisions | Both approvals returned HTTP 200. The stale snapshot returned HTTP 409. |
+| Location privacy and replay | Private location read returned HTTP 404 and a suspended location edit returned HTTP 409. Idempotent replay returned the recorded result without advancing the version. |
+| Matching status with a stale version | The stale version returned HTTP 409 even though the current status matched. The donor finished `VERIFIED` at version 3 and the recipient `VERIFIED` at version 1. |
+
+| Physical Android 13 checks | Confirmed result |
+|---|---|
+| Verification refresh | Both organisations displayed **Verified** after refreshing. |
+| Secure session restoration | SecureStore restored the session twice with the correct account and organisation details. |
+| Backend outage and recovery | The outage showed the expected connection error. Restarting the backend restored organisation lookup. When renewal could not be confirmed during an outage, restoration required fresh sign-in. The fresh login after recovery succeeded. |
+| Logout and navigation | Logout succeeded. Android Back left protected screens inaccessible, and force-stopping and reopening the app preserved the signed-out state. ADB returned `Status: ok` and `LaunchState: WARM` for the profile deep link. Amit confirmed the app stayed in the signed-out flow. |
+
+See the [Phase 1 regression baseline](../README.md#phase-1-verified-baseline) for automated checks and public deployment requirements.

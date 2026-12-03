@@ -186,13 +186,15 @@ From `backend/` in local PowerShell, run the full regression against the existin
 .\.venv\Scripts\python.exe -m pytest -x --tb=short
 ```
 
-### P1.5 verified baseline
+### Phase 1 verified baseline
 
 Amit confirmed **126 backend tests passed in 5.47 seconds** on Windows. The dedicated migration account applied revision `0004` to development. The final read-only review confirmed that `foodbridge_dev` and `foodbridge_test` report `0004 (head)` and that the application account has only schema-scoped data privileges. Live health and readiness each returned HTTP 200. Ruff lint and formatting and `pip check` passed.
 
 After the targeted `cross-spawn` 7.1.2 update, the Windows review passed **28 mobile tests**, TypeScript, ESLint, Expo CLI and Metro startup, Android fingerprint generation, and Android development and release bundle exports. The credential scan found zero matches across 145 repository and export files. Both npm audits reported zero critical, zero high and three moderate package entries. The offline Expo compatibility check accepted the pins. Online validation remains unverified.
 
-P1.5 is complete for the local MVP. Public deployment requires compatible upstream remediation of the [remaining tooling advisories](docs/DECISIONS.md#p15-security-maintenance) and a renewed security assessment. Complete the separate [Gate 1 Windows and Android 13 runbook](docs/GATE_1_ACCEPTANCE.md) before closing Phase 1.
+**Phase 1 and Gate 1 were accepted on 2026-12-03.** Amit confirmed the full run on Windows PowerShell `5.1.26100.9818` and a physical Android 13 phone. Synthetic donor and recipient onboarding, administrator approvals, stale decision and idempotent replay checks, organisation isolation, session restoration, logout, protected navigation and outage recovery passed. See the [Gate 1 acceptance record](docs/GATE_1_ACCEPTANCE.md#accepted-result-2026-12-03).
+
+This baseline is for the local MVP. Public deployment requires compatible upstream remediation of the [remaining tooling advisories](docs/DECISIONS.md#p15-security-maintenance) and a renewed security assessment. The major UI redesign remains scheduled for [Phase 8](ROADMAP.md#phase-8--analytics-and-polish-week-7).
 
 ### Verification version migration 0004
 
