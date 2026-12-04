@@ -8,10 +8,14 @@ from app.models.identity import (
     RefreshSession,
     User,
 )
+from app.models.supply_demand import Donation, FoodRequest, FoodSafetyRecord
 
 __all__ = [
     "AuditLog",
     "Base",
+    "Donation",
+    "FoodRequest",
+    "FoodSafetyRecord",
     "IdempotencyKey",
     "Location",
     "Organisation",

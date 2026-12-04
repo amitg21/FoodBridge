@@ -196,6 +196,14 @@ After the targeted `cross-spawn` 7.1.2 update, the Windows review passed **28 mo
 
 This baseline is for the local MVP. Public deployment requires compatible upstream remediation of the [remaining tooling advisories](docs/DECISIONS.md#p15-security-maintenance) and a renewed security assessment. The major UI redesign remains scheduled for [Phase 8](ROADMAP.md#phase-8--analytics-and-polish-week-7).
 
+### P2.1 supply and demand database
+
+Revision `0005` introduces donations, donor declarations and recipient requests. See the [database contract](docs/DATABASE.md#revision-0005-supply-and-demand), [validation and audit contracts](docs/API.md#supply-and-demand-input-contracts), and [Windows PowerShell 5.1 verification and development runbook](docs/P2_1_DEVELOPMENT_MIGRATION.md).
+
+**P2.1 accepted on 2026-12-05.** The user-confirmed Windows run passed 325 backend tests in 7.27 seconds and 28 mobile tests. TypeScript, ESLint, Ruff lint and formatting, `pip check` and the Alembic schema check passed. Both MySQL schemas reached `0005` using their existing restricted accounts. The development migration preserved all 66 Phase 1 records, with matching counts and checksums across seven tables. Post-migration health and readiness both returned HTTP 200 with `{"status":"ok"}`. All six physical Android 13 smoke checks passed. The backup ACL review and saved SHA-256 comparison passed. Backup restorability remains untested. [Accepted migration results](docs/P2_1_DEVELOPMENT_MIGRATION.md#accepted-result-2026-12-05)
+
+Run the full backend regression serially using the dedicated disposable test schema. The test suite cycles that schema through migration revisions up to `0005` and reads development for its runtime account and readiness checks. For another development database still at `0004`, use the separate runbook after that upgrade is explicitly approved.
+
 ### Verification version migration 0004
 
 If a fresh disposable test schema has no `organisations` table, first run `python -m alembic -x target=test upgrade 0003` from `backend/` in the project virtual environment. Review `SHOW GRANTS` for the existing dedicated accounts. If `ALTER` is missing, the DBA can use the following table-scoped grant on the two existing `organisations` tables. Use the test grant before the disposable-schema checks. Use the development grant only after reviewing the migration and approving the development upgrade. These exact table scopes use literal underscores. The existing schema grants already provide `CREATE` and `INSERT`.
@@ -338,7 +346,7 @@ Keep the `DB_NAME=foodbridge_dev`, `DB_USER=foodbridge_app`, `TEST_DB_NAME=foodb
 
 For an existing P0.7 setup, inspect `SHOW GRANTS` for the three accounts. Grant only the missing privileges on their respective schema scopes. With `partial_revokes=0`, use escaped underscores for exact scope. If an existing scope has a wildcard underscore, add the grants on the escaped scope and revoke the old wildcard grant. Verify runtime has no schema-changing privileges and `SHOW COLLATION WHERE Collation = 'utf8mb4_0900_bin'` returns one row before upgrading.
 
-From `backend/`, run the regression suite against the dedicated, disposable `foodbridge_test` schema. It queries development with read-only SQL. The migration tests cycle the test schema through `0001`, `0002`, `0003`, `0004`, and an empty state. They refuse to clear a schema containing unrelated tables or application records. Keep the test schema exclusively for these checks and take other processes off it during the run.
+From `backend/`, run the regression suite against the dedicated, disposable `foodbridge_test` schema. It queries development with read-only SQL. The migration tests cycle the test schema through `0001`, `0002`, `0003`, `0004`, `0005`, and an empty state. They refuse to clear a schema containing unrelated tables, application records or a table set that disagrees with its revision. Keep the test schema exclusively for these checks and take other processes off it during the run.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
@@ -346,7 +354,7 @@ From `backend/`, run the regression suite against the dedicated, disposable `foo
 .\.venv\Scripts\python.exe -m alembic -x target=test current --check-heads
 ```
 
-After the test checks pass, use the migration account to upgrade the dedicated **development** schema. Enter the password privately in PowerShell 7. The guard verifies the local host and port, schema, and authenticated account before Alembic runs. Start the API separately with the runtime credentials in `.env`.
+The block below documents the historical P1.3 development upgrade from `0002` to `0003`. For revision `0005`, use the separate runbook after explicit development approval. The guard verifies the local host, port, schema and authenticated account before Alembic runs. Start the API separately with the runtime credentials in `.env`.
 
 ```powershell
 $previousDbUser = $env:DB_USER
@@ -354,11 +362,13 @@ $previousDbPassword = $env:DB_PASSWORD
 try {
     $env:DB_USER = 'foodbridge_migrate'
     $env:DB_PASSWORD = Read-Host 'FoodBridge migration account password' -MaskInput
-    .\.venv\Scripts\python.exe -m alembic current
-    if ($LASTEXITCODE -ne 0) { throw 'Could not verify the development migration target.' }
-    .\.venv\Scripts\python.exe -m alembic upgrade head
+    $current = .\.venv\Scripts\python.exe -m alembic current
+    if ($LASTEXITCODE -ne 0 -or ($current -join ' ').Trim() -cne '0002') {
+        throw 'The historical P1.3 procedure requires development revision 0002.'
+    }
+    .\.venv\Scripts\python.exe -m alembic upgrade 0003
     if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed. Follow the migration recovery notes before retrying.' }
-    .\.venv\Scripts\python.exe -m alembic current --check-heads
+    .\.venv\Scripts\python.exe -m alembic current
     if ($LASTEXITCODE -ne 0) { throw 'Could not verify the development revision.' }
 } finally {
     $env:DB_USER = $previousDbUser
@@ -366,7 +376,7 @@ try {
 }
 ```
 
-For a P1.3 upgrade from P1.2, expect `0002` before the upgrade and `0003 (head)` afterward. Use the [migration recovery notes](docs/DATABASE.md#recovering-from-a-partially-applied-migration) if SQL execution fails. Development is forward-only.
+For that historical P1.3 upgrade from P1.2, expect `0002` before the upgrade and `0003` afterward. For current development work, use the separately approved [revision 0005 runbook](docs/P2_1_DEVELOPMENT_MIGRATION.md). Use the [migration recovery notes](docs/DATABASE.md#recovering-from-a-partially-applied-migration) if SQL execution fails. Development is forward-only.
 
 Restart Uvicorn after editing `.env`. With valid auth settings and MySQL reachable, both commands return HTTP 200 and `{"status":"ok"}`. When MySQL or authentication configuration is unavailable, `/ready` returns a generic 503 and `/health` still returns 200.
 

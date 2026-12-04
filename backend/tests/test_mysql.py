@@ -2,12 +2,22 @@ from argparse import Namespace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from re import sub
 from uuid import uuid4
 
 import pytest
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import CheckConstraint, delete, func, insert, inspect, select, text
+from sqlalchemy import (
+    CheckConstraint,
+    UniqueConstraint,
+    delete,
+    func,
+    insert,
+    inspect,
+    select,
+    text,
+)
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from alembic import command
@@ -17,6 +27,7 @@ from app.main import app
 from app.models import (
     AuditLog,
     Base,
+    IdempotencyKey,
     Location,
     Organisation,
     OrganisationMember,
@@ -25,7 +36,23 @@ from app.models import (
 )
 
 pytestmark = pytest.mark.mysql
-IDENTITY_TABLES = set(Base.metadata.tables)
+IDENTITY_TABLES_0002 = {
+    "audit_logs",
+    "locations",
+    "organisation_members",
+    "organisations",
+    "refresh_sessions",
+    "users",
+}
+IDENTITY_TABLES = IDENTITY_TABLES_0002 | {"idempotency_keys"}
+SUPPLY_DEMAND_TABLES = {"donations", "food_safety_records", "food_requests"}
+TABLES_BY_REVISION = {
+    "0001": set(),
+    "0002": IDENTITY_TABLES_0002,
+    "0003": IDENTITY_TABLES,
+    "0004": IDENTITY_TABLES,
+    "0005": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
+}
 VERSION_TABLE = "alembic_version"
 EXPIRES = datetime(2035, 1, 1)
 
@@ -127,7 +154,7 @@ def migrated_database():
                 "SELECT DATABASE(), CURRENT_USER()"
             ).one() == ("foodbridge_test", "foodbridge_test@127.0.0.1")
             present = set(inspect(connection).get_table_names())
-            assert present <= IDENTITY_TABLES | {VERSION_TABLE}
+            assert present <= TABLES_BY_REVISION["0005"] | {VERSION_TABLE}
             for table in Base.metadata.tables.values():
                 if table.name in present:
                     assert (
@@ -136,38 +163,43 @@ def migrated_database():
                         "Existing test fixtures must be removed before running migration cycles."
                     )
 
-        if present & IDENTITY_TABLES:
+            versions = (
+                connection.exec_driver_sql("SELECT version_num FROM alembic_version")
+                .scalars()
+                .all()
+                if VERSION_TABLE in present
+                else []
+            )
+            if versions:
+                assert len(versions) == 1 and versions[0] in TABLES_BY_REVISION
+                assert present == TABLES_BY_REVISION[versions[0]] | {VERSION_TABLE}, (
+                    "Test schema does not match its revision. Review it before migration cycling."
+                )
+            else:
+                assert present <= {VERSION_TABLE}, "Test schema has unversioned tables."
+
+        if present & TABLES_BY_REVISION["0005"]:
             command.downgrade(config, "0001")
         else:
             command.upgrade(config, "0001")
-        with database.engine.connect() as connection:
-            assert set(inspect(connection).get_table_names()) == {VERSION_TABLE}
-            assert (
-                connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0001"
-            )
+        assert_schema(database, "0001")
 
         command.upgrade(config, "0002")
-        with database.engine.connect() as connection:
-            assert set(inspect(connection).get_table_names()) == (
-                IDENTITY_TABLES - {"idempotency_keys"}
-            ) | {VERSION_TABLE}
+        assert_schema(database, "0002")
         command.upgrade(config, "0003")
+        assert_schema(database, "0003")
         check_verification_version_migration(database, config)
-        assert_identity_schema(database)
+        assert_schema(database, "0004")
         with pytest.raises(SystemExit, match="disposable=yes"):
             command.downgrade(migration_config("target=test"), "0001")
-        assert_identity_schema(database)
+        assert_schema(database, "0004")
+
+        check_supply_demand_migration(database, config)
 
         command.downgrade(config, "0002")
-        with database.engine.connect() as connection:
-            assert "idempotency_keys" not in inspect(connection).get_table_names()
-            assert (
-                connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0002"
-            )
+        assert_schema(database, "0002")
         command.upgrade(config, "head")
-        assert_identity_schema(database)
+        assert_schema(database, "0005")
 
         command.downgrade(config, "base")
         with database.engine.begin() as connection:
@@ -181,9 +213,9 @@ def migrated_database():
             assert not inspect(connection).get_table_names()
 
         command.upgrade(config, "head")
-        assert_identity_schema(database)
+        assert_schema(database, "0005")
         command.upgrade(config, "head")
-        assert_identity_schema(database)
+        assert_schema(database, "0005")
         command.check(config)
         yield database
     finally:
@@ -243,20 +275,131 @@ def check_verification_version_migration(database: Database, config: Config) -> 
         connection.execute(delete(User).where(User.id == admin_id))
 
 
-def assert_identity_schema(database: Database) -> None:
+def check_supply_demand_migration(database: Database, config: Config) -> None:
+    """Compare all Phase 1 rows, including committed versions and audit references."""
+    user_id, admin_id, org_id, location_id, audit_id = (str(uuid4()) for _ in range(5))
+    decided_at = datetime(2026, 12, 3, 12, 0, 0, 123456)
+    with database.engine.begin() as connection:
+        for actor_id, role in ((user_id, "DONOR"), (admin_id, "ADMIN")):
+            connection.execute(
+                insert(User).values(
+                    id=actor_id,
+                    role=role,
+                    email_normalized=f"{actor_id}@example.invalid",
+                    display_name="Synthetic migration actor",
+                    password_hash="fixture-only",
+                )
+            )
+        connection.execute(
+            insert(Organisation).values(
+                id=org_id,
+                name="Synthetic migration organisation",
+                type="DONOR",
+                verification_status="VERIFIED",
+                verification_version=3,
+                verified_by=admin_id,
+                verified_at=decided_at,
+            )
+        )
+        connection.execute(
+            insert(OrganisationMember).values(
+                user_id=user_id,
+                organisation_id=org_id,
+                membership_role="OWNER",
+            )
+        )
+        connection.execute(
+            insert(Location).values(
+                id=location_id,
+                organisation_id=org_id,
+                label="Synthetic migration location",
+                address_private="Synthetic fixture",
+                latitude=Decimal("0.000001"),
+                longitude=Decimal("-0.000001"),
+            )
+        )
+        connection.execute(
+            insert(RefreshSession).values(
+                user_id=user_id,
+                token_digest=bytes(range(32)),
+                expires_at=EXPIRES,
+            )
+        )
+        connection.execute(
+            insert(AuditLog).values(
+                id=audit_id,
+                actor_user_id=admin_id,
+                entity_id=org_id,
+                entity_type="organisation",
+                action="ORGANISATION_VERIFICATION",
+                created_at=decided_at,
+                sanitized_metadata={
+                    "from_status": "SUSPENDED",
+                    "to_status": "VERIFIED",
+                    "verification_version": 3,
+                    "reason": "REVIEW_COMPLETED",
+                },
+            )
+        )
+        connection.execute(
+            insert(IdempotencyKey).values(
+                user_id=admin_id,
+                operation="organisation.verify",
+                key=bytes(32),
+                request_digest=bytes(reversed(range(32))),
+                safe_result_reference=audit_id,
+                expires_at=EXPIRES,
+            )
+        )
+
+    def phase_one_rows():
+        with database.engine.connect() as connection:
+            return {
+                name: connection.execute(select(table).order_by(table.c.id)).all()
+                for name, table in Base.metadata.tables.items()
+                if name in IDENTITY_TABLES
+            }
+
+    before = phase_one_rows()
+    try:
+        command.upgrade(config, "0005")
+        assert_schema(database, "0005")
+        assert phase_one_rows() == before
+        command.upgrade(config, "0005")
+        assert phase_one_rows() == before
+        with pytest.raises(SystemExit, match="disposable=yes"):
+            command.downgrade(migration_config("target=test"), "0004")
+        assert_schema(database, "0005")
+        command.downgrade(config, "0004")
+        assert_schema(database, "0004")
+        assert phase_one_rows() == before
+        command.upgrade(config, "0005")
+        assert_schema(database, "0005")
+        assert phase_one_rows() == before
+    finally:
+        # Delete only this fixture's rows, in dependency order.
+        with database.engine.begin() as connection:
+            for model, predicate in (
+                (IdempotencyKey, IdempotencyKey.safe_result_reference == audit_id),
+                (AuditLog, AuditLog.id == audit_id),
+                (RefreshSession, RefreshSession.user_id == user_id),
+                (OrganisationMember, OrganisationMember.organisation_id == org_id),
+                (Location, Location.id == location_id),
+                (Organisation, Organisation.id == org_id),
+                (User, User.id.in_([user_id, admin_id])),
+            ):
+                connection.execute(delete(model).where(predicate))
+
+
+def assert_schema(database: Database, revision: str) -> None:
+    tables = TABLES_BY_REVISION[revision]
     with database.engine.connect() as connection:
         inspector = inspect(connection)
-        assert set(inspector.get_table_names()) == IDENTITY_TABLES | {VERSION_TABLE}
+        assert set(inspector.get_table_names()) == tables | {VERSION_TABLE}
         assert (
-            connection.scalar(text("SELECT version_num FROM alembic_version")) == "0004"
+            connection.scalar(text("SELECT version_num FROM alembic_version"))
+            == revision
         )
-        version = next(
-            column
-            for column in inspector.get_columns("organisations")
-            if column["name"] == "verification_version"
-        )
-        assert version["type"].unsigned
-        assert version["default"] in {"0", "'0'"}
         schema_collation = connection.scalar(
             text(
                 "SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA "
@@ -267,21 +410,28 @@ def assert_identity_schema(database: Database) -> None:
             "SELECT TABLE_NAME, ENGINE, TABLE_COLLATION FROM information_schema.TABLES "
             "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME <> 'alembic_version'"
         ).all()
-        assert len(table_info) == len(IDENTITY_TABLES)
+        assert len(table_info) == len(tables)
         assert all(
             engine == "InnoDB" and collation == schema_collation
             for _, engine, collation in table_info
         )
 
-        for table in Base.metadata.tables.values():
-            name = table.name
+        for name in tables:
+            table = Base.metadata.tables[name]
             reflected = {
                 column["name"]: column for column in inspector.get_columns(name)
             }
-            assert set(reflected) == set(table.columns.keys())
-            for column in table.columns:
+            columns = set(table.columns.keys())
+            if name == "organisations" and revision < "0004":
+                columns.remove("verification_version")
+            assert set(reflected) == columns
+            for column_name in columns:
+                column = table.columns[column_name]
                 actual = reflected[column.name]
                 assert actual["nullable"] == column.nullable
+                if column.name == "verification_version":
+                    assert actual["type"].unsigned
+                    assert actual["default"] in {"0", "'0'"}
                 if getattr(column.type, "collation", None):
                     assert actual["type"].collation == column.type.collation
                 if column.name in {"created_at", "updated_at"}:
@@ -303,10 +453,63 @@ def assert_identity_schema(database: Database) -> None:
                 fk["name"]: fk.get("options", {}).get("ondelete", "RESTRICT")
                 for fk in inspector.get_foreign_keys(name)
             } == {fk.name: fk.ondelete for fk in table.foreign_key_constraints}
+            if name in SUPPLY_DEMAND_TABLES:
+                for column in table.columns:
+                    actual = reflected[column.name]
+                    assert isinstance(actual["type"], type(column.type))
+                    for attribute in (
+                        "length",
+                        "fsp",
+                        "precision",
+                        "scale",
+                        "display_width",
+                    ):
+                        expected = getattr(column.type, attribute, None)
+                        if expected is not None:
+                            assert getattr(actual["type"], attribute) == expected
+                    assert bool(getattr(actual["type"], "unsigned", False)) == bool(
+                        getattr(column.type, "unsigned", False)
+                    )
+                    if column.name in {"reserved_servings", "completed_servings"}:
+                        assert actual["default"].strip("'") == "0"
+                    elif column.name == "lifecycle":
+                        assert actual["default"].strip("'") == "OPEN"
+                    elif column.name == "open_slot":
+                        generated = actual["computed"]
+                        assert generated["persisted"] is False
+                        normalized = sub(
+                            r"[\s()`]|_utf8mb[34]", "", generated["sqltext"]
+                        )
+                        assert (
+                            normalized.upper()
+                            == "CASEWHENLIFECYCLE='OPEN'THEN1ELSENULLEND"
+                        )
+                    elif column.name not in {"created_at", "updated_at"}:
+                        assert actual["default"] is None
+                expected_indexes = {
+                    index.name: (list(index.columns.keys()), bool(index.unique))
+                    for index in table.indexes
+                } | {
+                    key.name: (list(key.columns.keys()), True)
+                    for key in table.constraints
+                    if isinstance(key, UniqueConstraint)
+                }
+                assert {
+                    index["name"]: (index["column_names"], bool(index["unique"]))
+                    for index in inspector.get_indexes(name)
+                } == expected_indexes
+                assert set(
+                    connection.exec_driver_sql(
+                        "SELECT DISTINCT ENFORCED FROM information_schema.TABLE_CONSTRAINTS "
+                        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s "
+                        "AND CONSTRAINT_TYPE = 'CHECK'",
+                        (name,),
+                    ).scalars()
+                ) == {"YES"}
 
 
 def test_alembic_upgrade_on_isolated_mysql(migrated_database) -> None:
-    assert_identity_schema(migrated_database)
+    assert_schema(migrated_database, "0005")
 
 
 @pytest.fixture

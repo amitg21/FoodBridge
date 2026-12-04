@@ -105,6 +105,37 @@ Use a new `Idempotency-Key` of 1–128 ASCII letters, digits, periods, underscor
 
 Location coordinates allow up to six decimal places, with latitude between −90 and 90 and longitude between −180 and 180. Global ADMIN status alone gives no private location access in P1.3. Location discovery, allocation-based disclosure, and any future location-specific administrative grant are outside these routes.
 
+## Supply and demand input contracts
+
+P2.1 supplies reusable input and audit validation. P2.2 and P2.3 will connect these contracts to the donation and request routes, validate location ownership in the write transaction and persist audit events with the corresponding mutations. P2.2 creates the donation and its required donor declaration in a single transaction.
+
+| Code set | Values |
+|---|---|
+| Food category | `COOKED_VEG`, `COOKED_NON_VEG`, `BAKED_GOODS`, `FRESH_PRODUCE`, `PACKAGED_FOOD` |
+| Storage | `AMBIENT`, `HOT_CONTROLLED`, `CHILLED`, `FROZEN` |
+| Allergen | `CELERY`, `CRUSTACEANS`, `EGG`, `FISH`, `GLUTEN_CEREALS`, `LUPIN`, `MILK`, `MOLLUSCS`, `MUSTARD`, `PEANUT`, `SESAME`, `SOY`, `SULPHITES`, `TREE_NUTS` |
+| Lifecycle | `OPEN`, `CLOSED`, `EXPIRED`, `CANCELLED` |
+| Urgency | `LOW`, `MEDIUM`, `HIGH` |
+
+- Servings are JSON integers from 1 through 2147483647. Request capacity is at most demand. Numeric strings, booleans and fractional quantities are invalid. Food name and handling declaration are trimmed and limited to 160 and 500 characters respectively. Both are required and reject control characters.
+- Dates require an ISO-8601 time and explicit offset, with at most six fractional digits. Numeric epochs and timezone-naive values are invalid. Normalize dates to UTC and serialize them with `Z`. Preparation must strictly precede the deadline, and availability start must strictly precede availability end. P2.2 and P2.3 will check the current server clock for publication and edits. Preparation must have occurred, and the deadline or availability end must still be in the future.
+- Distance is a positive finite JSON number with at most three decimal places and a storage maximum of 99999.999 km. P2.3 should pass bounded request bytes to `FoodRequestCreate.from_json_body`, which preserves decimal tokens for precision checks before binary float conversion. Translate malformed JSON and validation errors to sanitized `422` responses without including submitted values. Any operational distance policy is independent of storage.
+- Arrays use exact codes and reject duplicates, invalid types, nulls, and omissions. Recipients select at least one category and storage capability. An explicit empty `excluded_allergens` means the recipient declared no exclusions. For a donor, `allergens_known: true` and an empty array means the donor declared none of the supported codes. `false` requires an empty array and records unknown compatibility. Future eligibility rejects unknown or missing compatibility data. These declarations carry no guarantee about actual allergens or food safety.
+- Creation input requires `attested: true` for a donor declaration. The future service derives the organisation from the authenticated scope and creates the attestation timestamp from the server clock. Server-managed IDs, lifecycle, counters, generated columns and timestamps are outside the creation payload, except for the supplied location ID and the preparation, deadline or availability dates. Services verify location ownership in the write transaction and preserve the existing private location rules.
+
+### Supply and demand audit events
+
+All events use the existing `audit_logs` table. Set `entity_type` to `donation` or `food_request`, use the resource ID as `entity_id`, and include `organisation_id` in allowlisted metadata. Owner actions have an authenticated actor and system expiry has a null actor.
+
+| Donation action | Request action | Additional metadata |
+|---|---|---|
+| `DONATION_CREATED` | `FOOD_REQUEST_CREATED` | `to_lifecycle=OPEN` |
+| `DONATION_UPDATED` | `FOOD_REQUEST_UPDATED` | `changed_fields`, a sorted list of approved field names with no values |
+| `DONATION_CANCELLED` | `FOOD_REQUEST_CANCELLED` | `from_lifecycle=OPEN`, `to_lifecycle=CANCELLED`, `reason_code=OWNER_CANCELLED` |
+| `DONATION_EXPIRED` | `FOOD_REQUEST_EXPIRED` | `from_lifecycle=OPEN`, `to_lifecycle=EXPIRED`, and `COLLECTION_DEADLINE_ELAPSED` or `AVAILABILITY_ENDED` as the respective reason code |
+
+Keep submitted values, free-text declarations, private location data, credentials, tokens and digests out of metadata. P2.2, P2.3 and P2.5 write events in the business transaction for a successful change. No-op retries, rollbacks and idempotent replays leave no duplicate audit event. Once allocation history exists, donation edits require that the donation has never been reserved. Released reservations still count as previous reservations.
+
 ## Representative contracts
 POST `/donations` (fictional data, valid times generated relative to demo clock; here illustrative only):
 ```json

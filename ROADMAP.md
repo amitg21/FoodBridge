@@ -26,7 +26,7 @@ Work through one task ID at a time with Codex. A phase is complete only after it
 **Gate 1 complete (2026-12-03). Phase 1 complete.** Amit confirmed all Windows PowerShell 5.1 API checks and physical Android 13 checks. Both synthetic organisations were verified, stale and unauthorized requests returned the expected errors, and session restoration, logout, protected navigation and backend outage recovery passed. See the [Gate 1 acceptance record](docs/GATE_1_ACCEPTANCE.md#accepted-result-2026-12-03).
 
 ## Phase 2 — Supply and demand (week 2)
-- [ ] P2.1 Add donation/food handling and demand tables, validations and audit events. Use integer servings, UTC deadlines and foreign keys to the `locations` table created in P1.1.
+- [x] P2.1 Add donation, food handling and recipient request tables, typed validation and audit contracts. Use integer servings, UTC deadlines and foreign keys to the `locations` table created in P1.1. Accepted on 2026-12-05. Both MySQL schemas reached `0005`. Pre- and post-migration counts and checksums matched across all seven Phase 1 tables, preserving 66 records. The local run passed 325 backend tests, 28 mobile tests and the physical Android 13 regression smoke test. See the [acceptance record](docs/P2_1_DEVELOPMENT_MIGRATION.md#accepted-result-2026-12-05).
 - [ ] P2.2 Donation create/list/detail/edit/cancel with eligibility metadata. Disallow quantity or safety edits after reservations unless explicitly cancelled via workflow.
 - [ ] P2.3 Recipient requests: demand, urgency, categories, storage, allergen constraints, collection capacity and availability.
 - [ ] P2.4 Mobile forms, dashboards, history, loading/empty/error states; exact pickup location visible only to authorized assigned participants.
