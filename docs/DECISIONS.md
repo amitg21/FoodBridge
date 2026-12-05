@@ -41,8 +41,12 @@ Status: proposed implementation baseline based on prior user decisions; record a
 | ADR-35 | Version each organisation verification decision | Revision `0004` initializes each organisation to version 0. New decisions check both version and status under the row lock, so a decision from an earlier occurrence of a status is rejected. Record the committed version on the audit event for exact idempotent replay. Use 0 for the result version of unexpired pre-migration replays. |
 | ADR-36 | Back ADR-16 with a generated unique slot and reuse Phase 1 locations | Revision `0005` indexes `(recipient_org_id, location_id, open_slot)`. Terminal rows have a null slot and can repeat. Future services retain organisation and location locks. Simple FKs preserve parent existence and the existing locations schema, and the service checks ownership under lock. An elapsed request still occupies the slot until its lifecycle changes. |
 | ADR-37 | Store explicit synthetic handling and compatibility declarations | Typed inputs and MySQL checks validate bounded codes, counters, windows and compatibility arrays. Missing or unknown compatibility fails future eligibility. Attestation is donor-reported. FoodBridge provides no certification or guarantee of allergen absence. |
+| ADR-38 | Replay immutable donation receipts through the existing audit reference | Create and cancel share one server timestamp with the persisted mutation and audit event. Replay rechecks current scope and reconstructs the original receipt. Detail supplies the current representation. |
+| ADR-39 | Refresh donor attestation when food or declaration values change | Verified donor owners edit under the donation lock. Food or declaration changes require fresh attestation and share the update time. Quantity and location edits preserve attestation unless a food or declaration value also changes. Same-field concurrent edits follow last-successful-write behavior. |
 
 The P2.1 acceptance run on 2026-12-05 verified ADR-36 and ADR-37 against MySQL 26.10.0. The approved `ix_food_requests_recipient_org_id` gives the recipient foreign key an ordinary index alongside the generated-slot unique key. [Accepted migration results](P2_1_DEVELOPMENT_MIGRATION.md#accepted-result-2026-12-05)
+
+The P2.2 acceptance run on 2026-12-05 verified ADR-38 and ADR-39 through local MySQL regression and live API checks. [Accepted donation API results](P2_2_DONATION_ACCEPTANCE.md#accepted-result-2026-12-05)
 
 ### Deferred verification review
 

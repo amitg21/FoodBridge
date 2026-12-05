@@ -1,0 +1,139 @@
+from typing import Annotated, Literal, Self
+from uuid import UUID
+
+from pydantic import AwareDatetime, BeforeValidator, Field, StrictBool, model_validator
+
+from app.schemas.supply_demand import (
+    AllergenCode,
+    Allergens,
+    FoodCategory,
+    FoodName,
+    HandlingDeclaration,
+    Lifecycle,
+    Servings,
+    StorageCode,
+    SupplyDemandContract,
+    Timestamp,
+)
+
+
+class DeclarationPatch(SupplyDemandContract):
+    attested: StrictBool
+    storage_requirement: StorageCode | None = None
+    handling_declaration: HandlingDeclaration | None = None
+    allergen_codes: Allergens | None = None
+    allergens_known: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def check_fields(self) -> Self:
+        if not self.attested or any(
+            getattr(self, field) is None for field in self.model_fields_set
+        ):
+            raise ValueError("Provide an explicit attestation and non-null values")
+        return self
+
+
+class DonationPatch(SupplyDemandContract):
+    location_id: UUID | None = None
+    food_name: FoodName | None = None
+    category: FoodCategory | None = None
+    total_servings: Servings | None = None
+    preparation_at: Timestamp | None = None
+    collection_deadline: Timestamp | None = None
+    safety: DeclarationPatch | None = None
+
+    @model_validator(mode="after")
+    def check_fields(self) -> Self:
+        if not self.model_fields_set or any(
+            getattr(self, field) is None for field in self.model_fields_set
+        ):
+            raise ValueError(
+                "Provide at least one editable field with a non-null value"
+            )
+        if (
+            self.model_fields_set == {"safety"}
+            and self.safety is not None
+            and self.safety.model_fields_set == {"attested"}
+        ):
+            raise ValueError("Attestation requires an applicable edit")
+        return self
+
+
+def integer_query(value: object) -> int:
+    if type(value) is int:
+        return value
+    if (
+        isinstance(value, str)
+        and value.isascii()
+        and value.isdecimal()
+        and len(value) <= 5
+    ):
+        return int(value)
+    raise ValueError("Provide a decimal integer")
+
+
+QueryInteger = Annotated[int, BeforeValidator(integer_query)]
+
+
+class DonationFilters(SupplyDemandContract):
+    limit: QueryInteger = Field(default=20, ge=1, le=100)
+    offset: QueryInteger = Field(default=0, ge=0, le=10_000)
+    lifecycle: Lifecycle | None = None
+    category: FoodCategory | None = None
+
+
+class CancelDonation(SupplyDemandContract):
+    """Cancellation takes a required empty JSON object."""
+
+
+class DeclarationSummary(SupplyDemandContract):
+    storage_requirement: StorageCode
+    allergen_codes: list[AllergenCode]
+    allergens_known: bool
+    donor_attested_at: AwareDatetime
+
+
+class DeclarationDetail(DeclarationSummary):
+    handling_declaration: str | None
+
+
+class DonationSummary(SupplyDemandContract):
+    id: UUID
+    donor_org_id: UUID
+    location_id: UUID
+    food_name: str
+    category: FoodCategory
+    lifecycle: Lifecycle
+    total_servings: int
+    reserved_servings: int
+    completed_servings: int
+    available_servings: int
+    preparation_at: AwareDatetime
+    collection_deadline: AwareDatetime
+    deadline_elapsed: bool
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    safety: DeclarationSummary
+
+
+class DonationDetail(DonationSummary):
+    safety: DeclarationDetail
+
+
+class DonationPage(SupplyDemandContract):
+    items: list[DonationSummary]
+    limit: int
+    offset: int
+    total: int
+
+
+class DonationCreated(SupplyDemandContract):
+    id: UUID
+    lifecycle: Literal["OPEN"] = "OPEN"
+    created_at: AwareDatetime
+
+
+class DonationCancelled(SupplyDemandContract):
+    id: UUID
+    lifecycle: Literal["CANCELLED"] = "CANCELLED"
+    cancelled_at: AwareDatetime

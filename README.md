@@ -204,6 +204,12 @@ Revision `0005` introduces donations, donor declarations and recipient requests.
 
 Run the full backend regression serially using the dedicated disposable test schema. The test suite cycles that schema through migration revisions up to `0005` and reads development for its runtime account and readiness checks. For another development database still at `0004`, use the separate runbook after that upgrade is explicitly approved.
 
+### P2.2 donation management APIs
+
+**P2.2 accepted on 2026-12-05.** The user-executed Windows regression passed 420 backend tests in 12.12 seconds, including 45 donation contract tests and 50 donation MySQL integration tests. The disposable test database was at Alembic `0005 (head)`, and the schema comparison found no new upgrade operations. Ruff lint and formatting, `pip check`, TypeScript, ESLint and all 28 mobile tests passed. Live health and readiness returned HTTP 200 with status `ok`. The synthetic donation smoke test passed scoped reads and privacy, attestation and no-op edits, cancellation, and exact receipt replay. [Acceptance results](docs/P2_2_DONATION_ACCEPTANCE.md#accepted-result-2026-12-05)
+
+The five donation endpoints cover creation, listing, detail, editing and cancellation. P2.2 uses the existing schema, privileges and dependency pins. [Donation API contract](docs/API.md#donation-management)
+
 ### Verification version migration 0004
 
 If a fresh disposable test schema has no `organisations` table, first run `python -m alembic -x target=test upgrade 0003` from `backend/` in the project virtual environment. Review `SHOW GRANTS` for the existing dedicated accounts. If `ALTER` is missing, the DBA can use the following table-scoped grant on the two existing `organisations` tables. Use the test grant before the disposable-schema checks. Use the development grant only after reviewing the migration and approving the development upgrade. These exact table scopes use literal underscores. The existing schema grants already provide `CREATE` and `INSERT`.

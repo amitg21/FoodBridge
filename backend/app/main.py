@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from app.api.v1.auth import handle_auth_error
 from app.api.v1.auth import router as auth_router
+from app.api.v1.donations import router as donations_router
 from app.api.v1.health import router as health_router
 from app.api.v1.organisations import router as organisations_router
 from app.api.v1.ready import router as ready_router
@@ -46,3 +47,4 @@ app.include_router(health_router, prefix="/api/v1")
 app.include_router(ready_router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(organisations_router, prefix="/api/v1")
+app.include_router(donations_router, prefix="/api/v1")
