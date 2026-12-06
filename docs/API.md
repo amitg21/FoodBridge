@@ -32,10 +32,11 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 | GET /donations/{id} | Matching donor OWNER or MEMBER reads own detail. Active administrators receive restricted detail. |
 | PATCH /donations/{id} | Verified donor OWNER edits an open, unelapsed donation with zero reserved and completed servings. |
 | POST /donations/{id}/cancel | Verified donor OWNER cancels an open, unelapsed donation with zero reserved and completed servings. Requires an idempotency key. |
-| POST /requests | verified recipient; one active per org/location |
-| GET /requests | recipient own/admin |
-| GET/PATCH /requests/{id} | owner/admin read; owner edit if no active reservations |
-| POST /requests/{id}/cancel | owner; release eligible reservations and rematch |
+| POST /requests | Verified recipient OWNER, one OPEN request per organisation and location. Returns an immutable 201 receipt. Requires an idempotency key. |
+| GET /requests | Recipient OWNER or MEMBER within their organisation, or active administrator using the restricted projection. |
+| GET /requests/{id} | Same scope and projection as the list. |
+| PATCH /requests/{id} | Verified recipient OWNER, unelapsed OPEN request and zero reserved and completed servings. |
+| POST /requests/{id}/cancel | Same write guards as PATCH. Returns an immutable 200 receipt and frees the OPEN slot. Requires an idempotency key. Reservation release and rematching belong to Phase 3. |
 | POST /matching/run | admin or owner donor for own donation; trigger bounded job, recheck transactions |
 | GET /allocations | donor/recipient own, collector assigned, admin; state filter |
 | GET /allocations/{id} | scoped detail; precise pickup visible only after acceptance/assignment |
@@ -119,8 +120,8 @@ P2.1 supplies reusable input and audit validation. The donation routes verify lo
 | Urgency | `LOW`, `MEDIUM`, `HIGH` |
 
 - Servings are JSON integers from 1 through 2147483647. Request capacity is at most demand. Numeric strings, booleans and fractional quantities are invalid. Food name and handling declaration are trimmed and limited to 160 and 500 characters respectively. Both are required and reject control characters.
-- Dates require an ISO-8601 time and explicit offset, with at most six fractional digits. Numeric epochs and timezone-naive values are invalid. Normalize dates to UTC and serialize them with `Z`. Preparation must strictly precede the deadline, and availability start must strictly precede availability end. Donation publication and edits require preparation at or before the current server clock and a future deadline. P2.3 will verify a request's availability end against that clock.
-- Distance is a positive finite JSON number with at most three decimal places and a storage maximum of 99999.999 km. P2.3 should pass bounded request bytes to `FoodRequestCreate.from_json_body`, which preserves decimal tokens for precision checks before binary float conversion. Translate malformed JSON and validation errors to sanitized `422` responses without including submitted values. Any operational distance policy is independent of storage.
+- Dates require an ISO-8601 time and explicit offset, with at most six fractional digits. Numeric epochs and timezone-naive values are invalid. Normalize dates to UTC and serialize them with `Z`. Preparation must strictly precede the deadline, and availability start must strictly precede availability end. Donation publication and edits require preparation at or before the current server clock and a future deadline. Fresh request creation and edits require a future availability end using that clock.
+- Distance is a positive finite JSON number with at most three decimal places and a storage maximum of 99999.999 km. Recipient request create and PATCH parse bounded JSON with decimal tokens preserved before validation. Malformed JSON and validation errors return sanitized `422` responses. Any operational distance policy is independent of storage.
 - Arrays use exact codes and reject duplicates, invalid types, nulls, and omissions. Recipients select at least one category and storage capability. An explicit empty `excluded_allergens` means the recipient declared no exclusions. For a donor, `allergens_known: true` and an empty array means the donor declared none of the supported codes. `false` requires an empty array and records unknown compatibility. Future eligibility rejects unknown or missing compatibility data. These declarations carry no guarantee about actual allergens or food safety.
 - Creation input requires `attested: true` for a donor declaration. The donation service derives the organisation from the authenticated scope and records the attestation timestamp from the server clock. Server-managed IDs, lifecycle, counters, generated columns and timestamps are outside the creation payload. The specified location ID and preparation, deadline or availability dates are input fields. Services verify location ownership in the write transaction and preserve the existing private location rules.
 
@@ -175,9 +176,39 @@ Substantive changes to food name, category, preparation time, collection deadlin
 
 See the [local donation API acceptance runbook](P2_2_DONATION_ACCEPTANCE.md) for synthetic verification.
 
-## Representative contracts
+## Recipient request management
 
-POST `/requests` fields: `location_id`, `requested_servings`, `capacity_servings`, `urgency`, `accepted_categories`, `supported_storage`, `excluded_allergens`, `availability_start`, `availability_end`, `max_distance_km`. Response adds id, recipient_org_id, lifecycle and balance fields.
+| Caller | Reads | Writes |
+|---|---|---|
+| Missing or invalid bearer token, or disabled account | `401 INVALID_CREDENTIALS` | Same |
+| Recipient OWNER of a verified organisation | Own organisation, including history | Allowed within own scope |
+| Recipient MEMBER | Own organisation, including history | `403 FORBIDDEN` in scope |
+| Recipient OWNER of a pending, rejected or suspended organisation | Own organisation, including history | `409 ORGANISATION_STATE_CONFLICT` in scope |
+| Recipient without a matching membership | Empty list and `404 NOT_FOUND` for detail | `403 FORBIDDEN` on create, `404 NOT_FOUND` for ID-scoped writes |
+| Active administrator | Restricted projection across recipient organisations | `403 FORBIDDEN` |
+| Donor or collector | `403 FORBIDDEN` | `403 FORBIDDEN` |
+
+Missing and out-of-scope requests and locations return the same `404 NOT_FOUND` in scoped lookups. Recipient organisation comes from membership. An opaque `location_id` carries no permission to access the private location endpoint. All responses use `Cache-Control: no-store`.
+
+**Create.** `POST /requests` requires `location_id`, `requested_servings`, `capacity_servings`, `urgency`, `accepted_categories`, `supported_storage`, `excluded_allergens`, `availability_start`, `availability_end` and `max_distance_km`. The serving fields are positive JSON integers up to 2147483647, with capacity at most demand. Category and storage arrays must be nonempty. An explicit empty allergen exclusions array means no exclusions were declared. Food safety and allergen guarantees are outside this contract. Compatibility arrays use the exact codes above, reject duplicates, and are treated as sets with sorted output.
+
+Availability timestamps require an explicit offset and at most six fractional digits. The API normalizes them to UTC. The start must strictly precede the end, and the end must be strictly in the future at publication. Future and already-started windows are allowed. A successful create initializes lifecycle to `OPEN` and counters to zero. The `201` receipt is `{"id":"<uuid>","lifecycle":"OPEN","created_at":"<UTC timestamp>"}`, with `Location: /api/v1/requests/{id}`.
+
+Create and edit parse bounded raw JSON before floating-point conversion. Distance must be an unquoted, finite number from 0.001 through 99999.999 with at most three decimal places after exponent expansion. For example, `1.0000` fails and `1e0` is equivalent to `1`. Distance is returned as a JSON number, and the storage maximum is independent of future operational distance policy. Malformed JSON, duplicate object keys, nulls, server-managed fields and invalid merged values return `422 INVALID_INPUT`. Oversize POST and PATCH bodies, including streams, return `413 REQUEST_TOO_LARGE`. The limit is 8 KiB.
+
+**List and detail.** List filters are `limit` (1–100, default 20), `offset` (0–10000, default 0), `lifecycle` and `urgency`. The latter two match exact stored codes and combine with AND. `{"items":[],"limit":20,"offset":0,"total":0}` returns the scoped filtered total and the page from the same snapshot. Order is `created_at DESC, id DESC`.
+
+List items and detail contain all ten create fields plus `id`, `recipient_org_id`, `reserved_servings`, `completed_servings`, `remaining_capacity_servings`, `lifecycle`, `created_at`, `updated_at`, `availability_not_started` and `availability_elapsed`. The projection excludes private addresses, labels, coordinates, user information and audit metadata. Remaining capacity is `min(requested_servings, capacity_servings) - reserved_servings - completed_servings`. One UTC clock reading sets the flags with `now < availability_start` and `now >= availability_end`. Capacity and flags convey no matching eligibility. An elapsed `OPEN` row keeps its slot until P2.5 transitions its lifecycle.
+
+**Edit.** Send at least one create field in `PATCH /requests/{id}`. The service checks the existing lifecycle, existing window and counters before merging the patch into the locked row. It validates the merged capacity and time window, and checks ownership and slot availability for a location move. Two OPEN requests cannot share a recipient organisation and location. Occupied create and move destinations return `409 OPEN_REQUEST_CONFLICT`. The original location and history survive a failed move. Equivalent decimals, timezone offsets and array order are no-ops. A no-op returns detail and preserves timestamps and audit history. Concurrent PATCHes merge under lock. The last successful write to the same field wins. PATCH provides neither optimistic concurrency nor replay guarantees. Fetch current detail after an ambiguous outcome.
+
+**Cancel.** `POST /requests/{id}/cancel` requires `{}` and an idempotency key. The `200` receipt is `{"id":"<uuid>","lifecycle":"CANCELLED","cancelled_at":"<UTC timestamp>"}`. Cancellation preserves quantities and history and releases the slot with the lifecycle transition. Fresh edits and cancellations return `409 REQUEST_STATE_CONFLICT` for a terminal or elapsed request (including cancellation with a new key after cancellation) and `409 REQUEST_QUANTITY_CONFLICT` when otherwise eligible with nonzero counters. Phase 3 will revisit both guards when reservation history is available.
+
+**Keyed replay.** Create and cancel accept exactly one `Idempotency-Key` of 1–128 characters from `[A-Za-z0-9._~-]`. Successful keyed retries return their original status, body and creation Location for 24 hours and use `Idempotency-Replayed: true`. Fresh successes use `false`. The server rechecks current authorisation and scope. An exact create retry can replay after a move or cancellation. A different canonical payload with a live same-scope key returns `409 IDEMPOTENCY_CONFLICT`. At expiry, the key follows fresh-action rules. Failures leave keys reusable. Database and invalid stored receipt errors use sanitized `503 DEPENDENCY_UNAVAILABLE`.
+
+See the [local request API acceptance runbook](P2_3_REQUEST_ACCEPTANCE.md).
+
+## Representative contracts
 
 Allocation response fields: `id`, `donation_id`, `request_id`, `allocated_servings`, `state`, `score`, `score_breakdown`, `algorithm_version`, `offer_expires_at`, `distance_kind` (STRAIGHT_LINE or ROAD), `distance_km` nullable, `created_at`, `completed_at` nullable. Before acceptance no precise pickup address/coordinates. Do not return OTP digest or private safety/admin notes.
 

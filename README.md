@@ -210,6 +210,12 @@ Run the full backend regression serially using the dedicated disposable test sch
 
 The five donation endpoints cover creation, listing, detail, editing and cancellation. P2.2 uses the existing schema, privileges and dependency pins. [Donation API contract](docs/API.md#donation-management)
 
+### P2.3 recipient request management APIs
+
+**P2.3 accepted on 2026-12-06.** The user confirmed that the full local backend and mobile regressions and Alembic checks passed. The reviewed suite contains 600 backend cases and 28 mobile cases. The live loopback smoke test passed all four check groups, including health and readiness, scoped reads and numeric distance, transactional location changes, slot reuse and exact receipt replay. All three synthetic requests finished cancelled with their history retained. [Acceptance results](docs/P2_3_REQUEST_ACCEPTANCE.md#accepted-result-2026-12-06)
+
+The five recipient request endpoints use revision `0005` and the existing grants and dependency pins. Elapsed OPEN requests retain their slot until expiry processing in P2.5. Phase 3 owns reservation release and rematching. Gate 2 remains open. [Recipient request API contract](docs/API.md#recipient-request-management)
+
 ### Verification version migration 0004
 
 If a fresh disposable test schema has no `organisations` table, first run `python -m alembic -x target=test upgrade 0003` from `backend/` in the project virtual environment. Review `SHOW GRANTS` for the existing dedicated accounts. If `ALTER` is missing, the DBA can use the following table-scoped grant on the two existing `organisations` tables. Use the test grant before the disposable-schema checks. Use the development grant only after reviewing the migration and approving the development upgrade. These exact table scopes use literal underscores. The existing schema grants already provide `CREATE` and `INSERT`.

@@ -17,6 +17,7 @@ from pydantic import (
     StrictBool,
     StringConstraints,
     TypeAdapter,
+    WithJsonSchema,
     field_validator,
     model_validator,
 )
@@ -77,7 +78,7 @@ def normalize_utc(value: datetime) -> datetime:
 def validate_distance(value: object) -> Decimal:
     if type(value) not in {int, float, Decimal}:
         raise ValueError("Distance must be a number")
-    distance = Decimal(str(value))
+    distance = value if type(value) is Decimal else Decimal(str(value))
     if (
         not distance.is_finite()
         or not 0 < distance <= MAX_STORED_DISTANCE_KM
@@ -85,6 +86,41 @@ def validate_distance(value: object) -> Decimal:
     ):
         raise ValueError("Distance must fit the positive three-decimal storage range")
     return distance
+
+
+def json_integer(token: str) -> int:
+    # The largest integer accepted by the request contract has ten digits.
+    if len(token.removeprefix("-")) > 10:
+        raise ValueError("JSON integer is outside the supported range")
+    return int(token)
+
+
+def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("JSON object keys must be unique")
+        result[key] = value
+    return result
+
+
+def load_request_object(body: str | bytes) -> dict[str, object]:
+    try:
+        payload = loads(
+            body,
+            parse_float=Decimal,
+            parse_int=json_integer,
+            # Preserve the existing typed validation error for nonfinite numbers.
+            parse_constant=Decimal,
+            object_pairs_hook=unique_json_object,
+        )
+    except InvalidOperation, OverflowError:
+        raise ValueError("JSON number is outside the supported range") from None
+    except RecursionError:
+        raise ValueError("JSON object is nested too deeply") from None
+    if not isinstance(payload, dict):
+        raise ValueError("Expected a JSON object")
+    return payload
 
 
 def distinct_codes[Code: str](values: list[Code]) -> list[Code]:
@@ -101,7 +137,18 @@ Servings = Annotated[int, Field(strict=True, ge=1, le=MAX_SERVINGS)]
 Timestamp = Annotated[
     AwareDatetime, BeforeValidator(require_timestamp), AfterValidator(normalize_utc)
 ]
-Distance = Annotated[Decimal, BeforeValidator(validate_distance)]
+DISTANCE_JSON_SCHEMA = {
+    "type": "number",
+    "minimum": 0.001,
+    "maximum": 99999.999,
+    "multipleOf": 0.001,
+    "description": "Positive distance with at most three decimal places after exponent expansion.",
+}
+Distance = Annotated[
+    Decimal,
+    BeforeValidator(validate_distance),
+    WithJsonSchema(DISTANCE_JSON_SCHEMA, mode="validation"),
+]
 FoodName = Annotated[
     str,
     StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=160),
@@ -114,17 +161,31 @@ HandlingDeclaration = Annotated[
 ]
 Categories = Annotated[
     list[FoodCategory],
-    Field(strict=True, min_length=1, max_length=len(get_args(FoodCategory))),
+    Field(
+        strict=True,
+        min_length=1,
+        max_length=len(get_args(FoodCategory)),
+        json_schema_extra={"uniqueItems": True},
+    ),
     AfterValidator(distinct_codes),
 ]
 StorageCapabilities = Annotated[
     list[StorageCode],
-    Field(strict=True, min_length=1, max_length=len(get_args(StorageCode))),
+    Field(
+        strict=True,
+        min_length=1,
+        max_length=len(get_args(StorageCode)),
+        json_schema_extra={"uniqueItems": True},
+    ),
     AfterValidator(distinct_codes),
 ]
 Allergens = Annotated[
     list[AllergenCode],
-    Field(strict=True, max_length=len(get_args(AllergenCode))),
+    Field(
+        strict=True,
+        max_length=len(get_args(AllergenCode)),
+        json_schema_extra={"uniqueItems": True},
+    ),
     AfterValidator(distinct_codes),
 ]
 
@@ -182,11 +243,7 @@ class FoodRequestCreate(SupplyDemandContract):
     @classmethod
     def from_json_body(cls, body: str | bytes) -> Self:
         """Validate a bounded request body without rounding JSON number tokens."""
-        try:
-            payload = loads(body, parse_float=Decimal)
-        except InvalidOperation:
-            raise ValueError("JSON number is outside the supported range") from None
-        return cls.model_validate(payload)
+        return cls.model_validate(load_request_object(body))
 
     @model_validator(mode="after")
     def check_capacity_and_window(self) -> Self:

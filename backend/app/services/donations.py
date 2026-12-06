@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from hashlib import sha256
 from json import dumps
 from uuid import UUID
@@ -7,7 +7,6 @@ from uuid import UUID
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.auth_security import AuthError, utc_now
 from app.core.database import Database
@@ -33,13 +32,20 @@ from app.schemas.donations import (
 )
 from app.schemas.supply_demand import SUPPLY_DEMAND_AUDIT, DonationCreate
 from app.services.organisations import active_actor, forbidden, not_found
+from app.services.supply_demand import (
+    as_utc,
+    key_conflict,
+    remember,
+    saved_key,
+    stamp_update,
+    write_audit,
+)
 
 CREATE = "donation.create"
 CANCEL = "donation.cancel"
 CREATE_EVENT = "DONATION_CREATED"
 CANCEL_EVENT = "DONATION_CANCELLED"
 FOOD_FIELDS = {"food_name", "category", "preparation_at", "collection_deadline"}
-REPLAY_WINDOW = timedelta(hours=24)
 
 
 def invalid_input() -> AuthError:
@@ -58,18 +64,6 @@ def state_conflict() -> AuthError:
     )
 
 
-def key_conflict() -> AuthError:
-    return AuthError(
-        409,
-        "IDEMPOTENCY_CONFLICT",
-        "The idempotency key was used for a different request.",
-    )
-
-
-def as_utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-
-
 def require_publication_window(data: DonationCreate, now: datetime) -> None:
     if not data.preparation_at <= as_utc(now) < data.collection_deadline:
         raise invalid_input()
@@ -84,12 +78,6 @@ def require_editable(donation: Donation, now: datetime) -> None:
             "DONATION_QUANTITY_CONFLICT",
             "The donation has reserved or completed servings.",
         )
-
-
-def stamp_update(row: Donation | FoodSafetyRecord, now: datetime) -> None:
-    row.updated_at = now
-    # At equal clock ticks the ORM would otherwise use the database onupdate default.
-    flag_modified(row, "updated_at")
 
 
 def membership_for(
@@ -318,62 +306,6 @@ def request_digest(org_id: str, data: DonationCreate | str) -> bytes:
             separators=(",", ":"),
         ).encode("utf-8")
     ).digest()
-
-
-def saved_key(
-    session: Session, actor_id: str, operation: str, key_digest: bytes
-) -> IdempotencyKey | None:
-    # All donation operations for this actor hold the same actor lock.
-    return session.scalar(
-        select(IdempotencyKey).where(
-            IdempotencyKey.user_id == actor_id,
-            IdempotencyKey.operation == operation,
-            IdempotencyKey.key == key_digest,
-        )
-    )
-
-
-def write_audit(
-    session: Session,
-    action: str,
-    actor_id: str,
-    org_id: str,
-    donation_id: str,
-    now: datetime,
-    **metadata: object,
-) -> AuditLog:
-    event = SUPPLY_DEMAND_AUDIT.validate_python(
-        {
-            "action": action,
-            "actor_user_id": actor_id,
-            "entity_id": donation_id,
-            "sanitized_metadata": {"organisation_id": org_id, **metadata},
-        }
-    )
-    row = AuditLog(**event.log_fields(), created_at=now)
-    session.add(row)
-    return row
-
-
-def remember(
-    session: Session,
-    saved: IdempotencyKey | None,
-    actor_id: str,
-    operation: str,
-    key_digest: bytes,
-    fingerprint: bytes,
-    event: AuditLog,
-    now: datetime,
-) -> None:
-    session.flush()
-    if saved is None:
-        saved = IdempotencyKey(
-            user_id=actor_id, operation=operation, key=key_digest, created_at=now
-        )
-        session.add(saved)
-    saved.request_digest = fingerprint
-    saved.safe_result_reference = event.id
-    saved.expires_at = now + REPLAY_WINDOW
 
 
 def replay_event(
