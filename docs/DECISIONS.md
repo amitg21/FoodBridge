@@ -45,12 +45,15 @@ Status: proposed implementation baseline based on prior user decisions; record a
 | ADR-39 | Refresh donor attestation when food or declaration values change | Verified donor owners edit under the donation lock. Food or declaration changes require fresh attestation and share the update time. Quantity and location edits preserve attestation unless a food or declaration value also changes. Same-field concurrent edits follow last-successful-write behavior. |
 | ADR-40 | Validate recipient distance directly from the original JSON token | Bounded raw create and PATCH bodies preserve decimals before validation. Valid values normalize to scale three for storage and fingerprints. The typed projection emits a JSON number. The decimal storage bound is independent of matching policy. |
 | ADR-41 | Use the existing request OPEN slot and audit-backed receipts | The verified recipient owner writes under actor, membership, organisation, location and request locks. Cancellation releases the slot without changing counters. Elapsed OPEN rows remain for P2.5. PATCH uses locked merge and preserves no-op history. Phase 3 owns reservation-history guards and release behavior. |
+| ADR-42 | Discover owned locations through a membership-scoped collection | The backend returns only paginated IDs and labels for the caller's own organisation in any verification state. Exact location fields remain behind existing scoped detail. Repeatable-read paging uses the existing schema and index. |
 
 The P2.1 acceptance run on 2026-12-05 verified ADR-36 and ADR-37 against MySQL 26.10.0. The approved `ix_food_requests_recipient_org_id` gives the recipient foreign key an ordinary index alongside the generated-slot unique key. [Accepted migration results](P2_1_DEVELOPMENT_MIGRATION.md#accepted-result-2026-12-05)
 
 The P2.2 acceptance run on 2026-12-05 verified ADR-38 and ADR-39 through local MySQL regression and live API checks. [Accepted donation API results](P2_2_DONATION_ACCEPTANCE.md#accepted-result-2026-12-05)
 
 The P2.3 acceptance on 2026-12-06 verified ADR-40 and ADR-41 through the user-run local regression and live API checks. [Accepted recipient request results](P2_3_REQUEST_ACCEPTANCE.md#accepted-result-2026-12-06)
+
+The P2.4a acceptance on 2026-12-06 verified ADR-42 through the user-run MySQL regression and loopback smoke test. [Accepted location discovery results](P2_4A_LOCATION_ACCEPTANCE.md#accepted-result-2026-12-06)
 
 ### Deferred verification review
 

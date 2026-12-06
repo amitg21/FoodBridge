@@ -25,6 +25,7 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 | PATCH /organisations/{id} | Active owner of the matching organisation. Updates the organisation name. |
 | POST /organisations/{id}/verify | Active admin. Requires a verification decision and an `Idempotency-Key` header. |
 | POST /locations | Active owner of a matching PENDING or VERIFIED organisation. Returns 201. |
+| GET /locations | Active donor or recipient OWNER or MEMBER lists their own organisation's location IDs and labels. |
 | GET /locations/{id} | Active member of the matching organisation. Returns the private location fields. |
 | PATCH /locations/{id} | Active owner of a matching PENDING or VERIFIED organisation. Updates supplied location fields. |
 | POST /donations | Verified donor OWNER creates a listing and donor declaration. Requires an idempotency key. |
@@ -105,7 +106,15 @@ For a new decision, read the organisation profile and submit its `verification_s
 
 Use a new `Idempotency-Key` of 1–128 ASCII letters, digits, periods, underscores, tildes, or hyphens for each intentional verification. The key is scoped to the active administrator and verification operation. For 24 hours, a retry with the same organisation, action, expected status, expected version, and reason returns the original 200 result, including its original version, even after subsequent decisions. An exact retry of an unexpired pre-`0004` request must still omit `expected_version` and returns its stored result with version 0. These compatibility retries leave the audit history and current version untouched. Changing any of those fields with the same unexpired key returns 409. Failed operations do not consume the key. After expiry, the key can be used for a new decision subject to the usual state checks.
 
-Location coordinates allow up to six decimal places, with latitude between −90 and 90 and longitude between −180 and 180. Global ADMIN status alone gives no private location access in P1.3. Location discovery, allocation-based disclosure, and any future location-specific administrative grant are outside these routes.
+Location coordinates allow up to six decimal places, with latitude between −90 and 90 and longitude between −180 and 180. Global ADMIN status alone gives no private location access. Allocation-based disclosure and any location-specific administrative grant belong to later phases.
+
+## Owned location discovery
+
+`GET /locations` returns `{"items":[{"id":"<uuid>","label":"Synthetic site"}],"limit":20,"offset":0,"total":1}`. The organisation comes from current donor or recipient membership. Owners and members can list their own locations in any verification state. A donor or recipient without matching membership receives an empty page. Administrators and collectors receive `403 FORBIDDEN`. Missing or invalid bearer authentication and disabled accounts receive `401 INVALID_CREDENTIALS` with a Bearer challenge.
+
+The list accepts `limit` from 1 to 100 (default 20) and `offset` from 0 to 10000 (default 0). Unknown, repeated and invalid query parameters return `422 INVALID_INPUT`. Results sort by `created_at DESC, id DESC`. The scoped total and page use one read snapshot. An empty page past the last location still reports the scoped total. Dependency errors return a sanitized `503 DEPENDENCY_UNAVAILABLE`. All responses use `Cache-Control: no-store`.
+
+Each item contains only the ID and selection label. Existing membership rules govern access to private location detail. The collection supports rediscovery across sessions and devices. Labels may repeat, so use the location ID to identify a record. Location creation has no idempotency key contract. After an ambiguous creation, reconcile the scoped list before resubmitting. [Accepted synthetic verification](P2_4A_LOCATION_ACCEPTANCE.md#accepted-result-2026-12-06)
 
 ## Supply and demand input contracts
 

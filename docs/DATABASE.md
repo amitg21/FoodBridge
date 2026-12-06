@@ -105,6 +105,14 @@ Organisation and location foreign keys enforce each parent's existence, and rest
 
 The existing migration and test grants cover inline DDL and related FK references. The disposable test account also needs its existing `DROP` grant for downgrade and the prior table-scoped `ALTER` on `organisations` for the `0004` regression. Revision `0005` permits downgrade only through an authenticated online disposable test target using `-x target=test -x disposable=yes`. See the [separate development runbook](P2_1_DEVELOPMENT_MIGRATION.md) for approvals, preflight and verification.
 
+### P2.4a owned location discovery
+
+Location discovery uses the existing `ix_locations_organisation_id` index to restrict the count and page to the organisation resolved from matching membership. The database can sort that organisation's rows by `created_at DESC, id DESC`. The existing index supports the scoped lookup. No index change is needed for this checkpoint.
+
+The service opens a fresh `REPEATABLE READ` transaction before loading the active account and membership. The count and page use the same snapshot. The page query selects only `id` and `label` and uses bounded limit and offset values. Listing writes no business records or audit events.
+
+The accepted native MySQL run passed the concurrent insertion test. The in-flight page and count saw the same snapshot, and a subsequent read saw the committed location. The disposable schema stayed at revision `0005`. [Acceptance results](P2_4A_LOCATION_ACCEPTANCE.md#accepted-result-2026-12-06)
+
 ### P2.2 donation transactions
 
 Mutations lock the actor and current membership, organisation, applicable locations in UUID order, donation, then declaration. Under the organisation lock a scoped lookup discovers the current location. The donation lock confirms that location before applying any change. This order serializes against organisation suspension and location writes and supports current reads after waiting on locks. Any mutation snapshot used for ID or key lookup begins after the actor and organisation guards. Listing uses one repeatable-read transaction for scope, count and page. The ORM session sets isolation before any query in that transaction.

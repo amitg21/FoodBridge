@@ -7,6 +7,7 @@ from pydantic import (
     AfterValidator,
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
@@ -135,3 +136,38 @@ class LocationView(BaseModel):
     address_private: str
     latitude: float
     longitude: float
+
+
+def location_page_integer(value: object) -> int:
+    if type(value) is int:
+        return value
+    if (
+        isinstance(value, str)
+        and value.isascii()
+        and value.isdecimal()
+        and len(value) <= 5
+    ):
+        return int(value)
+    raise ValueError("Use a decimal integer")
+
+
+LocationPageInteger = Annotated[int, BeforeValidator(location_page_integer)]
+
+
+class LocationFilters(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    limit: LocationPageInteger = Field(default=20, ge=1, le=100)
+    offset: LocationPageInteger = Field(default=0, ge=0, le=10_000)
+
+
+class LocationSummary(BaseModel):
+    id: UUID
+    label: str
+
+
+class LocationPage(BaseModel):
+    items: list[LocationSummary]
+    limit: int
+    offset: int
+    total: int

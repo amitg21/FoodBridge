@@ -1,11 +1,14 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Query, Request
 
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
+from app.core.auth_security import AuthError
 from app.schemas.organisations import (
     LocationCreate,
+    LocationFilters,
+    LocationPage,
     LocationPatch,
     LocationView,
     OrganisationCreate,
@@ -81,6 +84,20 @@ def verify_organisation(
     service: Organisations,
 ) -> VerificationResult:
     return service.verify(user.id, organisation_id, key, body)
+
+
+@router.get("/locations")
+def list_locations(
+    user: CurrentUser,
+    filters: Annotated[LocationFilters, Query()],
+    request: Request,
+    service: Organisations,
+) -> LocationPage:
+    if any(
+        len(request.query_params.getlist(field)) > 1 for field in ("limit", "offset")
+    ):
+        raise AuthError(422, "INVALID_INPUT", "Invalid request input.")
+    return service.list_locations(user.id, filters)
 
 
 @router.post("/locations", status_code=201)

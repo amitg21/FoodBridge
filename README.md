@@ -216,6 +216,12 @@ The five donation endpoints cover creation, listing, detail, editing and cancell
 
 The five recipient request endpoints use revision `0005` and the existing grants and dependency pins. Elapsed OPEN requests retain their slot until expiry processing in P2.5. Phase 3 owns reservation release and rematching. Gate 2 remains open. [Recipient request API contract](docs/API.md#recipient-request-management)
 
+### P2.4a owned location discovery
+
+**P2.4a accepted on 2026-12-06.** The user-run native Windows regression passed 644 backend tests in 19.54 seconds, including 44 new location tests. The mobile baseline is 28 passing tests. The disposable MySQL schema remains at `0005 (head)`, and Alembic found no new upgrade operations. All three live loopback smoke groups passed. [Acceptance results](docs/P2_4A_LOCATION_ACCEPTANCE.md#accepted-result-2026-12-06)
+
+The backend lists location IDs and labels for the signed-in member's own organisation. Mobile discovery and the picker remain pending. [Location API contract](docs/API.md#owned-location-discovery)
+
 ### Verification version migration 0004
 
 If a fresh disposable test schema has no `organisations` table, first run `python -m alembic -x target=test upgrade 0003` from `backend/` in the project virtual environment. Review `SHOW GRANTS` for the existing dedicated accounts. If `ALTER` is missing, the DBA can use the following table-scoped grant on the two existing `organisations` tables. Use the test grant before the disposable-schema checks. Use the development grant only after reviewing the migration and approving the development upgrade. These exact table scopes use literal underscores. The existing schema grants already provide `CREATE` and `INSERT`.
