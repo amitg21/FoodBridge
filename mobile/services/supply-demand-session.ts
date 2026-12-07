@@ -1,0 +1,109 @@
+import { isOrganisationRole } from './auth-api.ts';
+import type { AuthApi, Membership } from './auth-api.ts';
+import { ApiError } from './api.ts';
+import { SessionError } from './session.ts';
+import type { Session } from './session.ts';
+import { supplyDemandAccess } from './supply-demand-access.ts';
+
+export type OrganisationScope = Readonly<{
+  epoch: number;
+  accountId: string;
+  organisationId: string;
+  apiScope: string;
+}>;
+
+export function createOrganisationScope(
+  session: Pick<Session, 'getSnapshot' | 'subscribe' | 'authorized'>,
+  apiScope: string,
+  ownOrganisation: AuthApi['ownOrganisation'],
+) {
+  let epoch = 0;
+  let request = 0;
+  let scope: OrganisationScope | null = null;
+  let membership: Membership | null = null;
+  let fresh = false;
+  let identity: string | undefined;
+  const listeners = new Set<() => void>();
+
+  function invalidate() {
+    epoch += 1;
+    scope = null;
+    membership = null;
+    fresh = false;
+    for (const notify of listeners) notify();
+  }
+
+  function updateIdentity() {
+    const current = session.getSnapshot();
+    const next = current.status === 'signed-in' ? `${current.account.id}/${current.account.role}` : undefined;
+    if (next !== identity) {
+      identity = next;
+      request += 1;
+      invalidate();
+    }
+  }
+
+  function assertScope(expected: OrganisationScope) {
+    if (scope !== expected) throw new SessionError('The organisation session changed.');
+  }
+
+  return {
+    connect() {
+      updateIdentity();
+      const unsubscribe = session.subscribe(updateIdentity);
+      return () => {
+        unsubscribe();
+        identity = undefined;
+        request += 1;
+        invalidate();
+      };
+    },
+    current: () => scope,
+    membership: () => ({ value: membership, fresh }),
+    subscribeInvalidation(notify: () => void) {
+      listeners.add(notify);
+      return () => { listeners.delete(notify); };
+    },
+    async refresh() {
+      const serial = ++request;
+      fresh = false;
+      const value = await session.authorized(ownOrganisation);
+      if (serial !== request) throw new SessionError('A newer organisation lookup replaced this one.');
+      const state = session.getSnapshot();
+      const accepted = state.status === 'signed-in' && isOrganisationRole(state.account.role) &&
+        value?.organisation.type === state.account.role ? value : null;
+      if (scope && scope.organisationId !== accepted?.organisation.id) invalidate();
+      if (!scope && accepted && state.status === 'signed-in') {
+        scope = Object.freeze({
+          epoch, accountId: state.account.id, organisationId: accepted.organisation.id, apiScope,
+        });
+      }
+      membership = accepted;
+      fresh = true;
+      return { scope, membership };
+    },
+    isCurrent: (expected: OrganisationScope) => scope === expected,
+    async authorized<T>(
+      expected: OrganisationScope, action: (token: string) => Promise<T>,
+      write?: 'donations' | 'requests' | 'locations',
+    ) {
+      assertScope(expected);
+      const value = await session.authorized((token) => {
+        assertScope(expected);
+        if (write) {
+          const state = session.getSnapshot();
+          const access = supplyDemandAccess(state.status === 'signed-in' ? state.account : null, membership, fresh);
+          const permitted = {
+            donations: access.canWriteDonations, requests: access.canWriteRequests, locations: access.canCreateLocation,
+          };
+          if (!permitted[write]) throw new ApiError('http', 'Refresh organisation access.', 403, 'FORBIDDEN');
+        }
+        return action(token);
+      });
+      assertScope(expected);
+      return value;
+    },
+  };
+}
+
+export type OrganisationSession = ReturnType<typeof createOrganisationScope>;

@@ -15,6 +15,7 @@ export class ApiError extends Error {
 }
 
 type Transport = 'diagnostic' | 'loopback' | 'https';
+export type ResponseMetadata = { status: number; headers: Headers };
 
 function normalizeBaseUrl(value: string | undefined, transport: Transport): string {
   const baseUrl = value?.trim().replace(/\/$/, '') ?? '';
@@ -51,7 +52,7 @@ export function createApiClient(
 
   async function request<T>(
     path: `/${string}`,
-    decode: (payload: unknown) => T,
+    decode: (payload: unknown, metadata: ResponseMetadata) => T,
     options?: Omit<RequestInit, 'signal'>,
   ): Promise<T> {
     const controller = new AbortController();
@@ -80,7 +81,15 @@ export function createApiClient(
         throw new ApiError('network', 'The API could not be reached.');
       }
 
-      if (response.status === 204 || response.status === 205) return decode(undefined);
+      function decodeSuccess(payload: unknown): T {
+        try {
+          return decode(payload, { status: response.status, headers: response.headers });
+        } catch {
+          throw new ApiError('invalid-response', 'The API returned an unexpected response.');
+        }
+      }
+
+      if (response.status === 204 || response.status === 205) return decodeSuccess(undefined);
 
       let payload: unknown;
       try {
@@ -97,7 +106,7 @@ export function createApiClient(
           errorCode(payload),
         );
       }
-      return decode(payload);
+      return decodeSuccess(payload);
     }
 
     try {

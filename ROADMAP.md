@@ -31,6 +31,7 @@ Work through one task ID at a time with Codex. A phase is complete only after it
 - [x] P2.3 Recipient request create, list, detail, edit and cancel APIs. Accepted on 2026-12-06. The user confirmed the full local backend and mobile regressions and Alembic checks passed. The live smoke test passed all four check groups, including location and OPEN-slot enforcement, exact decimal responses and immutable receipt replay. [Acceptance record](docs/P2_3_REQUEST_ACCEPTANCE.md#accepted-result-2026-12-06)
 - [ ] P2.4 Mobile forms, dashboards, history, loading/empty/error states; exact pickup location visible only to authorized assigned participants.
   - [x] P2.4a Owned location discovery API. Accepted on 2026-12-06 after 644 backend tests, 28 mobile tests and three live loopback smoke groups passed. The list exposes only IDs and labels within the caller's organisation. [Acceptance record](docs/P2_4A_LOCATION_ACCEPTANCE.md#accepted-result-2026-12-06)
+  - [x] P2.4b Typed mobile clients, form validation, organisation-scoped queries and safe mutation recovery. Accepted on 2026-12-07 after 75 mobile tests and the production operation-key check in Expo Go on physical Android 13 passed. [Acceptance record](docs/P2_4B_MOBILE_FOUNDATIONS.md#accepted-result-2026-12-07)
 - [ ] P2.5 Expiry sweep plus request-time expiry checks; no listing eligible past deadline. Test invalid, expired, cross-org and duplicate requests.
 
 **Gate 2:** Verified synthetic organizations create and manage valid listings/requests; no matching or external maps needed yet.

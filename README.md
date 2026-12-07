@@ -220,7 +220,11 @@ The five recipient request endpoints use revision `0005` and the existing grants
 
 **P2.4a accepted on 2026-12-06.** The user-run native Windows regression passed 644 backend tests in 19.54 seconds, including 44 new location tests. The mobile baseline is 28 passing tests. The disposable MySQL schema remains at `0005 (head)`, and Alembic found no new upgrade operations. All three live loopback smoke groups passed. [Acceptance results](docs/P2_4A_LOCATION_ACCEPTANCE.md#accepted-result-2026-12-06)
 
-The backend lists location IDs and labels for the signed-in member's own organisation. Mobile discovery and the picker remain pending. [Location API contract](docs/API.md#owned-location-discovery)
+The backend lists location IDs and labels for the signed-in member's own organisation. [Location API contract](docs/API.md#owned-location-discovery)
+
+### P2.4b mobile foundations
+
+**P2.4b accepted on 2026-12-07.** The mobile foundations add typed donation, recipient request and owned location clients, session-scoped query state, form validation and mutation recovery. The production operation-key generator passed in Expo Go on a physical Android 13 phone. All 75 mobile tests, TypeScript, ESLint and the Android bundle export passed. The accepted backend baseline is 644 tests and Alembic `0005`. The donor and recipient screens and shared location picker are pending. [Acceptance results](docs/P2_4B_MOBILE_FOUNDATIONS.md#accepted-result-2026-12-07)
 
 ### Verification version migration 0004
 
