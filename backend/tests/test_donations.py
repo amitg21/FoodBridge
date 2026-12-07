@@ -1,4 +1,6 @@
 from datetime import UTC, datetime, timedelta, timezone
+from hashlib import sha256
+from json import dumps
 from uuid import uuid4
 
 import pytest
@@ -229,3 +231,55 @@ def test_normalized_digest_ignores_equivalent_array_order_and_utc_offset(creatio
     assert request_digest(org_id, equivalent) == request_digest(org_id, creation)
     assert request_digest(str(uuid4()), equivalent) != request_digest(org_id, creation)
     assert request_digest(org_id, "first") != request_digest(org_id, "second")
+
+
+def test_legacy_known_preparation_fingerprint_and_unknown_create_contract(creation):
+    org_id = str(uuid4())
+    payload = creation.model_dump(mode="json")
+    payload["safety"]["allergen_codes"] = ["EGG", "MILK"]
+    legacy = dumps(
+        {"organisation_id": org_id, "payload": payload},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    assert request_digest(org_id, creation) == sha256(legacy.encode("utf-8")).digest()
+
+    omitted = DonationCreate.model_validate(
+        {name: value for name, value in payload.items() if name != "preparation_at"}
+    )
+    explicit = DonationCreate.model_validate(payload | {"preparation_at": None})
+    assert omitted.preparation_at is explicit.preparation_at is None
+    assert request_digest(org_id, omitted) == request_digest(org_id, explicit)
+    assert request_digest(org_id, omitted) != request_digest(org_id, creation)
+    require_publication_window(omitted, NOW)
+    with pytest.raises(AuthError):
+        require_publication_window(omitted, omitted.collection_deadline)
+
+
+def test_clearing_and_restoring_preparation_requires_fresh_attestation(rows):
+    donation, declaration = rows
+    now = NOW.replace(tzinfo=None)
+    assert edit_values(*rows, DonationPatch(total_servings=11), now) == (
+        {"total_servings": 11},
+        {},
+        False,
+    )
+    for old, new in ((now, None), (None, NOW)):
+        donation.preparation_at = old
+        with pytest.raises(AuthError):
+            edit_values(*rows, DonationPatch(preparation_at=new), now)
+        changes, declaration_changes, attestation = edit_values(
+            donation,
+            declaration,
+            DonationPatch(preparation_at=new, safety={"attested": True}),
+            now,
+        )
+        assert changes == {"preparation_at": None if new is None else now}
+        assert declaration_changes == {}
+        assert attestation is True
+    donation.preparation_at = None
+    assert edit_values(*rows, DonationPatch(preparation_at=None), now) == (
+        {},
+        {},
+        False,
+    )

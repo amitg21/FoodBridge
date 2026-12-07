@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
+from json import dumps
 from threading import Barrier, Event, current_thread
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -216,6 +217,75 @@ def audit_events(session, donation_id):
     ).all()
 
 
+def test_unknown_preparation_round_trip_replay_and_attested_changes(world):
+    body = payload(world.loc)
+    body.pop("preparation_at")
+    response = post(world, body=body)
+    assert response.status_code == 201
+    url = response.headers["Location"]
+    donation_id = response.json()["id"]
+    replay = post(world, body=body | {"preparation_at": None})
+    assert replay.content == response.content
+    assert replay.headers["Idempotency-Replayed"] == "true"
+
+    read = world.client.get(url, headers=world.headers("member"))
+    assert read.status_code == 200
+    assert read.json()["preparation_at"] is None
+    listing = world.client.get(PATH, headers=world.headers("member"))
+    assert listing.json()["items"][0]["preparation_at"] is None
+
+    def patch(**fields):
+        return world.client.patch(url, headers=world.headers(), json=fields)
+
+    assert_error(patch(preparation_at=NOW.isoformat()), 422, "INVALID_INPUT")
+    world.time[0] += timedelta(minutes=1)
+    current = patch(preparation_at=NOW.isoformat(), safety={"attested": True})
+    assert current.status_code == 200
+    assert current.json()["preparation_at"] == "2035-01-01T12:00:00.123456Z"
+    assert current.json()["updated_at"] == current.json()["safety"]["donor_attested_at"]
+    world.time[0] += timedelta(minutes=1)
+    quantity = patch(total_servings=11)
+    assert quantity.status_code == 200
+    assert quantity.json()["preparation_at"] == current.json()["preparation_at"]
+    assert (
+        quantity.json()["safety"]["donor_attested_at"]
+        == current.json()["safety"]["donor_attested_at"]
+    )
+    assert_error(patch(preparation_at=None), 422, "INVALID_INPUT")
+    world.time[0] += timedelta(minutes=1)
+    cleared = patch(preparation_at=None, safety={"attested": True})
+    assert cleared.status_code == 200
+    assert cleared.json()["preparation_at"] is None
+    assert cleared.json()["updated_at"] == cleared.json()["safety"]["donor_attested_at"]
+    assert patch(preparation_at=None).content == cleared.content
+
+    with world.db.sessions() as session:
+        assert session.get(Donation, donation_id).preparation_at is None
+        events = audit_events(session, donation_id)
+        assert len(events) == 4
+        assert events[-1].sanitized_metadata["changed_fields"] == [
+            "attested",
+            "preparation_at",
+        ]
+
+
+def test_unknown_preparation_still_requires_future_deadline_and_food_declaration(world):
+    body = payload(world.loc) | {"preparation_at": None}
+    assert_error(
+        post(world, body=body | {"collection_deadline": NOW.isoformat()}),
+        422,
+        "INVALID_INPUT",
+    )
+    assert_error(
+        post(world, body=body | {"safety": body["safety"] | {"attested": False}}),
+        422,
+        "INVALID_INPUT",
+    )
+    response = post(world, body=body)
+    assert response.status_code == 201
+    assert post(world, body=body).headers["Idempotency-Replayed"] == "true"
+
+
 def idempotency_row(session, world, key, operation):
     return session.scalar(
         select(IdempotencyKey).where(
@@ -238,6 +308,19 @@ def test_receipts_match_persisted_timestamps_and_replay_after_edit_and_cancel(wo
         "lifecycle": "OPEN",
         "created_at": "2035-01-01T12:00:00.123456Z",
     }
+    # Use the original 0005 wire shape and canonicalization for the persisted key.
+    legacy_payload = payload(world.loc)
+    legacy_payload["preparation_at"] = "2035-01-01T12:00:00.123456Z"
+    legacy_payload["collection_deadline"] = "2035-01-01T14:00:00.123456Z"
+    legacy_payload["safety"]["allergen_codes"] = ["EGG", "MILK"]
+    legacy_bytes = dumps(
+        {"organisation_id": world.own, "payload": legacy_payload},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    with world.db.sessions.begin() as session:
+        saved = idempotency_row(session, world, "new", "donation.create")
+        assert saved.request_digest == sha256(legacy_bytes).digest()
 
     world.time[0] += timedelta(minutes=1)
     edit = world.client.patch(

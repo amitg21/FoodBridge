@@ -224,7 +224,11 @@ The backend lists location IDs and labels for the signed-in member's own organis
 
 ### P2.4b mobile foundations
 
-**P2.4b accepted on 2026-12-07.** The mobile foundations add typed donation, recipient request and owned location clients, session-scoped query state, form validation and mutation recovery. The production operation-key generator passed in Expo Go on a physical Android 13 phone. All 75 mobile tests, TypeScript, ESLint and the Android bundle export passed. The accepted backend baseline is 644 tests and Alembic `0005`. The donor and recipient screens and shared location picker are pending. [Acceptance results](docs/P2_4B_MOBILE_FOUNDATIONS.md#accepted-result-2026-12-07)
+**P2.4b accepted on 2026-12-07.** The mobile foundations add typed donation, recipient request and owned location clients, session-scoped query state, form validation and mutation recovery. The production operation-key generator passed in Expo Go on a physical Android 13 phone. All 75 mobile tests, TypeScript, ESLint and the Android bundle export passed. The accepted backend baseline is 644 tests and Alembic `0005`. [Acceptance results](docs/P2_4B_MOBILE_FOUNDATIONS.md#accepted-result-2026-12-07)
+
+### P2.4c and P2.4d mobile workflows
+
+Donor and recipient accounts have separate dashboards, filterable histories, forms and record details. The shared picker uses owned location labels and accepts fictional labels for synthetic creation. Verified owners can manage eligible records. Members and nonverified organisations can read their scoped history. The combined screens await P2.4e device acceptance. [Android acceptance runbook](docs/P2_4_MOBILE_ACCEPTANCE.md)
 
 ### Verification version migration 0004
 

@@ -105,6 +105,10 @@ Organisation and location foreign keys enforce each parent's existence, and rest
 
 The existing migration and test grants cover inline DDL and related FK references. The disposable test account also needs its existing `DROP` grant for downgrade and the prior table-scoped `ALTER` on `organisations` for the `0004` regression. Revision `0005` permits downgrade only through an authenticated online disposable test target using `-x target=test -x disposable=yes`. See the [separate development runbook](P2_1_DEVELOPMENT_MIGRATION.md) for approvals, preflight and verification.
 
+### Revision 0006 optional preparation time
+
+Revision `0006` changes only `donations.preparation_at` to nullable `DATETIME(6)`. It preserves stored microseconds and uses no backfill. The original enforced check continues to reject a known preparation time at or after the pickup deadline. MySQL accepts the unknown check result when preparation is null. The API still requires a future deadline and a complete donor declaration. A known preparation time must be at or before the server clock. Only the guarded disposable test schema may downgrade, with strict SQL mode and no null preparation values. [Migration and privilege review](P2_4_OPTIONAL_PREPARATION_MIGRATION.md)
+
 ### P2.4a owned location discovery
 
 Location discovery uses the existing `ix_locations_organisation_id` index to restrict the count and page to the organisation resolved from matching membership. The database can sort that organisation's rows by `created_at DESC, id DESC`. The existing index supports the scoped lookup. No index change is needed for this checkpoint.

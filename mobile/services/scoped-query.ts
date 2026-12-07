@@ -14,6 +14,7 @@ type PageState<T> = {
 export function createScopedQuery<T>(
   session: Pick<OrganisationSession, 'isCurrent' | 'subscribeInvalidation'>,
   empty: T,
+  listen = true,
 ) {
   type Status = 'loading' | 'ready' | 'refreshing' | 'error' | 'stale';
   type Snapshot = { status: Status; data: T; readOnly: boolean; identity?: string; error?: ReturnType<typeof supplyDemandError> };
@@ -33,14 +34,20 @@ export function createScopedQuery<T>(
     publish({ status: 'loading', data: empty, readOnly: true });
   }
 
-  const unsubscribe = session.subscribeInvalidation(clear);
+  const connect = () => session.subscribeInvalidation(clear);
+  const unsubscribe = listen ? connect() : undefined;
   return {
+    connect,
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
     clear,
+    pause() {
+      generation += 1;
+      if (snapshot.data !== empty) publish({ ...snapshot, status: 'stale', readOnly: true });
+    },
     async load(expected: OrganisationScope, identity: string, read: () => Promise<T>, retain = true) {
       if (disposed || !session.isCurrent(expected)) return;
       const sequence = ++generation;
@@ -59,7 +66,7 @@ export function createScopedQuery<T>(
     },
     dispose() {
       disposed = true;
-      unsubscribe();
+      unsubscribe?.();
       listeners.clear();
       clear();
     },
@@ -67,20 +74,25 @@ export function createScopedQuery<T>(
 }
 
 export function createScopedPages<T extends { id: string }>(
-  session: Pick<OrganisationSession, 'isCurrent' | 'subscribeInvalidation'>, limit = 20,
+  session: Pick<OrganisationSession, 'isCurrent' | 'subscribeInvalidation'>, limit = 20, listen = true,
 ) {
   integer(limit, 1, 100);
   const empty: PageState<T> = { status: 'loading', items: [], total: null, nextOffset: null };
-  const query = createScopedQuery(session, empty);
+  const query = createScopedQuery(session, empty, false);
   let active: { scope: OrganisationScope; identity: string; read: (limit: number, offset: number) => Promise<Page<T>> } | undefined;
   let disposed = false;
   let paging = false;
-  const unsubscribe = session.subscribeInvalidation(() => {
-    active = undefined;
-    paging = false;
-  });
+  function connect() {
+    const detach = session.subscribeInvalidation(() => {
+      active = undefined;
+      paging = false;
+    });
+    const detachQuery = query.connect();
+    return () => { detach(); detachQuery(); };
+  }
+  const unsubscribe = listen ? connect() : undefined;
   let last = query.getSnapshot();
-  let snapshot = { ...empty, readOnly: true, error: last.error };
+  let snapshot = { ...empty, readOnly: true, error: last.error, identity: last.identity };
 
   async function readPage(expected: NonNullable<typeof active>, offset: number, rows: readonly T[]) {
     await query.load(expected.scope, expected.identity, async () => {
@@ -97,6 +109,7 @@ export function createScopedPages<T extends { id: string }>(
   }
 
   return {
+    connect,
     subscribe: query.subscribe,
     getSnapshot() {
       const base = query.getSnapshot();
@@ -104,7 +117,7 @@ export function createScopedPages<T extends { id: string }>(
       const status = base.status === 'ready' ? base.data.status :
         base.status === 'refreshing' && paging ? 'loading-more' : base.status;
       last = base;
-      snapshot = { ...base.data, status, readOnly: base.readOnly, error: base.error };
+      snapshot = { ...base.data, status, readOnly: base.readOnly, error: base.error, identity: base.identity };
       return snapshot;
     },
     load(scope: OrganisationScope, identity: string, read: NonNullable<typeof active>['read']) {
@@ -125,10 +138,11 @@ export function createScopedPages<T extends { id: string }>(
       paging = true;
       return readPage(active, next, state.data.items);
     },
+    pause: query.pause,
     dispose() {
       disposed = true;
       active = undefined;
-      unsubscribe();
+      unsubscribe?.();
       query.dispose();
     },
   };

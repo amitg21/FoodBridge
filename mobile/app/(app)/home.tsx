@@ -13,6 +13,7 @@ type OrganisationState =
   | { kind: 'ready'; membership: Membership | null };
 
 function OrganisationPanel({ account, role }: { account: Account; role: OrganisationType }) {
+  const router = useRouter();
   const { api, session } = useSession();
   const [data, setData] = useState<OrganisationState>({ kind: 'loading' });
   const [name, setName] = useState('');
@@ -105,7 +106,11 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
     </>}
     {error ? <Message tone="error">{error}</Message> : null}
     <Button label="Refresh verification status" secondary disabled={busy} onPress={() => void load()} />
-    {membership.organisation.verification_status !== 'VERIFIED' && <Copy>Verification is required for future food-sharing actions.</Copy>}
+    {membership.organisation.verification_status !== 'VERIFIED' && <Copy>Verification is required to publish or manage records.</Copy>}
+    {role === 'DONOR'
+      ? <Button label="Donor dashboard" onPress={() => router.push('/donations')} />
+      : <Button label="Recipient dashboard" onPress={() => router.push('/requests')} />}
+    <Button label="Owned locations" secondary onPress={() => router.push('/locations')} />
   </Card>;
 }
 
@@ -123,9 +128,6 @@ export default function HomeScreen() {
       : <Card><Copy>{role === 'ADMIN'
           ? 'Use the documented backend workflow to verify organisations.'
           : 'Collection features are planned for a later phase.'}</Copy></Card>}
-    {isOrganisationRole(role) && <Copy>{role === 'DONOR'
-      ? 'Donation listings will be available in a later phase.'
-      : 'Food requests will be available in a later phase.'}</Copy>}
     <Button label="View profile" secondary onPress={() => router.push('/profile')} />
     <Button label="Sign out" secondary onPress={() => void session.logout()} />
   </Screen>;

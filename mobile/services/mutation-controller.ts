@@ -26,6 +26,7 @@ export type MutationClock = () => { wall: number; monotonic: number };
 export type SecureKeySource = () => string | Promise<string>;
 const replayBudget = 23 * 60 * 60 * 1000;
 const clockTolerance = 60_000;
+const idle = { status: 'idle' } as const;
 const replayError = {
   code: 'unknown', message: 'The replay window cannot be confirmed. Review current records.', action: 'reconcile',
 } as const;
@@ -52,7 +53,9 @@ export function createMutationController(
   };
   // One unresolved operation per workflow, including across screen navigation.
   const operations = new Map<Workflow, Pending>();
-  const unsubscribe = scope.subscribeInvalidation(() => operations.clear());
+  const listeners = new Set<() => void>();
+  const notify = () => { for (const listener of listeners) listener(); };
+  const unsubscribe = scope.subscribeInvalidation(() => { operations.clear(); notify(); });
   let disposed = false;
   const current = (entry: Pending) => !disposed && scope.isCurrent(entry.intent.scope) &&
     operations.get(entry.intent.workflow) === entry;
@@ -71,6 +74,7 @@ export function createMutationController(
 
   async function run<Result>(entry: Pending, intent: MutationIntent<Result>, retry: boolean): Promise<MutationState<Result>> {
     entry.state = { status: 'sending' };
+    notify();
     if (!retry && (intent.kind === 'create' || intent.kind === 'cancel')) {
       try {
         const key = await keySource?.();
@@ -83,6 +87,7 @@ export function createMutationController(
           error: { code: 'configuration', message: 'Secure operation keys are unavailable on this device.', action: 'review' },
         } as const;
         entry.state = failure;
+        notify();
         return failure;
       }
     }
@@ -98,11 +103,13 @@ export function createMutationController(
       const result = await dispatch(intent.body, entry.key, beforeDispatch);
       if (!current(entry)) return { status: 'obsolete' };
       entry.state = { status: 'succeeded', result };
+      notify();
       return { status: 'succeeded', result };
     } catch (error) {
       if (!current(entry)) return { status: 'obsolete' };
       if (error instanceof ReplayWindowError) {
         entry.state = { status: 'reconcile', error: replayError };
+        notify();
         return entry.state;
       }
       const safe = supplyDemandError(error);
@@ -112,12 +119,17 @@ export function createMutationController(
       const status = entry.uncertain ?
         (entry.key && ambiguous && safe.code !== 'IDEMPOTENCY_CONFLICT' ? 'ambiguous' : 'reconcile') : 'rejected';
       entry.state = { status, error: safe };
+      notify();
       return entry.state;
     }
   }
 
   return {
-    state: (workflow: Workflow) => operations.get(workflow)?.state ?? { status: 'idle' } as const,
+    state: (workflow: Workflow) => operations.get(workflow)?.state ?? idle,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
     pendingIntent(workflow: Workflow, expected: OrganisationScope) {
       const entry = operations.get(workflow);
       return entry?.intent.scope === expected && current(entry) ? entry.intent : undefined;
@@ -169,6 +181,7 @@ export function createMutationController(
         entry.reviewed = true;
         // A reviewed operation may be followed by a new intent. It cannot be replayed as well.
         entry.state = { status: 'reconcile', error: version.error };
+        notify();
         return detail;
       } catch (error) {
         if (current(entry) && entry.state === version && sequence === entry.readSequence) throw error;
@@ -180,12 +193,16 @@ export function createMutationController(
       if (!entry || entry.intent.scope !== expected || !current(entry) || entry.state.status === 'sending' ||
           (entry.uncertain && entry.state.status !== 'succeeded' && !entry.reviewed) ||
           (entry.key && entry.state.status === 'succeeded' && !entry.reviewed)) return false;
-      return operations.delete(workflow);
+      const removed = operations.delete(workflow);
+      if (removed) notify();
+      return removed;
     },
     dispose() {
       disposed = true;
       operations.clear();
       unsubscribe();
+      notify();
+      listeners.clear();
     },
   };
 }

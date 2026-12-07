@@ -43,11 +43,11 @@ export function Busy({ label }: { label: string }) {
   </View>;
 }
 
-export function Button({ label, onPress, secondary = false, busy = false, disabled = false }: {
-  label: string; onPress: () => void; secondary?: boolean; busy?: boolean; disabled?: boolean;
+export function Button({ label, onPress, secondary = false, busy = false, disabled = false, accessibilityLabel }: {
+  label: string; onPress: () => void; secondary?: boolean; busy?: boolean; disabled?: boolean; accessibilityLabel?: string;
 }) {
   return <Pressable
-    accessibilityRole="button" accessibilityState={{ disabled: disabled || busy, busy }}
+    accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled: disabled || busy, busy }}
     disabled={disabled || busy} onPress={onPress}
     style={({ pressed }) => [styles.button, secondary && styles.secondary, (pressed || disabled || busy) && styles.dimmed]}
   >
@@ -83,17 +83,37 @@ export function Field({ label, password = false, error, ...props }: TextInputPro
 }
 
 export function Choice<T extends string>({ label, value, options, onChange, disabled }: {
-  label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void; disabled?: boolean;
+  label: string; value: T | undefined; options: readonly { value: T; label: string }[]; onChange: (value: T) => void; disabled?: boolean;
 }) {
   return <View style={styles.field}>
     <Text style={styles.label}>{label}</Text>
-    <View accessibilityRole="radiogroup" style={styles.choices}>
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.choices}>
       {options.map((option) => <Pressable key={option.value} accessibilityRole="radio"
         accessibilityState={{ checked: option.value === value, disabled }}
         disabled={disabled} onPress={() => onChange(option.value)}
         style={[styles.choice, option.value === value && styles.selected]}>
         <Text style={styles.secondaryText}>{option.label}</Text>
       </Pressable>)}
+    </View>
+  </View>;
+}
+
+export function Checks<T extends string>({ label, values, options, onChange, disabled }: {
+  label: string; values: readonly T[]; options: readonly { value: T; label: string }[];
+  onChange: (values: T[]) => void; disabled?: boolean;
+}) {
+  return <View style={styles.field}>
+    <Text style={styles.label}>{label}</Text>
+    <View style={styles.choices}>
+      {options.map((option) => {
+        const checked = values.includes(option.value);
+        return <Pressable key={option.value} accessibilityRole="checkbox" accessibilityState={{ checked, disabled }}
+          accessibilityLabel={option.label} disabled={disabled}
+          onPress={() => onChange(checked ? values.filter((value) => value !== option.value) : [...values, option.value])}
+          style={[styles.choice, checked && styles.selected]}>
+          <Text style={styles.secondaryText}>{checked ? '✓ ' : ''}{option.label}</Text>
+        </Pressable>;
+      })}
     </View>
   </View>;
 }

@@ -65,7 +65,10 @@ def state_conflict() -> AuthError:
 
 
 def require_publication_window(data: DonationCreate, now: datetime) -> None:
-    if not data.preparation_at <= as_utc(now) < data.collection_deadline:
+    now = as_utc(now)
+    if now >= data.collection_deadline or (
+        data.preparation_at is not None and data.preparation_at > now
+    ):
         raise invalid_input()
 
 
@@ -187,7 +190,9 @@ def donation_fields(donation: Donation, now: datetime) -> dict:
         "available_servings": donation.total_servings
         - donation.reserved_servings
         - donation.completed_servings,
-        "preparation_at": as_utc(donation.preparation_at),
+        "preparation_at": as_utc(donation.preparation_at)
+        if donation.preparation_at is not None
+        else None,
         "collection_deadline": as_utc(donation.collection_deadline),
         "deadline_elapsed": donation.collection_deadline <= now,
         "created_at": as_utc(donation.created_at),
@@ -230,7 +235,8 @@ def detail(
 def create_values(data: DonationCreate) -> tuple[dict, dict]:
     donation = data.model_dump(exclude={"safety"})
     donation["location_id"] = str(data.location_id)
-    donation["preparation_at"] = data.preparation_at.replace(tzinfo=None)
+    if data.preparation_at is not None:
+        donation["preparation_at"] = data.preparation_at.replace(tzinfo=None)
     donation["collection_deadline"] = data.collection_deadline.replace(tzinfo=None)
     declaration = data.safety.model_dump(exclude={"attested"})
     declaration["allergen_codes"] = sorted(data.safety.allergen_codes)
@@ -248,7 +254,9 @@ def edit_values(
         "food_name": donation.food_name,
         "category": donation.category,
         "total_servings": donation.total_servings,
-        "preparation_at": as_utc(donation.preparation_at),
+        "preparation_at": as_utc(donation.preparation_at)
+        if donation.preparation_at is not None
+        else None,
         "collection_deadline": as_utc(donation.collection_deadline),
     }
     current_declaration = {

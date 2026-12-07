@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { codes, contractText, donationDetail, foodRequestDetail, storageCodes } from '../services/supply-demand-contracts.ts';
+import { codes, contractText, donationCreate, donationDetail, donationPatch, donationSummary, foodRequestDetail, storageCodes } from '../services/supply-demand-contracts.ts';
 import {
   buildDonationCreate, buildDonationPatch, buildFoodRequestCreate, buildFoodRequestPatch,
   comparePatchFields, distanceThousandths, servingQuantity,
@@ -13,6 +13,31 @@ import { donation, donationInput, end, foodRequest, now, other, prepared, reques
 
 const donationDraft = { ...donationInput, total_servings: '20' };
 const requestDraft = { ...requestInput, requested_servings: '20', capacity_servings: '12', max_distance_km: '99999.999' };
+
+test('donation create can omit preparation and read projections distinguish unknown from missing', () => {
+  const { preparation_at: _preparation, ...unknown } = donationDraft;
+  assert.equal(buildDonationCreate(unknown, now).preparation_at, null);
+  assert.equal(donationCreate({ ...donationInput, preparation_at: null }).preparation_at, null);
+  assert.equal(donationSummary({ ...donation, preparation_at: null }).preparation_at, null);
+  assert.equal(donationDetail({ ...donation, preparation_at: null }).preparation_at, null);
+  assert.throws(() => donationDetail({ ...donation, preparation_at: undefined }));
+  assert.throws(() => buildDonationCreate({ ...unknown, collection_deadline: now.toISOString() }, now));
+  assert.throws(() => buildDonationCreate({ ...unknown, safety: { ...unknown.safety, attested: false } }, now));
+});
+
+test('donation PATCH distinguishes clearing from omission and requires fresh attestation', () => {
+  const unknown = { ...donation, preparation_at: null };
+  const attested = { attested: true };
+  assert.deepEqual(buildDonationPatch(donation, { total_servings: '25' }, now), { total_servings: 25 });
+  assert.throws(() => buildDonationPatch(donation, { preparation_at: null }, now), /fresh donor declaration/);
+  const clear = { preparation_at: null, safety: attested };
+  assert.deepEqual(buildDonationPatch(donation, clear, now), clear);
+  assert.deepEqual(donationPatch(clear), clear);
+  assert.equal(buildDonationPatch(unknown, clear, now), null);
+  assert.deepEqual(buildDonationPatch(unknown, { preparation_at: prepared, safety: attested }, now),
+    { preparation_at: prepared, safety: attested });
+  assert.throws(() => buildDonationPatch(unknown, { preparation_at: end, safety: attested }, now));
+});
 
 test('strict servings respect signed integer bounds without coercing punctuation or Unicode digits', () => {
   assert.equal(servingQuantity('1'), 1);

@@ -37,10 +37,13 @@ export type DonationFields = {
   food_name: string;
   category: Category;
   total_servings: number;
-  preparation_at: string;
+  preparation_at: string | null;
   collection_deadline: string;
 };
-export type DonationCreate = DonationFields & { safety: DeclarationInput & { attested: true } };
+export type DonationCreate = Omit<DonationFields, 'preparation_at'> & {
+  preparation_at?: DonationFields['preparation_at'];
+  safety: DeclarationInput & { attested: true };
+};
 export type DonationPatch = Partial<DonationFields> & { safety?: Partial<DeclarationInput> & { attested: true } };
 type DeclarationSummary = Omit<DeclarationInput, 'handling_declaration'> & { donor_attested_at: string };
 type TrackedResource = {
@@ -150,7 +153,7 @@ export const donationFields = {
   food_name: (value: unknown) => contractText(value, 160),
   category: (value: unknown) => code(value, categories),
   total_servings: (value: unknown) => integer(value, 1),
-  preparation_at: utc,
+  preparation_at: (value: unknown) => value === null ? null : utc(value),
   collection_deadline: utc,
 };
 export const declarationFields = {
@@ -187,10 +190,10 @@ export function partialFields<T extends Readers>(readers: T, source: Record<stri
   ])) as Partial<ReadFields<T>>;
 }
 
-export function donationCreate(value: unknown): DonationCreate {
+export function donationCreate(value: unknown): DonationFields & Pick<DonationCreate, 'safety'> {
   const source = object(value);
-  const fields = readFields(donationFields, source);
-  windowOrder(fields.preparation_at, fields.collection_deadline);
+  const fields = readFields(donationFields, { preparation_at: null, ...source });
+  if (fields.preparation_at !== null) windowOrder(fields.preparation_at, fields.collection_deadline);
   const rawSafety = object(source.safety);
   const safety = readFields(declarationFields, rawSafety);
   if (rawSafety.attested !== true || (!safety.allergens_known && safety.allergen_codes.length)) return invalidContract();
@@ -233,7 +236,7 @@ export function donationSummary(value: unknown): DonationSummary {
   const source = object(value);
   const fields = readFields(donationFields, source);
   const status = tracked(source);
-  windowOrder(fields.preparation_at, fields.collection_deadline);
+  if (fields.preparation_at !== null) windowOrder(fields.preparation_at, fields.collection_deadline);
   const available = integer(source.available_servings, 0);
   if (available !== fields.total_servings - status.reserved_servings - status.completed_servings) return invalidContract();
   const safety = object(source.safety);

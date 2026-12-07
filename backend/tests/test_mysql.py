@@ -27,6 +27,8 @@ from app.main import app
 from app.models import (
     AuditLog,
     Base,
+    Donation,
+    FoodSafetyRecord,
     IdempotencyKey,
     Location,
     Organisation,
@@ -52,6 +54,7 @@ TABLES_BY_REVISION = {
     "0003": IDENTITY_TABLES,
     "0004": IDENTITY_TABLES,
     "0005": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
+    "0006": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
 }
 VERSION_TABLE = "alembic_version"
 EXPIRES = datetime(2035, 1, 1)
@@ -154,7 +157,7 @@ def migrated_database():
                 "SELECT DATABASE(), CURRENT_USER()"
             ).one() == ("foodbridge_test", "foodbridge_test@127.0.0.1")
             present = set(inspect(connection).get_table_names())
-            assert present <= TABLES_BY_REVISION["0005"] | {VERSION_TABLE}
+            assert present <= TABLES_BY_REVISION["0006"] | {VERSION_TABLE}
             for table in Base.metadata.tables.values():
                 if table.name in present:
                     assert (
@@ -178,7 +181,7 @@ def migrated_database():
             else:
                 assert present <= {VERSION_TABLE}, "Test schema has unversioned tables."
 
-        if present & TABLES_BY_REVISION["0005"]:
+        if present & TABLES_BY_REVISION["0006"]:
             command.downgrade(config, "0001")
         else:
             command.upgrade(config, "0001")
@@ -199,7 +202,7 @@ def migrated_database():
         command.downgrade(config, "0002")
         assert_schema(database, "0002")
         command.upgrade(config, "head")
-        assert_schema(database, "0005")
+        assert_schema(database, "0006")
 
         command.downgrade(config, "base")
         with database.engine.begin() as connection:
@@ -213,9 +216,9 @@ def migrated_database():
             assert not inspect(connection).get_table_names()
 
         command.upgrade(config, "head")
-        assert_schema(database, "0005")
+        assert_schema(database, "0006")
         command.upgrade(config, "head")
-        assert_schema(database, "0005")
+        assert_schema(database, "0006")
         command.check(config)
         yield database
     finally:
@@ -376,6 +379,8 @@ def check_supply_demand_migration(database: Database, config: Config) -> None:
         command.upgrade(config, "0005")
         assert_schema(database, "0005")
         assert phase_one_rows() == before
+        check_optional_preparation_migration(database, config, org_id, location_id)
+        assert phase_one_rows() == before
     finally:
         # Delete only this fixture's rows, in dependency order.
         with database.engine.begin() as connection:
@@ -389,6 +394,96 @@ def check_supply_demand_migration(database: Database, config: Config) -> None:
                 (User, User.id.in_([user_id, admin_id])),
             ):
                 connection.execute(delete(model).where(predicate))
+
+
+def check_optional_preparation_migration(
+    database: Database, config: Config, org_id: str, location_id: str
+) -> None:
+    donation_id = str(uuid4())
+    prepared = datetime(2035, 1, 1, 11, 30, 45, 123456)
+    deadline = prepared + timedelta(hours=1)
+    fixture = {
+        "donor_org_id": org_id,
+        "location_id": location_id,
+        "food_name": "Synthetic migration donation",
+        "category": "COOKED_VEG",
+        "total_servings": 3,
+        "collection_deadline": deadline,
+    }
+    with database.engine.begin() as connection:
+        connection.execute(
+            insert(Donation).values(id=donation_id, preparation_at=prepared, **fixture)
+        )
+        connection.execute(
+            insert(FoodSafetyRecord).values(
+                donation_id=donation_id,
+                storage_requirement="CHILLED",
+                handling_declaration="Synthetic migration declaration",
+                allergen_codes=[],
+                allergens_known=True,
+                donor_attested_at=prepared,
+            )
+        )
+
+    def snapshot():
+        with database.engine.connect() as connection:
+            return (
+                connection.execute(
+                    select(Donation).where(Donation.id == donation_id)
+                ).one(),
+                connection.execute(
+                    select(FoodSafetyRecord).where(
+                        FoodSafetyRecord.donation_id == donation_id
+                    )
+                ).one(),
+            )
+
+    before = snapshot()
+    unknown_id = str(uuid4())
+    try:
+        command.upgrade(config, "0006")
+        assert_schema(database, "0006")
+        assert snapshot() == before
+        with database.engine.begin() as connection:
+            connection.execute(
+                insert(Donation).values(id=unknown_id, preparation_at=None, **fixture)
+            )
+            assert (
+                connection.execute(
+                    select(Donation.preparation_at).where(Donation.id == unknown_id)
+                ).scalar_one()
+                is None
+            )
+            # PyMySQL maps CHECK error 3819 to OperationalError.
+            with pytest.raises((IntegrityError, OperationalError)) as error:
+                connection.execute(
+                    insert(Donation).values(preparation_at=deadline, **fixture)
+                )
+            assert error.value.orig.args[0] == 3819
+            assert "ck_donations_time_window" in error.value.orig.args[1]
+        with pytest.raises(SystemExit, match="disposable=yes"):
+            command.downgrade(migration_config("target=test"), "0005")
+        with pytest.raises(SystemExit, match="unknown preparation"):
+            command.downgrade(config, "0005")
+        assert_schema(database, "0006")
+        with database.engine.begin() as connection:
+            connection.execute(delete(Donation).where(Donation.id == unknown_id))
+        command.downgrade(config, "0005")
+        assert_schema(database, "0005")
+        assert snapshot() == before
+        command.upgrade(config, "0006")
+        assert_schema(database, "0006")
+        assert snapshot() == before
+    finally:
+        with database.engine.begin() as connection:
+            connection.execute(
+                delete(FoodSafetyRecord).where(
+                    FoodSafetyRecord.donation_id == donation_id
+                )
+            )
+            connection.execute(
+                delete(Donation).where(Donation.id.in_([donation_id, unknown_id]))
+            )
 
 
 def assert_schema(database: Database, revision: str) -> None:
@@ -428,7 +523,14 @@ def assert_schema(database: Database, revision: str) -> None:
             for column_name in columns:
                 column = table.columns[column_name]
                 actual = reflected[column.name]
-                assert actual["nullable"] == column.nullable
+                nullable = column.nullable
+                if (
+                    name == "donations"
+                    and column.name == "preparation_at"
+                    and revision < "0006"
+                ):
+                    nullable = False
+                assert actual["nullable"] == nullable
                 if column.name == "verification_version":
                     assert actual["type"].unsigned
                     assert actual["default"] in {"0", "'0'"}
@@ -509,7 +611,7 @@ def assert_schema(database: Database, revision: str) -> None:
 
 
 def test_alembic_upgrade_on_isolated_mysql(migrated_database) -> None:
-    assert_schema(migrated_database, "0005")
+    assert_schema(migrated_database, "0006")
 
 
 @pytest.fixture

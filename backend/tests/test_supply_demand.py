@@ -150,7 +150,12 @@ def test_malformed_json_body():
     ],
 )
 def test_rejects_invalid_timestamp_tokens(donation_body, request_body, invalid):
-    for field in ("preparation_at", "collection_deadline"):
+    fields = (
+        ("collection_deadline",)
+        if invalid is None
+        else ("preparation_at", "collection_deadline")
+    )
+    for field in fields:
         with pytest.raises(ValidationError, match=field):
             DonationCreate.model_validate(
                 loads(dumps(donation_body | {field: invalid}))
@@ -419,7 +424,7 @@ def migration_config(*arguments: str) -> Config:
 
 def test_offline_upgrade_renders_only_supply_demand_tables():
     config = migration_config()
-    assert ScriptDirectory.from_config(config).get_current_head() == "0005"
+    assert ScriptDirectory.from_config(config).get_current_head() == "0006"
     command.upgrade(config, "0004:0005", sql=True)
     ddl = config.output_buffer.getvalue()
     assert ddl.count("CREATE TABLE") == 3
@@ -463,3 +468,22 @@ def test_revision_0005_refuses_online_development_downgrade(monkeypatch):
     )
     with pytest.raises(SystemExit, match="requires online"):
         module.downgrade()
+
+
+def test_revision_0006_offline_upgrade_only_changes_preparation_nullability():
+    config = migration_config()
+    script = ScriptDirectory.from_config(config)
+    assert script.get_revision("0006").down_revision == "0005"
+    command.upgrade(config, "0005:0006", sql=True)
+    ddl = config.output_buffer.getvalue()
+    assert ddl.count("ALTER TABLE") == 1
+    assert "ALTER TABLE donations MODIFY COLUMN preparation_at DATETIME(6) NULL" in ddl
+    assert "DROP" not in ddl
+
+
+@pytest.mark.parametrize("arguments", [(), ("target=test", "disposable=yes")])
+def test_revision_0006_refuses_offline_downgrade(arguments):
+    config = migration_config(*arguments)
+    with pytest.raises(SystemExit, match="requires online"):
+        command.downgrade(config, "0006:0005", sql=True)
+    assert "ALTER TABLE" not in config.output_buffer.getvalue()

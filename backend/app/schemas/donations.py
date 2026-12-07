@@ -45,7 +45,8 @@ class DonationPatch(SupplyDemandContract):
     @model_validator(mode="after")
     def check_fields(self) -> Self:
         if not self.model_fields_set or any(
-            getattr(self, field) is None for field in self.model_fields_set
+            getattr(self, field) is None
+            for field in self.model_fields_set - {"preparation_at"}
         ):
             raise ValueError(
                 "Provide at least one editable field with a non-null value"
@@ -108,7 +109,7 @@ class DonationSummary(SupplyDemandContract):
     reserved_servings: int
     completed_servings: int
     available_servings: int
-    preparation_at: AwareDatetime
+    preparation_at: AwareDatetime | None
     collection_deadline: AwareDatetime
     deadline_elapsed: bool
     created_at: AwareDatetime

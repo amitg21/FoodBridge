@@ -24,7 +24,7 @@ export function distanceThousandths(text: string): number {
   return value;
 }
 
-export type DonationDraft = Omit<DonationFields, 'total_servings'> & {
+export type DonationDraft = Omit<DonationCreate, 'total_servings' | 'safety'> & {
   total_servings: string;
   safety: DeclarationInput & { attested: boolean };
 };
@@ -36,9 +36,9 @@ export type FoodRequestDraft = Omit<FoodRequestCreate, 'requested_servings' | 'c
 
 function checkDonationClock(fields: DonationFields, now: Date) {
   const current = now.toISOString();
-  if (compareTimestamps(fields.preparation_at, current) > 0 ||
+  if ((fields.preparation_at !== null && compareTimestamps(fields.preparation_at, current) > 0) ||
       compareTimestamps(fields.collection_deadline, current) <= 0) {
-    throw new RangeError('Preparation must have started and the collection deadline must be in the future.');
+    throw new RangeError('Choose a preparation time at or before now and a pickup deadline in the future.');
   }
 }
 
@@ -52,7 +52,7 @@ export function buildDonationCreate(draft: DonationDraft, now = new Date()): Don
   const validated = donationCreate({
     ...draft,
     total_servings: servingQuantity(draft.total_servings),
-    preparation_at: canonicalTimestamp(draft.preparation_at),
+    preparation_at: draft.preparation_at == null ? null : canonicalTimestamp(draft.preparation_at),
     collection_deadline: canonicalTimestamp(draft.collection_deadline),
   });
   checkDonationClock(validated, now);
@@ -86,6 +86,11 @@ function timestampEdit(current: string, draft?: string) {
   return canonicalTimestamp(draft);
 }
 
+function preparationEdit(current: string | null, draft?: string | null) {
+  if (draft === undefined || draft === null) return draft === undefined ? current : null;
+  return current === null ? canonicalTimestamp(draft) : timestampEdit(current, draft);
+}
+
 function changes<T extends object>(previous: T, next: T): Partial<T> {
   return Object.fromEntries(
     Object.entries(next).filter(([key, value]) => !equivalent(previous[key as keyof T], value)),
@@ -103,7 +108,7 @@ export function buildDonationPatch(current: DonationDetail, draft: DonationEditD
   const next = donationCreate({
     ...old, ...draft,
     total_servings: draft.total_servings === undefined ? old.total_servings : servingQuantity(draft.total_servings),
-    preparation_at: timestampEdit(old.preparation_at, draft.preparation_at),
+    preparation_at: preparationEdit(old.preparation_at, draft.preparation_at),
     collection_deadline: timestampEdit(old.collection_deadline, draft.collection_deadline),
     safety: { ...old.safety, ...draft.safety, attested: true },
   });

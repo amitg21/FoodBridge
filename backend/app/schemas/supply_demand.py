@@ -217,13 +217,16 @@ class DonationCreate(SupplyDemandContract):
     food_name: FoodName
     category: FoodCategory
     total_servings: Servings
-    preparation_at: Timestamp
+    preparation_at: Timestamp | None = None
     collection_deadline: Timestamp
     safety: FoodSafetyDeclaration
 
     @model_validator(mode="after")
     def check_window(self) -> Self:
-        if self.preparation_at >= self.collection_deadline:
+        if (
+            self.preparation_at is not None
+            and self.preparation_at >= self.collection_deadline
+        ):
             raise ValueError("Collection deadline must follow preparation")
         return self
 

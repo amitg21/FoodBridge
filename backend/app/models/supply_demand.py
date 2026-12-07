@@ -104,7 +104,7 @@ class Donation(UpdatedRecord, Base):
     completed_servings: Mapped[int] = mapped_column(
         INTEGER(), server_default=ZERO_DEFAULT
     )
-    preparation_at: Mapped[datetime] = mapped_column(DATETIME(fsp=6))
+    preparation_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=6))
     collection_deadline: Mapped[datetime] = mapped_column(DATETIME(fsp=6))
     lifecycle: Mapped[str] = mapped_column(
         String(9, collation=EXACT_COLLATION), server_default=OPEN_DEFAULT
