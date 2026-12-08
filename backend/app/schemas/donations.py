@@ -83,6 +83,36 @@ class DonationFilters(SupplyDemandContract):
     category: FoodCategory | None = None
 
 
+class SyntheticDonationCreate(SupplyDemandContract):
+    location_id: UUID
+    food_name: FoodName
+    category: FoodCategory
+    total_servings: Servings
+    collection_deadline: Timestamp
+
+
+class DiscoveryFilters(SupplyDemandContract):
+    limit: QueryInteger = Field(default=20, ge=1, le=100)
+    offset: QueryInteger = Field(default=0, ge=0, le=10_000)
+    category: FoodCategory | None = None
+
+
+class DiscoveryListing(SupplyDemandContract):
+    id: UUID
+    food_name: str
+    category: FoodCategory
+    donor_display_name: str
+    available_servings: int
+    collection_deadline: AwareDatetime
+
+
+class DiscoveryPage(SupplyDemandContract):
+    items: list[DiscoveryListing]
+    limit: int
+    offset: int
+    total: int
+
+
 class CancelDonation(SupplyDemandContract):
     """Cancellation takes a required empty JSON object."""
 
@@ -114,11 +144,12 @@ class DonationSummary(SupplyDemandContract):
     deadline_elapsed: bool
     created_at: AwareDatetime
     updated_at: AwareDatetime
-    safety: DeclarationSummary
+    listing_kind: Literal["DECLARED", "SYNTHETIC"]
+    safety: DeclarationSummary | None
 
 
 class DonationDetail(DonationSummary):
-    safety: DeclarationDetail
+    safety: DeclarationDetail | None
 
 
 class DonationPage(SupplyDemandContract):

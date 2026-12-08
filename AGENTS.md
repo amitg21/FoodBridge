@@ -1,7 +1,7 @@
 # FoodBridge — instructions for Codex
 
 ## Mission and source of truth
-FoodBridge is an Android-first mobile application for intelligent surplus food redistribution and collection coordination. The project is a portfolio/hackathon prototype, not a certified food-safety or emergency service.
+FoodBridge is an Android-first portfolio showcase for posting fictional surplus food, reserving servings and confirming direct pickup. Development and demonstrations use synthetic data exclusively.
 
 Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before changing code. `PROJECT_SPEC.md` defines scope; `ARCHITECTURE.md` defines system boundaries; `DATABASE.md`, `API.md` and `MATCHING_ALGORITHM.md` define technical contracts; `DECISIONS.md` records rationale. If they conflict, identify the conflict before implementation and propose a documented resolution. Do not silently change the agreed scope.
 
@@ -12,10 +12,15 @@ Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before chang
 - Database: existing MySQL Windows service; check actual server version and compatibility. Use a dedicated application account, never root at runtime.
 - Optional: Expo Location, MapLibre with licensed tiles, OpenRouteService, Expo Notifications. Verify compatible versions against official documentation at implementation. No mandatory external datasets, APIs or cloud accounts for the core demo.
 
+## npm commands on Windows
+- Use `npm` and `npx` in all new development instructions. Run `npm ci` for a clean locked install, `npm install` for an approved dependency change, and `npm run` to list or run project scripts.
+- From `mobile/`, start USB Metro with `npm exec -- expo start --go --localhost --port 8081 --clear`. Check Expo compatibility with `npx expo install --check`.
+- If Node.js or npm is unavailable in PowerShell, check `Get-Command node,npm,npx`, `nvm list`, and the NVM configuration and PATH first. The [README troubleshooting section](README.md#troubleshoot-nodejs-and-npm-on-windows) has the verified absolute Node.js fallback. Preserve historical execution records as recorded.
+
 ## Non-negotiable scope
 - Roles: donor, recipient, collector (later), administrator. Organization-based permissions and verification; self-registration never grants administrator or verified status.
-- MVP: donation listings, recipient requirements, eligibility checks, weighted greedy allocation with quantity reservations, cancellation/rematching, in-app OTP handover, confirmed impact, and a FastAPI/MySQL notification inbox with read/unread controls before Gate 4.
-- Later: maps, routing, collection partner workflow, optional Expo Push in Phase 6, isolated synthetic scenarios, baseline and min-cost max-flow benchmarks.
+- Showcase: synthetic donation listings, recipient discovery, direct serving reservations and cancellation, in-app OTP pickup, and history for both roles. The four direct-pickup checkpoints in ROADMAP.md supersede the request-driven plan.
+- Deferred: recipient demand and matching, maps, routing, collector logistics, notifications, analytics and benchmarks. Preserve the existing request data and endpoints for compatibility.
 - Excluded: event surplus prediction, event datasets, QR verification, SMS OTP, paid-service requirements, unnecessary ML, microservices, payments and public donor home addresses.
 - Use synthetic data and simulated handovers throughout development. Real operation requires verified organizations, authorized adult collection partners, food-handling procedures and separate operational/legal review. Do not claim automated food safety certification.
 
@@ -46,7 +51,7 @@ Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before chang
 - Keep `/api/v1/health` independent of DB credentials and JWT/OTP secrets. Require DB credentials and add `/api/v1/ready` in P0.7, require JWT secrets when Phase 1 auth is introduced, and require OTP secrets when Phase 4 handover verification is introduced. Optional integrations stay disabled unless explicitly enabled and configured.
 - Enforce access control on each resource/action, not only UI visibility. Passwords use Argon2id; tokens are short-lived with revocable refresh sessions. In-app OTP is for handover, not login; use secure random codes, keyed digest, expiry, attempt limit and atomic consumption.
 - Prevent overselling supply and demand with MySQL transactions, row locks in stable order, unique constraints and idempotency. Use migrations, not schema auto-creation in production. Test concurrency against MySQL, not solely SQLite.
-- Create `locations` in P1.1 and reuse it in Phase 2. Accept offers under lock against their existing supply and demand reservations and current eligibility, including offers that reserve the entire available donation balance. Acceptance leaves the reserved quantities unchanged.
+- Reuse the existing owned pickup locations. When reservations are introduced, lock the donation and persist the reservation and serving counter changes atomically. Completion consumes an existing reservation, including when the unreserved balance is zero.
 - Use parameterized ORM queries, validated inputs, bounded pagination and request sizes. Avoid logging secrets or exact pickup coordinates. Only assigned participants may view precise pickup details.
 - Provide loading, empty, error and offline states; cached data is read-only. All acceptance, reservations and OTP operations require server connectivity. Accessibility: contrast, labels, readable sizes and touch targets.
 - Keep dependencies minimal; pin compatible versions and commit lockfiles. No real API keys in mobile source. Route API keys live on backend.

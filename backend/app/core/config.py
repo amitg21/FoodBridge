@@ -44,6 +44,17 @@ class DatabaseSettings(BaseSettings):
         return password
 
 
+class DemoSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=ROOT_ENV,
+        env_file_encoding="utf-8-sig",
+        extra="ignore",
+        env_prefix="FOODBRIDGE_",
+        hide_input_in_errors=True,
+    )
+    demo_mode: bool = False
+
+
 class AuthSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=ROOT_ENV,

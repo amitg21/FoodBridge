@@ -23,7 +23,7 @@ if ($LASTEXITCODE -ne 0) { throw 'API USB forwarding failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Metro USB forwarding failed.' }
 & $adb -d reverse --list
 $env:EXPO_PUBLIC_API_BASE_URL = 'http://127.0.0.1:8000/api/v1'
-npm.cmd exec -- expo start --go --localhost --port 8081
+npm exec -- expo start --go --localhost --port 8081 --clear
 ```
 
 Open `exp://127.0.0.1:8081` in Expo Go. Keep the USB cable attached and leave Metro running.

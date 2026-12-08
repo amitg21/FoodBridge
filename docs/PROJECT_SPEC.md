@@ -1,5 +1,7 @@
 # FoodBridge — product requirements
 
+The active product is the approved local direct-pickup showcase. Its workflow is post, browse, reserve, coordinate pickup, confirm by OTP, and view history. The request-driven requirements below document the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+
 ## Product definition
 Tagline: Bridging surplus and need. FoodBridge helps verified food donors offer surplus food to recipient organizations, allocate available servings intelligently, coordinate collection and record confirmed handovers. Android first, cross-platform architecture. No required outside dataset. Prototype works with synthetic organizations and self-entered coordinates; actual food rescue depends on participating organizations and authorized operations.
 

@@ -55,6 +55,7 @@ TABLES_BY_REVISION = {
     "0004": IDENTITY_TABLES,
     "0005": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
     "0006": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
+    "0007": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
 }
 VERSION_TABLE = "alembic_version"
 EXPIRES = datetime(2035, 1, 1)
@@ -202,7 +203,7 @@ def migrated_database():
         command.downgrade(config, "0002")
         assert_schema(database, "0002")
         command.upgrade(config, "head")
-        assert_schema(database, "0006")
+        assert_schema(database, "0007")
 
         command.downgrade(config, "base")
         with database.engine.begin() as connection:
@@ -216,9 +217,9 @@ def migrated_database():
             assert not inspect(connection).get_table_names()
 
         command.upgrade(config, "head")
-        assert_schema(database, "0006")
+        assert_schema(database, "0007")
         command.upgrade(config, "head")
-        assert_schema(database, "0006")
+        assert_schema(database, "0007")
         command.check(config)
         yield database
     finally:
@@ -425,11 +426,15 @@ def check_optional_preparation_migration(
             )
         )
 
+    original_columns = tuple(
+        column for column in Donation.__table__.columns if column.name != "listing_kind"
+    )
+
     def snapshot():
         with database.engine.connect() as connection:
             return (
                 connection.execute(
-                    select(Donation).where(Donation.id == donation_id)
+                    select(*original_columns).where(Donation.id == donation_id)
                 ).one(),
                 connection.execute(
                     select(FoodSafetyRecord).where(
@@ -473,6 +478,39 @@ def check_optional_preparation_migration(
         assert snapshot() == before
         command.upgrade(config, "0006")
         assert_schema(database, "0006")
+        assert snapshot() == before
+        command.upgrade(config, "0007")
+        assert_schema(database, "0007")
+        assert snapshot() == before
+        with database.engine.begin() as connection:
+            assert (
+                connection.scalar(
+                    select(Donation.listing_kind).where(Donation.id == donation_id)
+                )
+                == "DECLARED"
+            )
+            connection.execute(
+                insert(Donation).values(
+                    id=unknown_id, listing_kind="SYNTHETIC", **fixture
+                )
+            )
+            with pytest.raises((IntegrityError, OperationalError)) as error:
+                connection.execute(
+                    insert(Donation).values(
+                        listing_kind="SYNTHETIC", preparation_at=prepared, **fixture
+                    )
+                )
+            assert error.value.orig.args[0] == 3819
+            assert "ck_donations_listing_kind" in error.value.orig.args[1]
+        with pytest.raises(SystemExit, match="synthetic listings"):
+            command.downgrade(config, "0006")
+        with database.engine.begin() as connection:
+            connection.execute(delete(Donation).where(Donation.id == unknown_id))
+        command.downgrade(config, "0006")
+        assert_schema(database, "0006")
+        assert snapshot() == before
+        command.upgrade(config, "0007")
+        assert_schema(database, "0007")
         assert snapshot() == before
     finally:
         with database.engine.begin() as connection:
@@ -519,6 +557,8 @@ def assert_schema(database: Database, revision: str) -> None:
             columns = set(table.columns.keys())
             if name == "organisations" and revision < "0004":
                 columns.remove("verification_version")
+            if name == "donations" and revision < "0007":
+                columns.remove("listing_kind")
             assert set(reflected) == columns
             for column_name in columns:
                 column = table.columns[column_name]
@@ -550,6 +590,9 @@ def assert_schema(database: Database, revision: str) -> None:
                 constraint.name
                 for constraint in table.constraints
                 if isinstance(constraint, CheckConstraint)
+                and (
+                    revision >= "0007" or constraint.name != "ck_donations_listing_kind"
+                )
             }
             assert {
                 fk["name"]: fk.get("options", {}).get("ondelete", "RESTRICT")
@@ -557,6 +600,8 @@ def assert_schema(database: Database, revision: str) -> None:
             } == {fk.name: fk.ondelete for fk in table.foreign_key_constraints}
             if name in SUPPLY_DEMAND_TABLES:
                 for column in table.columns:
+                    if column.name not in columns:
+                        continue
                     actual = reflected[column.name]
                     assert isinstance(actual["type"], type(column.type))
                     for attribute in (
@@ -576,6 +621,8 @@ def assert_schema(database: Database, revision: str) -> None:
                         assert actual["default"].strip("'") == "0"
                     elif column.name == "lifecycle":
                         assert actual["default"].strip("'") == "OPEN"
+                    elif column.name == "listing_kind":
+                        assert actual["default"].strip("'") == "DECLARED"
                     elif column.name == "open_slot":
                         generated = actual["computed"]
                         assert generated["persisted"] is False
@@ -611,7 +658,7 @@ def assert_schema(database: Database, revision: str) -> None:
 
 
 def test_alembic_upgrade_on_isolated_mysql(migrated_database) -> None:
-    assert_schema(migrated_database, "0006")
+    assert_schema(migrated_database, "0007")
 
 
 @pytest.fixture

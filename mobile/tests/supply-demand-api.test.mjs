@@ -51,6 +51,39 @@ function fixture() {
   };
 }
 
+test('showcase posts exactly five fields and discovers only the safe listing projection', async () => {
+  const f = fixture();
+  f.respond({ id, lifecycle: 'OPEN', created_at: prepared }, 201, createHeaders('donations'));
+  const { safety: _declaration, preparation_at: _preparation, ...input } = donationInput;
+  await execute(f.donations.postFood(scope, input));
+  assert.deepEqual(JSON.parse(f.calls[0].body), input);
+  assert.equal(new URL(f.calls[0].url).pathname, '/api/v1/donations/synthetic');
+  assert.equal(f.calls[0].headers.get('Idempotency-Key'), key);
+  const row = {
+    id, food_name: input.food_name, category: input.category, donor_display_name: 'Fictional donor',
+    available_servings: input.total_servings, collection_deadline: input.collection_deadline,
+  };
+  f.respond(page([{ ...row, address_private: 'Fictional address', latitude: 0, safety: {} }], 1));
+  assert.deepEqual((await f.donations.discover(scope, { limit: 1, category: row.category })).items, [row]);
+  assert.equal(new URL(f.calls[1].url).searchParams.get('category'), row.category);
+  f.respond({ ...row, available_servings: 0 });
+  await assert.rejects(f.donations.discoverOne(scope, id), malformed);
+  f.respond({ ...row, id: other });
+  await assert.rejects(f.donations.discoverOne(scope, id), malformed);
+});
+
+test('owner reads represent absent synthetic metadata and reject missing declared metadata', async () => {
+  const f = fixture();
+  const synthetic = { ...donation, listing_kind: 'SYNTHETIC', preparation_at: null, safety: null };
+  f.respond(synthetic);
+  assert.equal((await f.donations.detail(scope, id)).safety, null);
+  f.respond(synthetic);
+  await execute(f.donations.editFood(scope, id, { food_name: synthetic.food_name }));
+  assert.deepEqual(JSON.parse(f.calls[1].body), { food_name: synthetic.food_name });
+  f.respond({ ...synthetic, listing_kind: 'DECLARED' });
+  await assert.rejects(f.donations.detail(scope, id), malformed);
+});
+
 for (const [resource, input, record, filter, editable] of [
   ['donations', donationInput, donation, { category: 'COOKED_VEG' }, { total_servings: 22 }],
   ['requests', requestInput, foodRequest, { urgency: 'HIGH' }, { capacity_servings: 13 }],

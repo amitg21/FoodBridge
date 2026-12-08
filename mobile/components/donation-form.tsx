@@ -27,12 +27,12 @@ export function DonationForm({ view, current, disabled, create, edit }: {
   const [moreDetails, setMoreDetails] = useState(false);
   const [chooseCategory, setChooseCategory] = useState(false);
   const [chooseAllergens, setChooseAllergens] = useState(false);
-  const [storage, setStorage] = useState<Storage | undefined>(current?.safety.storage_requirement);
-  const [handling, setHandling] = useState(current?.safety.handling_declaration ?? '');
+  const [storage, setStorage] = useState<Storage | undefined>(current?.safety?.storage_requirement);
+  const [handling, setHandling] = useState(current?.safety?.handling_declaration ?? '');
   const [known, setKnown] = useState<'listed' | 'none' | 'unknown' | undefined>(
-    current ? current.safety.allergens_known ? current.safety.allergen_codes.length ? 'listed' : 'none' : 'unknown' : undefined,
+    current?.safety ? current.safety.allergens_known ? current.safety.allergen_codes.length ? 'listed' : 'none' : 'unknown' : undefined,
   );
-  const [allergens, setAllergens] = useState<Allergen[]>(current?.safety.allergen_codes ?? []);
+  const [allergens, setAllergens] = useState<Allergen[]>(current?.safety?.allergen_codes ?? []);
   const [attested, setAttested] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [message, setMessage] = useState('');

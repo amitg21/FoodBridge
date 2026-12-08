@@ -2,6 +2,8 @@
 
 Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access tokens on protected endpoints. All request and response models are typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope lists to the authorized user, organization or assigned resource as applicable. P1.2 covers health, readiness and authentication. P1.3 covers the organisation and onboarding location routes.
 
+The active showcase uses authentication, organisation verification, owned locations, synthetic donation management and scoped recipient discovery. Declared donations and recipient requests retain their APIs for compatibility. Planned request-driven endpoint contracts belong to the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+
 ## Error and retry conventions
 ```json
 {"error":{"code":"ALLOCATION_CONFLICT","message":"The offer is no longer available.","details":[],"request_id":"example-request-id"}}
@@ -148,6 +150,10 @@ All events use the existing `audit_logs` table. Set `entity_type` to `donation` 
 Keep submitted values, free-text declarations, private location data, credentials, tokens and digests out of metadata. P2.2, P2.3 and P2.5 write events in the business transaction for a successful change. No-op retries, rollbacks and idempotent replays leave no duplicate audit event. Once allocation history exists, donation edits require that the donation has never been reserved. Released reservations still count as previous reservations.
 
 ## Donation management
+
+**Checkpoint 1 showcase.** `POST /donations/synthetic` accepts exactly `food_name`, `category`, `total_servings`, `location_id` and `collection_deadline`. It uses the existing verified-owner and owned-location checks, key namespace and receipt format. The endpoint requires explicit local demo mode. The original create route still requires a declaration. Owner reads include `listing_kind` (`DECLARED` or `SYNTHETIC`). Synthetic rows return `safety: null` and `preparation_at: null`. Synthetic edits accept only the five listing fields. Listing kind cannot be edited. Synthetic cancellation uses the existing endpoint and replay contract in demo mode.
+
+Verified recipient members can use `GET /donations/discovery` with optional `category`, `limit` (1–100) and `offset` (0–10000), and `GET /donations/discovery/{id}`. Results contain only `id`, `food_name`, `category`, `donor_display_name`, `available_servings` and `collection_deadline`. The display name is the donor organisation name. The feed requires a verified donor, owned pickup location, future deadline, positive availability and an open synthetic listing. Pages sort by deadline then ID. Missing or filtered details return 404. Ineligible actors receive 403 while demo mode is enabled. Discovery and synthetic creation return 404 while demo mode is disabled. [Local acceptance procedure](SHOWCASE_CHECKPOINT_1.md)
 
 | Caller | Reads | Writes |
 |---|---|---|

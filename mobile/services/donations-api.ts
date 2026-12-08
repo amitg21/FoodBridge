@@ -3,10 +3,22 @@ import { cancellation, creation, identity, queryPath, requireStatus } from './su
 import type { SupplyDemandTransport } from './supply-demand-api.ts';
 import {
   categories, code, decodePage, donationCreate, donationDetail, donationPatch, donationSummary,
-  lifecycles, pagination, uuid,
+  lifecycles, pagination, uuid, readFields, object, partialFields, syntheticDonationFields,
+  contractText, integer, utc,
 } from './supply-demand-contracts.ts';
-import type { DonationCreate, DonationFilters, DonationPatch } from './supply-demand-contracts.ts';
+import type { Category, DonationCreate, DonationFilters, DonationPatch, Pagination, SyntheticDonation } from './supply-demand-contracts.ts';
 import type { OrganisationScope } from './supply-demand-session.ts';
+
+function discoveryListing(value: unknown) {
+  const row = object(value);
+  return {
+    id: uuid(row.id), food_name: contractText(row.food_name, 160),
+    category: code(row.category, categories), donor_display_name: contractText(row.donor_display_name, 160),
+    available_servings: integer(row.available_servings, 1), collection_deadline: utc(row.collection_deadline),
+  };
+}
+
+export type DiscoveryListing = ReturnType<typeof discoveryListing>;
 
 export function createDonationsApi(request: SupplyDemandTransport) {
   const base = '/donations';
@@ -17,6 +29,39 @@ export function createDonationsApi(request: SupplyDemandTransport) {
     return detail;
   }
   return {
+    discover(scope: OrganisationScope, filters: Pagination & { category?: Category } = {}) {
+      const page = pagination(filters);
+      const params = { ...page, ...(filters.category === undefined ? {} : { category: code(filters.category, categories) }) };
+      return request(scope, queryPath('/donations/discovery', params), (value, meta) => {
+        requireStatus(meta);
+        return decodePage(value, discoveryListing, page);
+      });
+    },
+    discoverOne(scope: OrganisationScope, id: string) {
+      const target = uuid(id);
+      return request(scope, `/donations/discovery/${target}`, (value, meta) => {
+        requireStatus(meta);
+        const listing = discoveryListing(value);
+        identity(listing.id, target);
+        return listing;
+      });
+    },
+    postFood(scope: OrganisationScope, data: SyntheticDonation) {
+      const path = '/donations/synthetic';
+      const payload = JSON.stringify(readFields(syntheticDonationFields, object(data)));
+      return mutationIntent(scope, 'donations', 'create', path, payload, (body, key, check) =>
+        request(scope, path, (value, meta) => creation(value, meta, base), 'POST', body, key, check));
+    },
+    editFood(scope: OrganisationScope, id: string, data: Partial<SyntheticDonation>) {
+      const target = uuid(id);
+      const path = `${base}/${target}` as const;
+      const payload = JSON.stringify(partialFields(syntheticDonationFields, object(data)));
+      return mutationIntent(scope, 'donations', 'patch', path, payload, (body, key, check) =>
+        request(scope, path, (value, meta) => {
+          requireStatus(meta);
+          return detailFor(scope, target, value);
+        }, 'PATCH', body, key, check));
+    },
     list(scope: OrganisationScope, filters: DonationFilters = {}) {
       const page = pagination(filters);
       const params = {

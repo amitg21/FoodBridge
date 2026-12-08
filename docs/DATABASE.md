@@ -2,6 +2,8 @@
 
 MySQL with InnoDB, utf8mb4, SQLAlchemy and Alembic. Verify actual installed server version; use supported MySQL features and explicitly test constraint enforcement. All timestamps UTC (DATETIME(6), serialized with Z). IDs use UUID strings CHAR(36) initially; integer servings; money not modeled. Coordinates DECIMAL(9,6) with valid range. Enum-like values validated by schemas and DB constraints where supported. Index all FKs; use restrictive deletes for historical records, deactivate rather than delete. Do not store real personal data for demo.
 
+Development and disposable MySQL reached revision `0007` for Checkpoint 1. The development upgrade preserved 205 rows across 10 application tables. Recipient request tables remain in use for compatibility. Proposed matching, collector and notification tables below describe the superseded logical design. [Accepted migration results](SHOWCASE_CHECKPOINT_1.md#approved-development-upgrade)
+
 ## Tables (logical schema; add migrations by phase)
 All tables include `id` UUID PK unless noted; mutable records include `created_at`, `updated_at`.
 
@@ -108,6 +110,10 @@ The existing migration and test grants cover inline DDL and related FK reference
 ### Revision 0006 optional preparation time
 
 Revision `0006` changes only `donations.preparation_at` to nullable `DATETIME(6)`. It preserves stored microseconds and uses no backfill. The original enforced check continues to reject a known preparation time at or after the pickup deadline. MySQL accepts the unknown check result when preparation is null. The API still requires a future deadline and a complete donor declaration. A known preparation time must be at or before the server clock. Only the guarded disposable test schema may downgrade, with strict SQL mode and no null preparation values. [Migration and privilege review](P2_4_OPTIONAL_PREPARATION_MIGRATION.md)
+
+### Revision 0007 listing kind
+
+The additive revision records `DECLARED` or `SYNTHETIC` on each donation. Existing rows read as `DECLARED`. A synthetic row must have null preparation, and its publication creates no food safety record. Declared reads and mutations still fail closed when a required declaration is missing. No earlier migration or row is removed. [Checkpoint 1 procedure](SHOWCASE_CHECKPOINT_1.md)
 
 ### P2.4a owned location discovery
 

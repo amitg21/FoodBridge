@@ -56,11 +56,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Ruff format check failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Dependency check failed.' }
 
 Set-Location '..\mobile'
-npm.cmd run typecheck
+npm run typecheck
 if ($LASTEXITCODE -ne 0) { throw 'Mobile TypeScript check failed.' }
-npm.cmd run lint
+npm run lint
 if ($LASTEXITCODE -ne 0) { throw 'Mobile lint failed.' }
-npm.cmd test
+npm test
 if ($LASTEXITCODE -ne 0) { throw 'Mobile tests failed.' }
 ```
 

@@ -1,7 +1,9 @@
-import { useFocusEffect, useRouter } from 'expo-router';
+import { Redirect, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
+import { StyleSheet, Text } from 'react-native';
 
 import { Busy, Button, Card, Copy, Field, Heading, Message, Screen } from '../../components/form';
+import { colors } from '../../constants/theme';
 import { isOrganisationRole } from '../../services/auth-api';
 import type { Account, Membership, OrganisationType } from '../../services/auth-api';
 import { authMessage, organisationMode, verificationLabels } from '../../services/form-policy';
@@ -12,8 +14,7 @@ type OrganisationState =
   | { kind: 'failed'; message: string }
   | { kind: 'ready'; membership: Membership | null };
 
-function OrganisationPanel({ account, role }: { account: Account; role: OrganisationType }) {
-  const router = useRouter();
+function OrganisationPanel({ account, role, manage }: { account: Account; role: OrganisationType; manage: boolean }) {
   const { api, session } = useSession();
   const [data, setData] = useState<OrganisationState>({ kind: 'loading' });
   const [name, setName] = useState('');
@@ -93,11 +94,20 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
     {error ? <Button label="Check for an existing organisation" secondary disabled={busy} onPress={() => void load()} /> : null}
   </Card>;
 
-  const status = verificationLabels[membership.organisation.verification_status];
+  const verification = membership.organisation.verification_status;
+  const status = verificationLabels[verification];
+  const verified = verification === 'VERIFIED';
+  if (!manage && verified) {
+    return <Redirect href={role === 'DONOR' ? '/donations' : '/browse'} />;
+  }
   return <Card>
     <Heading>{membership.organisation.name}</Heading>
-    <Message>{status.title}</Message>
-    <Copy>{status.detail}</Copy>
+    {verified ? <Text accessibilityLabel="Organisation verified" accessibilityLiveRegion="polite" style={styles.verified}>
+      {'\u2713'} {status.title}
+    </Text> : <>
+      <Message>{status.title}</Message>
+      <Copy>{status.detail}</Copy>
+    </>}
     {mode === 'owner' && <>
       <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={160}
         error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
@@ -105,17 +115,22 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
         disabled={name.trim() === membership.organisation.name} onPress={() => void save()} />
     </>}
     {error ? <Message tone="error">{error}</Message> : null}
-    <Button label="Refresh verification status" secondary disabled={busy} onPress={() => void load()} />
-    {membership.organisation.verification_status !== 'VERIFIED' && <Copy>Verification is required to publish or manage records.</Copy>}
-    {role === 'DONOR'
-      ? <Button label="Donor dashboard" onPress={() => router.push('/donations')} />
-      : <Button label="Recipient dashboard" onPress={() => router.push('/requests')} />}
-    <Button label="Owned locations" secondary onPress={() => router.push('/locations')} />
+    {!verified && <>
+      <Button label="Refresh verification status" secondary disabled={busy} onPress={() => void load()} />
+      <Copy>Verification is required to publish or manage records.</Copy>
+    </>}
   </Card>;
 }
 
+const styles = StyleSheet.create({
+  verified: {
+    alignSelf: 'flex-start', backgroundColor: colors.soft, color: colors.primaryDark,
+    borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, fontSize: 14, fontWeight: '700',
+  },
+});
+
 export default function HomeScreen() {
-  const router = useRouter();
+  const { manage } = useLocalSearchParams<{ manage?: string }>();
   const { session, state } = useSession();
   if (state.status !== 'signed-in') return null;
   const { account } = state;
@@ -124,11 +139,10 @@ export default function HomeScreen() {
     <Heading large>FoodBridge</Heading>
     <Copy>{role === 'DONOR' ? 'Donor home' : role === 'RECIPIENT' ? 'Recipient home' : 'Account home'} · {account.display_name}</Copy>
     {isOrganisationRole(role)
-      ? <OrganisationPanel key={account.id} account={account} role={role} />
+      ? <OrganisationPanel key={account.id} account={account} role={role} manage={manage === '1'} />
       : <Card><Copy>{role === 'ADMIN'
           ? 'Use the documented backend workflow to verify organisations.'
           : 'Collection features are planned for a later phase.'}</Copy></Card>}
-    <Button label="View profile" secondary onPress={() => router.push('/profile')} />
     <Button label="Sign out" secondary onPress={() => void session.logout()} />
   </Screen>;
 }

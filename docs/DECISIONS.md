@@ -1,6 +1,14 @@
 # FoodBridge — architectural decision log
 
-Status: proposed implementation baseline based on prior user decisions; record amendments here. Do not treat estimated weights or tech versions as verified until tested.
+## Active decision - direct pickup showcase, 2026-12-07
+
+The approved four-checkpoint direct-pickup roadmap replaces the request-driven mobile plan. The previous P2.4e was superseded before completion. Historical acceptance evidence, declared donations, request rows and their compatibility APIs are retained. Checkpoint 1 uses a distinct synthetic publication endpoint to keep existing validation and fingerprints intact. Synthetic listings store no preparation value or declaration. The backend enables synthetic posting and recipient discovery only by explicit local demo configuration. Pickups and reservation controls belong to Checkpoint 2. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+
+Checkpoint 1 was accepted on 2026-12-08 after physical checks on Android 13 with Expo Go 58.0.5. The compact bottom bar tracks chronological navigation within each role, and organisation details refresh verification when opened. The development upgrade to `0007` preserved 205 rows across 10 application tables. Backup restoration is untested, the earlier Back failure cause is unconfirmed and dependency updates remain deferred. [Acceptance record](SHOWCASE_CHECKPOINT_1.md)
+
+## Decision history
+
+The original ADRs below retain implementation rationale and acceptance evidence. Request-driven offers and matching, collector logistics, maps, notifications and the Phase 8 polish schedule belong to the previous roadmap. Checkpoint 4 now owns role-specific Home dashboards, statistics and final visual polish.
 
 | ID | Decision | Rationale / consequence |
 |---|---|---|
@@ -73,7 +81,7 @@ The P2.4a acceptance on 2026-12-06 verified ADR-42 through the user-run MySQL re
 - Greedy scoring uses Haversine; route API affects later route suggestions, not scoring unless a new algorithm version is documented.
 - Use `develop` for ongoing development and keep `main` stable. Follow the phase gate, review and approval requirements in [AGENTS.md](../AGENTS.md#branching-and-release-policy). Preserve the existing README.
 
-## Known local facts and unverified items
+## Initial setup notes (historical)
 User reported successful Git/Node/npm/npx/Python/pip/Java/Javac/ADB commands, corrected JAVA_HOME, installed SDK 36/37, running MySQL2610 on port 3306, clean cloned Git repository. Physical device connectivity, actual server version/authentication, database migration, compatible Expo SDK and Python package versions, and Android build remain untested. Verify during Phase 0. No code or repository changes are implied by these documents.
 
 ## Decision amendment template

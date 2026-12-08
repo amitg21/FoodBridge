@@ -9,9 +9,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, spacing, typography } from '../constants/theme';
 
-export function Screen({ children, centered = false }: { children: ReactNode; centered?: boolean }) {
+export function Screen({ children, centered = false, underHeader = false, aboveTabs = false }: {
+  children: ReactNode; centered?: boolean; underHeader?: boolean; aboveTabs?: boolean;
+}) {
+  const edges = ['left', 'right', ...(!underHeader ? ['top'] as const : []), ...(!aboveTabs ? ['bottom'] as const : [])] as const;
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={styles.screen} edges={edges}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.fill}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scroll, centered && styles.centered]}>
           <View style={styles.column}>{children}</View>

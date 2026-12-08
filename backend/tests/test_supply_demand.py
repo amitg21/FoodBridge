@@ -424,7 +424,7 @@ def migration_config(*arguments: str) -> Config:
 
 def test_offline_upgrade_renders_only_supply_demand_tables():
     config = migration_config()
-    assert ScriptDirectory.from_config(config).get_current_head() == "0006"
+    assert ScriptDirectory.from_config(config).get_current_head() == "0007"
     command.upgrade(config, "0004:0005", sql=True)
     ddl = config.output_buffer.getvalue()
     assert ddl.count("CREATE TABLE") == 3
@@ -444,7 +444,10 @@ def test_offline_upgrade_renders_only_supply_demand_tables():
     flattened = sub(r"\s+", "", ddl)
     for model in (Donation, FoodSafetyRecord, FoodRequest):
         for check in model.__table__.constraints:
-            if isinstance(check, CheckConstraint):
+            if (
+                isinstance(check, CheckConstraint)
+                and check.name != "ck_donations_listing_kind"
+            ):
                 expected = f"CONSTRAINT {check.name} CHECK ({check.sqltext})"
                 assert sub(r"\s+", "", expected) in flattened
 

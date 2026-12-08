@@ -1,5 +1,7 @@
 # P2.4e physical Android acceptance
 
+**Superseded on 2026-12-07 before completion.** This procedure remains as historical evidence. Use the [Checkpoint 1 procedure](SHOWCASE_CHECKPOINT_1.md) for current acceptance.
+
 Use Windows PowerShell 5.1, a physical Android 13 phone and the SDK 58 Expo Go runtime. Use fictional donor and recipient organisations, dedicated synthetic accounts and fictional location labels. The accepted baseline is 651 backend tests, 89 mobile tests and Alembic `0006` on both schemas. The P2.4b native operation-key check is already accepted. Retain the synthetic records and their cancellation history.
 
 The disposable MySQL regression and the development upgrade to `0006` passed. Resume physical acceptance with the updated bundle and confirm backend health and readiness before the phone checks. [Accepted migration and backup evidence](P2_4_OPTIONAL_PREPARATION_MIGRATION.md#accepted-result-2026-12-07)

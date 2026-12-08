@@ -102,6 +102,7 @@ export type DonationEditDraft = Partial<Omit<DonationDraft, 'safety'>> & {
 };
 
 export function buildDonationPatch(current: DonationDetail, draft: DonationEditDraft, now = new Date()): DonationPatch | null {
+  if (!current.safety) return invalidContract();
   const { handling_declaration } = current.safety;
   if (handling_declaration === null) return invalidContract();
   const old = donationCreate({ ...current, safety: { ...current.safety, attested: true } });

@@ -189,6 +189,151 @@ def post(world, key="new", *, actor="owner", body=None):
     )
 
 
+def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
+    body = payload(world.loc)
+    synthetic = {
+        field: value
+        for field, value in body.items()
+        if field not in {"preparation_at", "safety"}
+    }
+    path = f"{PATH}/synthetic"
+    feed = f"{PATH}/discovery"
+    headers = world.headers(key="showcase")
+    assert_error(
+        world.client.post(path, headers=headers, json=synthetic), 404, "NOT_FOUND"
+    )
+    world.service.demo_mode = True
+    assert_error(post(world, body=synthetic), 422, "INVALID_INPUT")
+    assert_error(
+        world.client.post(path, headers=headers, json=synthetic | {"safety": None}),
+        422,
+        "INVALID_INPUT",
+    )
+    wrong_location = world.client.post(
+        path, headers=headers, json=synthetic | {"location_id": world.foreign}
+    )
+    assert_error(wrong_location, 404, "NOT_FOUND")
+    created_response = world.client.post(path, headers=headers, json=synthetic)
+    assert created_response.status_code == 201
+    target = created_response.headers["Location"]
+    donation_id = created_response.json()["id"]
+    replay = world.client.post(path, headers=headers, json=synthetic)
+    assert replay.content == created_response.content
+    assert replay.headers["Idempotency-Replayed"] == "true"
+    assert_error(post(world, key="showcase", body=body), 409, "IDEMPOTENCY_CONFLICT")
+    legacy = created(world, key="declared")
+    assert (
+        world.client.get(legacy, headers=headers).json()["listing_kind"] == "DECLARED"
+    )
+    own = world.client.get(target, headers=headers).json()
+    assert (own["listing_kind"], own["preparation_at"], own["safety"]) == (
+        "SYNTHETIC",
+        None,
+        None,
+    )
+    assert_error(
+        world.client.patch(target, headers=headers, json={"preparation_at": None}),
+        422,
+        "INVALID_INPUT",
+    )
+    assert_error(
+        world.client.patch(target, headers=headers, json={"listing_kind": "DECLARED"}),
+        422,
+        "INVALID_INPUT",
+    )
+    assert (
+        world.client.patch(
+            target, headers=headers, json={"food_name": "Fictional soup"}
+        ).status_code
+        == 200
+    )
+    assert_error(world.client.get(feed, headers=headers), 403, "FORBIDDEN")
+    recipient_headers = world.headers("recipient")
+    assert_error(world.client.get(feed, headers=recipient_headers), 403, "FORBIDDEN")
+    with world.db.sessions.begin() as session:
+        org = Organisation(
+            name="Synthetic recipient", type="RECIPIENT", verification_status="VERIFIED"
+        )
+        session.add(org)
+        session.flush()
+        recipient_id = org.id
+        session.add(
+            OrganisationMember(
+                user_id=world.actors["recipient"],
+                organisation_id=recipient_id,
+                membership_role="OWNER",
+            )
+        )
+    try:
+        listing = world.client.get(
+            f"{feed}?limit=1&category=COOKED_VEG", headers=recipient_headers
+        ).json()
+        assert listing["total"] == 1
+        assert listing["items"][0] == {
+            "id": donation_id,
+            "food_name": "Fictional soup",
+            "category": "COOKED_VEG",
+            "donor_display_name": "Synthetic donor 1",
+            "available_servings": 10,
+            "collection_deadline": "2035-01-01T14:00:00.123456Z",
+        }
+        assert (
+            world.client.get(f"{feed}/{donation_id}", headers=recipient_headers).json()
+            == listing["items"][0]
+        )
+        assert (
+            world.client.get(
+                f"{feed}?category=PACKAGED_FOOD", headers=recipient_headers
+            ).json()["total"]
+            == 0
+        )
+        assert_error(
+            world.client.get(
+                f"{feed}/{legacy.rsplit('/', 1)[-1]}", headers=recipient_headers
+            ),
+            404,
+            "NOT_FOUND",
+        )
+        assert_error(
+            world.client.get(target, headers=recipient_headers), 403, "FORBIDDEN"
+        )
+        with world.db.sessions.begin() as session:
+            row = session.get(Donation, donation_id)
+            assert row.safety_record is None
+            row.reserved_servings = row.total_servings
+        assert world.client.get(feed, headers=recipient_headers).json()["total"] == 0
+        with world.db.sessions.begin() as session:
+            row = session.get(Donation, donation_id)
+            row.reserved_servings = 0
+            row.lifecycle = "CLOSED"
+        assert_error(
+            world.client.get(f"{feed}/{donation_id}", headers=recipient_headers),
+            404,
+            "NOT_FOUND",
+        )
+        with world.db.sessions.begin() as session:
+            session.get(Donation, donation_id).lifecycle = "OPEN"
+        world.time[0] += timedelta(hours=2)
+        assert world.client.get(feed, headers=recipient_headers).json()["total"] == 0
+        world.time[0] = NOW + timedelta(minutes=1)
+        cancelled = cancel(world, target)
+        assert cancelled.status_code == 200
+        assert cancel(world, target).content == cancelled.content
+        assert_error(
+            world.client.get(f"{feed}/{donation_id}", headers=recipient_headers),
+            404,
+            "NOT_FOUND",
+        )
+    finally:
+        with world.db.sessions.begin() as session:
+            session.execute(
+                delete(OrganisationMember).where(
+                    OrganisationMember.organisation_id == recipient_id
+                )
+            )
+            session.execute(delete(Organisation).where(Organisation.id == recipient_id))
+
+
 def created(world, key="new", **kwargs):
     response = post(world, key, **kwargs)
     assert response.status_code == 201

@@ -22,6 +22,9 @@ from app.models import (
 from app.schemas.donations import (
     DeclarationDetail,
     DeclarationSummary,
+    DiscoveryFilters,
+    DiscoveryListing,
+    DiscoveryPage,
     DonationCancelled,
     DonationCreated,
     DonationDetail,
@@ -29,6 +32,7 @@ from app.schemas.donations import (
     DonationPage,
     DonationPatch,
     DonationSummary,
+    SyntheticDonationCreate,
 )
 from app.schemas.supply_demand import SUPPLY_DEMAND_AUDIT, DonationCreate
 from app.services.organisations import active_actor, forbidden, not_found
@@ -160,7 +164,7 @@ def lock_locations(session: Session, org_id: str, *location_ids: str) -> None:
 
 def lock_donation(
     session: Session, org_id: str, donation_id: str, location_id: str
-) -> tuple[Donation, FoodSafetyRecord]:
+) -> tuple[Donation, FoodSafetyRecord | None]:
     donation = session.get(Donation, donation_id, with_for_update=True)
     if donation is None or donation.donor_org_id != org_id:
         raise not_found()
@@ -171,8 +175,7 @@ def lock_donation(
         .where(FoodSafetyRecord.donation_id == donation_id)
         .with_for_update()
     )
-    if declaration is None:
-        raise unavailable()
+    require_declaration_consistency(donation, declaration)
     return donation, declaration
 
 
@@ -182,6 +185,7 @@ def donation_fields(donation: Donation, now: datetime) -> dict:
         "donor_org_id": donation.donor_org_id,
         "location_id": donation.location_id,
         "food_name": donation.food_name,
+        "listing_kind": donation.listing_kind,
         "category": donation.category,
         "lifecycle": donation.lifecycle,
         "total_servings": donation.total_servings,
@@ -200,9 +204,21 @@ def donation_fields(donation: Donation, now: datetime) -> dict:
     }
 
 
-def declaration_fields(declaration: FoodSafetyRecord | None) -> dict:
-    if declaration is None:
+def require_declaration_consistency(
+    donation: Donation, declaration: FoodSafetyRecord | None
+) -> None:
+    if (
+        (donation.listing_kind == "DECLARED" and declaration is None)
+        or (
+            donation.listing_kind == "SYNTHETIC"
+            and (declaration is not None or donation.preparation_at is not None)
+        )
+        or donation.listing_kind not in {"DECLARED", "SYNTHETIC"}
+    ):
         raise unavailable()
+
+
+def declaration_fields(declaration: FoodSafetyRecord) -> dict:
     return {
         "storage_requirement": declaration.storage_requirement,
         "allergen_codes": sorted(declaration.allergen_codes),
@@ -218,17 +234,17 @@ def detail(
     *,
     reveal_declaration: bool,
 ) -> DonationDetail:
-    if declaration is None:
-        raise unavailable()
-    fields = declaration_fields(declaration)
+    require_declaration_consistency(donation, declaration)
     return DonationDetail(
         **donation_fields(donation, now),
         safety=DeclarationDetail(
-            **fields,
+            **declaration_fields(declaration),
             handling_declaration=declaration.handling_declaration
             if reveal_declaration
             else None,
-        ),
+        )
+        if declaration is not None
+        else None,
     )
 
 
@@ -301,10 +317,14 @@ def edit_values(
     return changed, safety_changes, attestation
 
 
-def request_digest(org_id: str, data: DonationCreate | str) -> bytes:
+def request_digest(
+    org_id: str, data: DonationCreate | SyntheticDonationCreate | str
+) -> bytes:
     if isinstance(data, DonationCreate):
         payload = data.model_dump(mode="json")
         payload["safety"]["allergen_codes"] = sorted(data.safety.allergen_codes)
+    elif isinstance(data, SyntheticDonationCreate):
+        payload = data.model_dump(mode="json") | {"listing_kind": "SYNTHETIC"}
     else:
         payload = {"donation_id": data}
     return sha256(
@@ -352,13 +372,107 @@ def replay_event(
 
 class DonationService:
     def __init__(
-        self, database: Database, clock: Callable[[], datetime] = utc_now
+        self,
+        database: Database,
+        clock: Callable[[], datetime] = utc_now,
+        *,
+        demo_mode: bool = False,
     ) -> None:
         self.database = database
         self.clock = clock
+        self.demo_mode = demo_mode
 
     def _now(self) -> datetime:
         return as_utc(self.clock()).replace(tzinfo=None)
+
+    def require_demo(self) -> None:
+        if not self.demo_mode:
+            raise not_found()
+
+    def discovery_query(self, session: Session, actor_id: str):
+        self.require_demo()
+        actor = active_actor(session, actor_id)
+        membership = membership_for(session, actor_id)
+        if actor.role != "RECIPIENT" or membership is None:
+            raise forbidden()
+        organisation = session.get(Organisation, membership.organisation_id)
+        if (
+            organisation is None
+            or organisation.type != "RECIPIENT"
+            or organisation.verification_status != "VERIFIED"
+        ):
+            raise forbidden()
+        available = (
+            Donation.total_servings
+            - Donation.reserved_servings
+            - Donation.completed_servings
+        )
+        return (
+            select(
+                Donation.id,
+                Donation.food_name,
+                Donation.category,
+                Organisation.name.label("donor_display_name"),
+                available.label("available_servings"),
+                Donation.collection_deadline,
+            )
+            .join(Organisation, Organisation.id == Donation.donor_org_id)
+            .join(
+                Location,
+                (Location.id == Donation.location_id)
+                & (Location.organisation_id == Donation.donor_org_id),
+            )
+            .where(
+                Donation.listing_kind == "SYNTHETIC",
+                Donation.lifecycle == "OPEN",
+                Donation.collection_deadline > self._now(),
+                available > 0,
+                Donation.preparation_at.is_(None),
+                ~Donation.safety_record.has(),
+                Organisation.type == "DONOR",
+                Organisation.verification_status == "VERIFIED",
+            )
+        )
+
+    @staticmethod
+    def discovery_listing(row) -> DiscoveryListing:
+        return DiscoveryListing(
+            **(dict(row) | {"collection_deadline": as_utc(row["collection_deadline"])})
+        )
+
+    def discover(self, actor_id: str, filters: DiscoveryFilters) -> DiscoveryPage:
+        with self.database.sessions() as session:
+            session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            query = self.discovery_query(session, actor_id)
+            if filters.category is not None:
+                query = query.where(Donation.category == filters.category)
+            total = session.scalar(select(func.count()).select_from(query.subquery()))
+            rows = session.execute(
+                query.order_by(Donation.collection_deadline, Donation.id)
+                .limit(filters.limit)
+                .offset(filters.offset)
+            ).mappings()
+            return DiscoveryPage(
+                items=[self.discovery_listing(row) for row in rows],
+                total=total,
+                limit=filters.limit,
+                offset=filters.offset,
+            )
+
+    def discover_one(self, actor_id: str, donation_id: UUID) -> DiscoveryListing:
+        with self.database.sessions() as session:
+            row = (
+                session.execute(
+                    self.discovery_query(session, actor_id).where(
+                        Donation.id == str(donation_id)
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                raise not_found()
+            return self.discovery_listing(row)
 
     def list(self, actor_id: str, filters: DonationFilters) -> DonationPage:
         with self.database.sessions() as session:
@@ -391,19 +505,19 @@ class DonationService:
                 .offset(filters.offset)
             ).all()
             now = self._now()
-            return DonationPage(
-                items=[
+            items = []
+            for donation in rows:
+                declaration = donation.safety_record
+                require_declaration_consistency(donation, declaration)
+                items.append(
                     DonationSummary(
                         **donation_fields(donation, now),
-                        safety=DeclarationSummary(
-                            **declaration_fields(donation.safety_record)
-                        ),
+                        safety=DeclarationSummary(**declaration_fields(declaration))
+                        if declaration is not None
+                        else None,
                     )
-                    for donation in rows
-                ],
-                total=total,
-                **pagination,
-            )
+                )
+            return DonationPage(items=items, total=total, **pagination)
 
     def get(self, actor_id: str, donation_id: UUID) -> DonationDetail:
         with self.database.sessions() as session:
@@ -425,8 +539,12 @@ class DonationService:
             )
 
     def create(
-        self, actor_id: str, key: str, data: DonationCreate
+        self, actor_id: str, key: str, data: DonationCreate | SyntheticDonationCreate
     ) -> tuple[DonationCreated, bool]:
+        synthetic = isinstance(data, SyntheticDonationCreate)
+        kind = "SYNTHETIC" if synthetic else "DECLARED"
+        if synthetic:
+            self.require_demo()
         with self.database.sessions.begin() as session:
             org_id, _ = write_scope(session, actor_id)
             fingerprint = request_digest(org_id, data)
@@ -445,7 +563,10 @@ class DonationService:
                 donation, _ = lock_donation(
                     session, org_id, event.entity_id, location_id
                 )
-                if event.created_at != donation.created_at:
+                if (
+                    event.created_at != donation.created_at
+                    or donation.listing_kind != kind
+                ):
                     raise unavailable()
                 return DonationCreated(
                     id=donation.id, created_at=as_utc(event.created_at)
@@ -453,14 +574,29 @@ class DonationService:
 
             lock_locations(session, org_id, str(data.location_id))
             now = self._now()
-            require_publication_window(data, now)
-            values, declaration = create_values(data)
+            if isinstance(data, SyntheticDonationCreate):
+                if data.collection_deadline <= as_utc(now):
+                    raise invalid_input()
+                values = data.model_dump() | {
+                    "location_id": str(data.location_id),
+                    "collection_deadline": data.collection_deadline.replace(
+                        tzinfo=None
+                    ),
+                }
+            else:
+                require_publication_window(data, now)
+                values, declaration = create_values(data)
             donation = Donation(
-                **values, donor_org_id=org_id, created_at=now, updated_at=now
+                **values,
+                listing_kind=kind,
+                donor_org_id=org_id,
+                created_at=now,
+                updated_at=now,
             )
-            donation.safety_record = FoodSafetyRecord(
-                **declaration, donor_attested_at=now, created_at=now, updated_at=now
-            )
+            if isinstance(data, DonationCreate):
+                donation.safety_record = FoodSafetyRecord(
+                    **declaration, donor_attested_at=now, created_at=now, updated_at=now
+                )
             session.add(donation)
             session.flush()
             event = write_audit(
@@ -481,9 +617,29 @@ class DonationService:
             donation, declaration = lock_donation(session, org_id, target, location_id)
             now = self._now()
             require_editable(donation, now)
-            changes, safety_changes, attestation = edit_values(
-                donation, declaration, patch, now
-            )
+            if declaration is not None:
+                changes, safety_changes, attestation = edit_values(
+                    donation, declaration, patch, now
+                )
+            else:
+                self.require_demo()
+                if patch.model_fields_set & {"preparation_at", "safety"}:
+                    raise invalid_input()
+                changes = patch.model_dump(exclude_unset=True)
+                if patch.location_id is not None:
+                    changes["location_id"] = str(patch.location_id)
+                if patch.collection_deadline is not None:
+                    if patch.collection_deadline <= as_utc(now):
+                        raise invalid_input()
+                    changes["collection_deadline"] = patch.collection_deadline.replace(
+                        tzinfo=None
+                    )
+                changes = {
+                    key: value
+                    for key, value in changes.items()
+                    if value != getattr(donation, key)
+                }
+                safety_changes, attestation = {}, False
             if changes or safety_changes:
                 for name, value in changes.items():
                     setattr(donation, name, value)
@@ -515,6 +671,8 @@ class DonationService:
             org_id, location_id = write_scope(session, actor_id, target)
             lock_locations(session, org_id, location_id)
             donation, _ = lock_donation(session, org_id, target, location_id)
+            if donation.listing_kind == "SYNTHETIC":
+                self.require_demo()
             digest = sha256(key.encode("ascii")).digest()
             fingerprint = request_digest(org_id, target)
             saved = saved_key(session, actor_id, CANCEL, digest)

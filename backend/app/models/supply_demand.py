@@ -80,6 +80,11 @@ class Donation(UpdatedRecord, Base):
         code_check("donations", "lifecycle", get_args(Lifecycle)),
         code_check("donations", "category", get_args(FoodCategory)),
         CheckConstraint(
+            "listing_kind IN ('DECLARED', 'SYNTHETIC') "
+            "AND (listing_kind <> 'SYNTHETIC' OR preparation_at IS NULL)",
+            name="ck_donations_listing_kind",
+        ),
+        CheckConstraint(
             "CHAR_LENGTH(TRIM(food_name)) > 0", name="ck_donations_food_name"
         ),
         TABLE_OPTIONS,
@@ -96,6 +101,9 @@ class Donation(UpdatedRecord, Base):
         ForeignKey("locations.id", name="fk_donations_location", ondelete="RESTRICT"),
     )
     food_name: Mapped[str] = mapped_column(String(160))
+    listing_kind: Mapped[str] = mapped_column(
+        String(9, collation=EXACT_COLLATION), server_default=text("'DECLARED'")
+    )
     category: Mapped[str] = mapped_column(String(24, collation=EXACT_COLLATION))
     total_servings: Mapped[int] = mapped_column(INTEGER())
     reserved_servings: Mapped[int] = mapped_column(

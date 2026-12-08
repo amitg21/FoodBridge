@@ -106,7 +106,7 @@ export function rebaseDonationEdit(base: DonationDetail, latest: DonationDetail,
   if (patch?.safety && (base.food_name !== latest.food_name || base.category !== latest.category ||
       !samePreparationTime(base.preparation_at, latest.preparation_at) ||
       compareTimestamps(base.collection_deadline, latest.collection_deadline) !== 0 ||
-      base.safety.donor_attested_at !== latest.safety.donor_attested_at)) {
+      base.safety?.donor_attested_at !== latest.safety?.donor_attested_at)) {
     throw new RangeError('The food details or declaration changed. Review current details and reopen the edit before attesting.');
   }
   return patch;

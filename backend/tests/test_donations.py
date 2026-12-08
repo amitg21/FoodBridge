@@ -9,9 +9,15 @@ from sqlalchemy import inspect
 from sqlalchemy.orm import make_transient_to_detached
 
 from app.core.auth_security import AuthError
+from app.core.config import DemoSettings
 from app.main import app
 from app.models import Donation, FoodSafetyRecord
-from app.schemas.donations import CancelDonation, DonationFilters, DonationPatch
+from app.schemas.donations import (
+    CancelDonation,
+    DonationFilters,
+    DonationPatch,
+    SyntheticDonationCreate,
+)
 from app.schemas.supply_demand import DonationCreate
 from app.services.donations import (
     create_values,
@@ -126,7 +132,7 @@ def test_filter_defaults_and_cancel_contract():
             CancelDonation.model_validate(payload)
 
 
-def test_normal_entry_point_exposes_five_operations():
+def test_normal_entry_point_exposes_legacy_and_showcase_operations():
     paths = {
         path: set(value)
         for path, value in app.openapi()["paths"].items()
@@ -136,6 +142,9 @@ def test_normal_entry_point_exposes_five_operations():
         PATH: {"get", "post"},
         f"{PATH}/{{donation_id}}": {"get", "patch"},
         f"{PATH}/{{donation_id}}/cancel": {"post"},
+        f"{PATH}/synthetic": {"post"},
+        f"{PATH}/discovery": {"get"},
+        f"{PATH}/discovery/{{donation_id}}": {"get"},
     }
 
 
@@ -231,6 +240,24 @@ def test_normalized_digest_ignores_equivalent_array_order_and_utc_offset(creatio
     assert request_digest(org_id, equivalent) == request_digest(org_id, creation)
     assert request_digest(str(uuid4()), equivalent) != request_digest(org_id, creation)
     assert request_digest(org_id, "first") != request_digest(org_id, "second")
+
+
+def test_showcase_requires_explicit_mode_and_five_fields(creation, monkeypatch):
+    monkeypatch.delenv("FOODBRIDGE_DEMO_MODE", raising=False)
+    assert DemoSettings(_env_file=None).demo_mode is False
+    payload = creation.model_dump(exclude={"safety", "preparation_at"})
+    synthetic = SyntheticDonationCreate.model_validate(payload)
+    with pytest.raises(ValidationError):
+        DonationCreate.model_validate(payload)
+    for extra in (
+        {"safety": None},
+        {"preparation_at": None},
+        {"listing_kind": "SYNTHETIC"},
+    ):
+        with pytest.raises(ValidationError):
+            SyntheticDonationCreate.model_validate(payload | extra)
+    org_id = str(uuid4())
+    assert request_digest(org_id, synthetic) != request_digest(org_id, creation)
 
 
 def test_legacy_known_preparation_fingerprint_and_unknown_create_contract(creation):

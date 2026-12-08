@@ -1,18 +1,17 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Alert } from 'react-native';
 
-import { colors, spacing } from '../constants/theme';
 import { canChangeResource } from '../services/supply-demand-access';
 import { categories, lifecycles, urgencies } from '../services/supply-demand-contracts';
 import type { Category, DonationDetail, DonationSummary, FoodRequestDetail, Lifecycle, Urgency } from '../services/supply-demand-contracts';
 import { compareTimestamps } from '../services/supply-demand-time';
 import { displayLocalTime, recoveryTarget, reviewPatch, routeRecordId } from '../services/workflow-screen-policy';
 import type { WorkflowRecord } from '../services/workflow-screen-policy';
-import { DonationForm } from './donation-form';
+import { PostFoodForm } from './post-food-form';
 import { FoodRequestForm } from './food-request-form';
-import { Busy, Button, Card, Choice, Copy, Heading, Message, Screen } from './form';
+import { Busy, Button, Copy, Message, Screen } from './form';
+import { DemoHeading, Dropdown, ListingRow, ShowcaseList } from './showcase';
 import { useWorkflowAccess, useWorkflowDetail, useWorkflowPages } from './use-workflow';
 import type { ScopedView } from './use-workflow';
 import { choices, readable } from './workflow-fields';
@@ -41,26 +40,16 @@ function Timing({ record, now }: { record: Row; now: Date }) {
 }
 
 function RecordCard({ record, now, detail = false }: { record: Row | DonationDetail; now: Date; detail?: boolean }) {
-  return <Card>
-    <Heading>{title(record)}</Heading>
-    <Message>{readable(record.lifecycle)}</Message>
+  return <>
+    <Copy>{readable(record.lifecycle)}</Copy>
     <Timing record={record} now={now} />
     {'food_name' in record ? <>
-      <Copy>{readable(record.category)} · {readable(record.safety.storage_requirement)}</Copy>
+      <Copy>{readable(record.category)}</Copy>
       <Copy>Total {record.total_servings} · Reserved {record.reserved_servings} · Completed {record.completed_servings}</Copy>
       <Copy>Available servings {record.available_servings}</Copy>
       <Copy>Available for pickup until {displayLocalTime(record.collection_deadline)}</Copy>
-      <Copy>{record.preparation_at === null ? 'Preparation time unknown' : `Prepared ${displayLocalTime(record.preparation_at)}`}</Copy>
-      {detail && <>
-        <Heading>Donor declaration</Heading>
-        {'handling_declaration' in record.safety && record.safety.handling_declaration
-          ? <Copy>{record.safety.handling_declaration}</Copy> : null}
-        <Copy>{record.safety.allergens_known ? record.safety.allergen_codes.length
-          ? record.safety.allergen_codes.map(readable).join(', ') : 'No listed allergens declared'
-          : 'Allergens unknown. Ineligible for future matching.'}</Copy>
-        <Copy>Declaration confirmed {displayLocalTime(record.safety.donor_attested_at)}</Copy>
-        <Copy>Donor declarations do not certify food safety or guarantee allergen absence. The serving balance is arithmetic.</Copy>
-      </>}
+      {detail && record.listing_kind === 'SYNTHETIC' && <Copy>Food safety information unavailable.</Copy>}
+      {detail && record.listing_kind === 'DECLARED' && <Copy>Previously declared donation</Copy>}
     </> : <>
       <Copy>{readable(record.urgency)} urgency</Copy>
       <Copy>Capacity {record.capacity_servings} · Reserved {record.reserved_servings} · Completed {record.completed_servings}</Copy>
@@ -76,7 +65,7 @@ function RecordCard({ record, now, detail = false }: { record: Row | DonationDet
       </>}
     </>}
     {detail && <Copy>Updated {displayLocalTime(record.updated_at)}</Copy>}
-  </Card>;
+  </>;
 }
 
 export function SupplyDemandScreen({ workflow, mode }: { workflow: Workflow; mode: Mode }) {
@@ -85,11 +74,13 @@ export function SupplyDemandScreen({ workflow, mode }: { workflow: Workflow; mod
   const params = useLocalSearchParams<{ id?: string }>();
   const id = routeRecordId(params.id);
   const allowed = workflow === 'donations' ? view.access.canReadDonations : view.access.canReadRequests;
-  if (!view.scope || !allowed || ((mode === 'detail' || mode === 'edit') && !id)) return <Screen>
-    <Heading>{workflow === 'donations' ? 'Donations' : 'Food requests'}</Heading>
+  if (!view.scope || !allowed || ((mode === 'detail' || mode === 'edit') && !id)) return <Screen
+    underHeader={workflow === 'donations' && mode !== 'dashboard' && mode !== 'history'}
+    aboveTabs={workflow === 'donations' && (mode === 'dashboard' || mode === 'history')}>
+    <DemoHeading title={workflow === 'donations' ? 'My donations' : 'Food requests'} />
     {!view.lookup.checked ? <Busy label="Checking your organisation." /> :
       <Message tone="error">{view.lookup.error || 'This page is unavailable. Check your organisation on Home.'}</Message>}
-    <Button label="Back to home" secondary onPress={() => router.dismissTo('/home')} />
+    <Button label="Manage organisation" secondary onPress={() => router.replace({ pathname: '/home', params: { manage: '1' } })} />
     {!view.lookup.fresh && <Button label="Refresh organisation" onPress={() => void view.refresh()} />}
   </Screen>;
   const scoped = { ...view, scope: view.scope };
@@ -124,45 +115,36 @@ function RecordList({ view, workflow, history }: { view: ScopedView; workflow: W
   const items = snapshot?.items ?? [];
   const now = new Date();
 
-  return <SafeAreaView style={styles.screen}>
-    <FlatList data={items} keyExtractor={(row) => row.id} contentContainerStyle={styles.list}
-      onRefresh={() => void refresh()} refreshing={snapshot?.status === 'refreshing'}
-      ListHeaderComponent={<View style={styles.section}>
-        <Heading>{workflow === 'donations' ? history ? 'Donation history' : 'Donor dashboard'
-          : history ? 'Request history' : 'Recipient dashboard'}</Heading>
-        <Button label={history ? 'Back to dashboard' : 'Back to home'} secondary
-          onPress={() => router.dismissTo(history ? base : '/home')} />
-        {!history && <Button label="View history" secondary onPress={() => router.push(`${base}/history`)} />}
+  return <ShowcaseList items={items} aboveTabs={workflow === 'donations'}
+    refresh={() => void refresh()} refreshing={snapshot?.status === 'refreshing'}
+    header={<>
+        <DemoHeading title={workflow === 'donations' ? history ? 'Donation history' : 'My donations'
+          : history ? 'Request history' : 'Food requests'} />
         {lookup.error ? <Message tone="error">{lookup.error}</Message> : null}
         <RecordRecovery view={view} workflow={workflow} history={history} completed={(id) => router.push(`${base}/${id}`)} />
-        {canWrite(view, workflow) && !history && <Button label={workflow === 'donations' ? 'New donation' : 'New request'}
+        {canWrite(view, workflow) && !history && <Button label={workflow === 'donations' ? 'Post food' : 'New request'}
           disabled={!fresh || mutationPending(state)} onPress={() => router.push(`${base}/new`)} />}
         {!canWrite(view, workflow) && <Copy>A verified organisation owner can publish and manage {noun}.</Copy>}
-        {history ? <Choice label="Lifecycle" value={lifecycle} onChange={setLifecycle} options={[
+        {history && <Dropdown label="Status" value={lifecycle} onChange={setLifecycle} options={[
           { value: 'ALL', label: 'All lifecycles' }, ...choices(lifecycles),
-        ]} disabled={!lookup.fresh} /> : <Copy>Stored OPEN records. Elapsed windows are indicated separately.</Copy>}
+        ]} disabled={!lookup.fresh} />}
         {workflow === 'donations'
-          ? <Choice label="Food category" value={category} onChange={setCategory} disabled={!lookup.fresh}
+          ? <Dropdown label="Meal type" value={category} onChange={setCategory} disabled={!lookup.fresh}
             options={[{ value: 'ALL', label: 'All categories' }, ...choices(categories)]} />
-          : <Choice label="Urgency" value={urgency} onChange={setUrgency} disabled={!lookup.fresh}
+          : <Dropdown label="Urgency" value={urgency} onChange={setUrgency} disabled={!lookup.fresh}
             options={[{ value: 'ALL', label: 'All urgency levels' }, ...choices(urgencies)]} />}
         {(!snapshot || snapshot.status === 'loading') && !lookup.error && <Busy label={`Loading ${noun}.`} />}
         {items.length > 0 && !fresh && <Message>Previously loaded records are read-only until refreshed.</Message>}
         {snapshot?.error ? <Message tone="error">{snapshot.error.message}</Message> : null}
         {snapshot?.status === 'empty' && <Copy>No {noun} match these filters.</Copy>}
-        {snapshot?.total != null && <Copy>{items.length} of {snapshot.total} records loaded</Copy>}
-      </View>}
-      renderItem={({ item }) => <View style={styles.section}>
-        <RecordCard record={item} now={now} />
-        <Button label="View details" accessibilityLabel={`View details for ${title(item)}`} secondary
-          onPress={() => router.push(`${base}/${item.id}`)} />
-      </View>}
-      ListFooterComponent={<View style={styles.section}>
-        {(snapshot?.nextOffset != null || snapshot?.status === 'loading-more') &&
-          <Button label="Load more" secondary disabled={!fresh} busy={snapshot.status === 'loading-more'} onPress={() => void more()} />}
-        <Button label="Refresh records" secondary onPress={() => void refresh()} />
-      </View>} />
-  </SafeAreaView>;
+      </>}
+      row={(item) => <ListingRow title={title(item)} onPress={() => router.push(`${base}/${item.id}`)}>
+        {'food_name' in item ? `${item.available_servings} servings available · ` : ''}
+        {item.lifecycle === 'OPEN' && compareTimestamps(until(item), now.toISOString()) <= 0 ? 'Pickup window ended' : readable(item.lifecycle)}
+        {'\n'}{displayLocalTime(until(item))}
+      </ListingRow>}
+      footer={snapshot?.nextOffset != null && <Button label="Load more" secondary disabled={!fresh}
+        busy={snapshot.status === 'loading-more'} onPress={() => void more()} />} />;
 }
 
 function RecordScreen({ view, workflow, id, mode }: { view: ScopedView; workflow: Workflow; id: string | null; mode: 'new' | 'detail' | 'edit' }) {
@@ -216,13 +198,15 @@ function RecordScreen({ view, workflow, id, mode }: { view: ScopedView; workflow
   // Keep the draft mounted during a transient read failure. Always disable writes with a stale snapshot.
   const lastCanWrite = workflow === 'donations' ? view.lastAccess.canWriteDonations : view.lastAccess.canWriteRequests;
   const showForm = create ? lastCanWrite : editing && lastCanWrite && !!current && open &&
-    (workflow !== 'donations' || ('safety' in current && current.safety.handling_declaration !== null));
+    (workflow !== 'donations' || ('listing_kind' in current && current.listing_kind === 'SYNTHETIC'));
   const disabled = blocked || (create ? !canCreate : !canEdit);
-  return <Screen>
-    <Heading>{create ? `New ${noun}` : editing ? `Edit ${noun}` : `${readable(noun)} details`}</Heading>
+  return <Screen underHeader={workflow === 'donations'}>
+    <DemoHeading title={create ? workflow === 'donations' ? 'Post food' : 'New request'
+      : editing ? `Edit ${noun}` : current ? title(current) : `${readable(noun)} details`} />
     {lookup.error ? <Message tone="error">{lookup.error}</Message> : null}
     <RecordRecovery view={view} workflow={workflow} completed={(receiptId) => {
       if (mode === 'detail' && id === receiptId) void refresh();
+      else if (editing && workflow === 'donations') router.dismissTo(`${base}/${receiptId}`);
       else router.replace(`${base}/${receiptId}`);
     }} />
     {!create && (!detail || detail.status === 'loading') && !lookup.error && <Busy label={`Loading ${noun}.`} />}
@@ -230,19 +214,20 @@ function RecordScreen({ view, workflow, id, mode }: { view: ScopedView; workflow
     {current && (!lookup.fresh || detail?.readOnly) && <Message>Previously loaded details are read-only until refreshed.</Message>}
     {!editing && current && <RecordCard record={current} now={now} detail />}
     {mode === 'detail' && canEdit && <>
-      <Button label={`Edit ${noun}`} disabled={blocked} onPress={() => router.push(`${base}/${id}/edit`)} />
+      {(!current || !('listing_kind' in current) || current.listing_kind === 'SYNTHETIC') &&
+        <Button label={`Edit ${noun}`} disabled={blocked} onPress={() => router.push(`${base}/${id}/edit`)} />}
       <Button label={`Cancel ${noun}`} disabled={blocked} secondary onPress={confirmCancel} />
     </>}
     {create && !canCreate && <Message>Publishing requires a verified organisation owner.</Message>}
-    {editing && current && !canEdit && <Message>This record is read-only. Refresh to check its current status and your permissions.</Message>}
+    {editing && current && !showForm && <Message>This record is read-only here.</Message>}
     {showForm && (workflow === 'donations'
-      ? <DonationForm view={view} current={current && 'food_name' in current ? current : undefined} disabled={disabled}
-          create={(input) => {
-            if (view.ticket()() && canCreate) void supplyDemand.mutations.submit(supplyDemand.donations.create(scope, input));
+      ? <PostFoodForm view={view} current={current && 'food_name' in current ? current : undefined} disabled={disabled}
+          post={(input) => {
+            if (view.ticket()() && canCreate) void supplyDemand.mutations.submit(supplyDemand.donations.postFood(scope, input));
           }} edit={(patch) => {
             if (id) saveEdit(() => {
-              void supplyDemand.mutations.submit(supplyDemand.donations.patch(scope, id, patch));
-            }, 'preparation_at' in patch || 'collection_deadline' in patch);
+              void supplyDemand.mutations.submit(supplyDemand.donations.editFood(scope, id, patch));
+            }, 'collection_deadline' in patch);
           }} />
       : <FoodRequestForm view={view} current={current && 'recipient_org_id' in current ? current : undefined} disabled={disabled}
           create={(input) => {
@@ -252,9 +237,10 @@ function RecordScreen({ view, workflow, id, mode }: { view: ScopedView; workflow
               void supplyDemand.mutations.submit(supplyDemand.requests.patch(scope, id, patch));
             }, 'availability_start' in patch || 'availability_end' in patch);
           }} />)}
-    <Button label="Refresh access and records" secondary onPress={() => void refresh()} />
-    <Button label={editing ? 'Back to details' : 'Back to dashboard'} secondary
-      onPress={() => router.dismissTo(editing && id ? `${base}/${id}` : base)} />
+    {(lookup.error || detail?.error || detail?.readOnly || blocked) &&
+      <Button label="Refresh" secondary onPress={() => void refresh()} />}
+    {workflow === 'requests' && <Button label={editing ? 'Back to details' : 'Back to dashboard'} secondary
+      onPress={() => router.dismissTo(editing && id ? `${base}/${id}` : base)} />}
   </Screen>;
 }
 
@@ -309,9 +295,3 @@ function useRecordClock(record: Row | null | undefined) {
   }, [record]);
   return now;
 }
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  list: { width: '100%', maxWidth: 548, alignSelf: 'center', padding: spacing.large, gap: spacing.medium },
-  section: { gap: spacing.medium },
-});

@@ -55,7 +55,7 @@ export default function RandomCheck() {
 '@
 New-Item -ItemType File -Path $route -Value $source -ErrorAction Stop | Out-Null
 try {
-    npm exec -- expo start --go --localhost --port 8081
+    npm exec -- expo start --go --localhost --port 8081 --clear
 } finally {
     if (Test-Path -LiteralPath $route) { Remove-Item -LiteralPath $route }
 }
@@ -87,7 +87,7 @@ if ($LASTEXITCODE -ne 0) { throw 'TypeScript failed.' }
 npm run lint
 if ($LASTEXITCODE -ne 0) { throw 'ESLint failed.' }
 $env:EXPO_OFFLINE = '1'
-npm exec -- expo install --check
+npx expo install --check
 if ($LASTEXITCODE -ne 0) { throw 'Expo compatibility check failed.' }
 npm exec -- expo export --platform android --max-workers 1 --output-dir (Join-Path $env:TEMP 'foodbridge-p24b-export')
 if ($LASTEXITCODE -ne 0) { throw 'Android bundle export failed.' }

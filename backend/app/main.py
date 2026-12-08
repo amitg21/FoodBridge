@@ -12,7 +12,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.organisations import router as organisations_router
 from app.api.v1.ready import router as ready_router
 from app.core.auth_security import AuthError
-from app.core.config import AuthSettings, DatabaseSettings
+from app.core.config import AuthSettings, DatabaseSettings, DemoSettings
 from app.core.database import Database
 from app.services.auth import AuthService
 
@@ -27,6 +27,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         database = Database(settings)
 
     app.state.database = database
+    app.state.demo_mode = False
+    if (
+        database is not None
+        and settings.host == "127.0.0.1"
+        and settings.name == "foodbridge_dev"
+    ):
+        try:
+            app.state.demo_mode = DemoSettings().demo_mode
+        except ValidationError, OSError:
+            pass
     try:
         app.state.auth = None
         try:

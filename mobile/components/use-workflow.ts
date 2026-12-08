@@ -83,7 +83,7 @@ export function useWorkflowPages<T extends { id: string }>(
     void controller.load(scope, identity, read);
     return () => controller.pause();
   }, [controller, scope, identity, read, lookup.fresh, lookup.version]);
-  return { snapshot: snapshot.identity === identity ? snapshot : undefined, more: controller.loadMore };
+  return { snapshot: snapshot.identity === identity ? snapshot : undefined, more: controller.loadMore, reload: controller.refresh };
 }
 
 export function useWorkflowDetail<T>(

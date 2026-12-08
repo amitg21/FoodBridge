@@ -7,12 +7,16 @@ from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
 from app.api.v1.organisations import IdempotencyHeader
 from app.schemas.donations import (
     CancelDonation,
+    DiscoveryFilters,
+    DiscoveryListing,
+    DiscoveryPage,
     DonationCancelled,
     DonationCreated,
     DonationDetail,
     DonationFilters,
     DonationPage,
     DonationPatch,
+    SyntheticDonationCreate,
 )
 from app.schemas.supply_demand import DonationCreate
 from app.services.donations import DonationService, invalid_input
@@ -25,8 +29,15 @@ class DonationRoute(AuthRoute):
 router = APIRouter(prefix="/donations", tags=["donations"], route_class=DonationRoute)
 
 
-def get_donations(auth: Authentication) -> DonationService:
-    return DonationService(auth.database)
+def get_donations(auth: Authentication, request: Request) -> DonationService:
+    local_request = request.client is not None and request.client.host in {
+        "127.0.0.1",
+        "::1",
+    }
+    return DonationService(
+        auth.database,
+        demo_mode=local_request and getattr(request.app.state, "demo_mode", False),
+    )
 
 
 def donation_key(request: Request, key: IdempotencyHeader) -> str:
@@ -58,6 +69,34 @@ def list_donations(
     filters: Annotated[DonationFilters, Query()], user: CurrentUser, service: Donations
 ) -> DonationPage:
     return service.list(user.id, filters)
+
+
+@router.post("/synthetic", status_code=201)
+def create_synthetic_donation(
+    body: SyntheticDonationCreate,
+    user: CurrentUser,
+    key: DonationKey,
+    service: Donations,
+    response: Response,
+) -> DonationCreated:
+    receipt, replayed = service.create(user.id, key, body)
+    response.headers["Location"] = f"/api/v1/donations/{receipt.id}"
+    response.headers["Idempotency-Replayed"] = "true" if replayed else "false"
+    return receipt
+
+
+@router.get("/discovery")
+def discover_donations(
+    filters: Annotated[DiscoveryFilters, Query()], user: CurrentUser, service: Donations
+) -> DiscoveryPage:
+    return service.discover(user.id, filters)
+
+
+@router.get("/discovery/{donation_id}")
+def discover_one_donation(
+    donation_id: UUID, user: CurrentUser, service: Donations
+) -> DiscoveryListing:
+    return service.discover_one(user.id, donation_id)
 
 
 @router.get("/{donation_id}")
