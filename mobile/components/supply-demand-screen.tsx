@@ -9,6 +9,7 @@ import { compareTimestamps } from '../services/supply-demand-time';
 import { displayLocalTime, recoveryTarget, reviewPatch, routeRecordId } from '../services/workflow-screen-policy';
 import type { WorkflowRecord } from '../services/workflow-screen-policy';
 import { PostFoodForm } from './post-food-form';
+import { DonationPickups } from './pickups';
 import { FoodRequestForm } from './food-request-form';
 import { Busy, Button, Copy, Message, Screen } from './form';
 import { DemoHeading, Dropdown, ListingRow, ShowcaseList } from './showcase';
@@ -159,22 +160,24 @@ function RecordScreen({ view, workflow, id, mode }: { view: ScopedView; workflow
   const detail = useWorkflowDetail<WorkflowRecord | null>(view, id ?? 'create', record);
   const current = detail?.data;
   const now = useRecordClock(current);
-  const canEdit = !!current && canChangeResource(view.access, scope.organisationId, current, detail?.readOnly === false && lookup.fresh, now);
+  const hasHistory = !!current && 'has_reservation_history' in current && current.has_reservation_history === true;
+  const canCancel = !!current && canChangeResource(view.access, scope.organisationId, current, detail?.readOnly === false && lookup.fresh, now);
+  const canEdit = canCancel && !hasHistory;
   const blocked = mutationPending(state);
   const canCreate = canWrite(view, workflow);
 
-  function guardEdit() {
+  function guardChange() {
     return !!current && view.ticket()() && !mutationPending(supplyDemand.mutations.state(workflow)) &&
       canChangeResource(view.access, scope.organisationId, current, detail?.readOnly === false && lookup.fresh);
   }
 
   function confirmCancel() {
-    if (!id || !guardEdit()) return;
+    if (!id || !guardChange()) return;
     const stillHere = view.ticket();
     Alert.alert(`Cancel this ${noun}?`, 'Cancellation keeps the record in history.', [
       { text: `Keep ${noun}`, style: 'cancel' },
       { text: `Cancel ${noun}`, style: 'destructive', onPress: () => {
-        if (!stillHere() || !guardEdit()) return;
+        if (!stillHere() || !guardChange()) return;
         if (workflow === 'donations') void supplyDemand.mutations.submit(supplyDemand.donations.cancel(scope, id));
         else void supplyDemand.mutations.submit(supplyDemand.requests.cancel(scope, id));
       } },
@@ -182,9 +185,9 @@ function RecordScreen({ view, workflow, id, mode }: { view: ScopedView; workflow
   }
 
   function saveEdit(send: () => void, changesTime: boolean) {
-    if (!guardEdit()) return;
+    if (hasHistory || !guardChange()) return;
     const stillHere = view.ticket();
-    const commit = () => { if (stillHere() && guardEdit()) send(); };
+    const commit = () => { if (stillHere() && guardChange()) send(); };
     if (!changesTime) { commit(); return; }
     Alert.alert('Save the updated times?', 'Confirm the new dates and times shown on the form.', [
       { text: 'Keep editing', style: 'cancel' },
@@ -197,7 +200,7 @@ function RecordScreen({ view, workflow, id, mode }: { view: ScopedView; workflow
   const open = !!current && current.lifecycle === 'OPEN';
   // Keep the draft mounted during a transient read failure. Always disable writes with a stale snapshot.
   const lastCanWrite = workflow === 'donations' ? view.lastAccess.canWriteDonations : view.lastAccess.canWriteRequests;
-  const showForm = create ? lastCanWrite : editing && lastCanWrite && !!current && open &&
+  const showForm = create ? lastCanWrite : editing && lastCanWrite && !!current && open && !hasHistory &&
     (workflow !== 'donations' || ('listing_kind' in current && current.listing_kind === 'SYNTHETIC'));
   const disabled = blocked || (create ? !canCreate : !canEdit);
   return <Screen underHeader={workflow === 'donations'}>
@@ -213,10 +216,12 @@ function RecordScreen({ view, workflow, id, mode }: { view: ScopedView; workflow
     {!create && detail?.error ? <Message tone="error">{detail.error.message}</Message> : null}
     {current && (!lookup.fresh || detail?.readOnly) && <Message>Previously loaded details are read-only until refreshed.</Message>}
     {!editing && current && <RecordCard record={current} now={now} detail />}
-    {mode === 'detail' && canEdit && <>
-      {(!current || !('listing_kind' in current) || current.listing_kind === 'SYNTHETIC') &&
-        <Button label={`Edit ${noun}`} disabled={blocked} onPress={() => router.push(`${base}/${id}/edit`)} />}
-      <Button label={`Cancel ${noun}`} disabled={blocked} secondary onPress={confirmCancel} />
+    {mode === 'detail' && canEdit && current && (!('listing_kind' in current) || current.listing_kind === 'SYNTHETIC') &&
+      <Button label={`Edit ${noun}`} disabled={blocked} onPress={() => router.push(`${base}/${id}/edit`)} />}
+    {mode === 'detail' && canCancel && <Button label={`Cancel ${noun}`} disabled={blocked} secondary onPress={confirmCancel} />}
+    {mode === 'detail' && id && current && 'listing_kind' in current && current.listing_kind === 'SYNTHETIC' && <>
+      {hasHistory && <Copy>Donation details are locked after the first reservation.</Copy>}
+      <DonationPickups view={view} donationId={id} />
     </>}
     {create && !canCreate && <Message>Publishing requires a verified organisation owner.</Message>}
     {editing && current && !showForm && <Message>This record is read-only here.</Message>}

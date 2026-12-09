@@ -64,7 +64,8 @@ export function createSupplyDemandTransport(url: string | undefined, options: Tr
     method?: 'POST' | 'PATCH', body?: string, key?: string, beforeDispatch?: () => void,
   ) {
     const resource = path.split('?')[0].split('/')[1];
-    const workflow = resource === 'donations' || resource === 'requests' || resource === 'locations' ? resource : undefined;
+    const workflow = resource === 'donations' || resource === 'requests' || resource === 'locations' ||
+      resource === 'reservations' ? resource : undefined;
     if (!workflow) return invalidContract();
     return session.authorized(scope, (token) => {
       beforeDispatch?.();

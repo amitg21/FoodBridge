@@ -8,6 +8,7 @@ from app.models.identity import (
     RefreshSession,
     User,
 )
+from app.models.reservation import Reservation
 from app.models.supply_demand import Donation, FoodRequest, FoodSafetyRecord
 
 __all__ = [
@@ -21,5 +22,6 @@ __all__ = [
     "Organisation",
     "OrganisationMember",
     "RefreshSession",
+    "Reservation",
     "User",
 ]

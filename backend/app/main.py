@@ -11,6 +11,7 @@ from app.api.v1.food_requests import router as food_requests_router
 from app.api.v1.health import router as health_router
 from app.api.v1.organisations import router as organisations_router
 from app.api.v1.ready import router as ready_router
+from app.api.v1.reservations import router as reservations_router
 from app.core.auth_security import AuthError
 from app.core.config import AuthSettings, DatabaseSettings, DemoSettings
 from app.core.database import Database
@@ -60,3 +61,4 @@ app.include_router(auth_router, prefix="/api/v1")
 app.include_router(organisations_router, prefix="/api/v1")
 app.include_router(donations_router, prefix="/api/v1")
 app.include_router(food_requests_router, prefix="/api/v1")
+app.include_router(reservations_router, prefix="/api/v1")

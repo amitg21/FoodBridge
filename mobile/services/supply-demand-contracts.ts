@@ -63,6 +63,7 @@ export type DonationSummary = DonationFields & TrackedResource & {
 };
 export type DonationDetail = Omit<DonationSummary, 'safety'> & {
   safety: (DeclarationSummary & { handling_declaration: string | null }) | null;
+  has_reservation_history?: boolean;
 };
 export type FoodRequestCreate = {
   location_id: string;
@@ -268,9 +269,12 @@ export function donationSummary(value: unknown): DonationSummary {
 
 export function donationDetail(value: unknown): DonationDetail {
   const result = donationSummary(value);
-  if (!result.safety) return { ...result, safety: null };
-  const { handling_declaration: text } = object(object(value).safety);
-  return { ...result, safety: { ...result.safety, handling_declaration: text === null ? null : contractText(text, 500) } };
+  const source = object(value);
+  const history = source.has_reservation_history === undefined ? {} :
+    { has_reservation_history: bool(source.has_reservation_history) };
+  if (!result.safety) return { ...result, ...history, safety: null };
+  const { handling_declaration: text } = object(source.safety);
+  return { ...result, ...history, safety: { ...result.safety, handling_declaration: text === null ? null : contractText(text, 500) } };
 }
 
 export function foodRequestDetail(value: unknown): FoodRequestDetail {

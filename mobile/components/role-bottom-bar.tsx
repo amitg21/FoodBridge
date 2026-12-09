@@ -7,6 +7,7 @@ const tabs = {
   'donations/index': 'Donations',
   'donations/history': 'History',
   'browse/index': 'Browse',
+  'pickups/index': 'Pickups',
   profile: 'Profile',
 } as const;
 
@@ -65,6 +66,10 @@ function TabIcon({ label, color }: { label: TabLabel; color: string }) {
       <View style={[styles.searchGlass, outline]} />
       <View style={[styles.searchHandle, line]} />
     </>}
+    {label === 'Pickups' && <>
+      <View style={[styles.pickupBox, outline]} />
+      <View style={[styles.pickupFold, line]} />
+    </>}
     {label === 'Profile' && <>
       <View style={[styles.personHead, outline]} />
       <View style={[styles.personBody, outline]} />
@@ -90,6 +95,8 @@ const styles = StyleSheet.create({
   clockFoot: { position: 'absolute', top: 9, left: 9, width: 5, height: 2, borderRadius: 1 },
   searchGlass: { position: 'absolute', top: 1, left: 1, width: 14, height: 14, borderRadius: 7 },
   searchHandle: { position: 'absolute', top: 14, left: 12, width: 8, height: 2, borderRadius: 1, transform: [{ rotate: '45deg' }] },
+  pickupBox: { position: 'absolute', top: 3, left: 2, width: 16, height: 14, borderRadius: 2 },
+  pickupFold: { position: 'absolute', top: 4, left: 9, width: 2, height: 6, borderRadius: 1 },
   personHead: { position: 'absolute', top: 1, left: 6, width: 8, height: 8, borderRadius: 4 },
   personBody: { position: 'absolute', top: 11, left: 2, width: 16, height: 8, borderRadius: 4 },
 });

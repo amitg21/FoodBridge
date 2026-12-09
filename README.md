@@ -1,7 +1,7 @@
 # FoodBridge
 An Android portfolio showcase for sharing fictional surplus food through direct pickup.
 
-**Checkpoint 1 accepted on 2026-12-08.** Verified donor owners can post and manage five-field synthetic listings. Verified recipients can browse and filter available food without setting up a location or creating a request. The accepted baseline includes 653 backend tests, 91 mobile tests and full physical acceptance on Android 13 with Expo Go 58.0.5. Both MySQL schemas reached revision `0007`. The development upgrade preserved 205 rows across 10 application tables. Direct reservations and secure handover follow in later checkpoints. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Acceptance and Android walkthrough](docs/SHOWCASE_CHECKPOINT_1.md)
+**Checkpoint 2 accepted on 2026-12-09.** Verified donors post fictional food. Verified recipients browse listings and reserve, cancel and manage their own pickups. All 25 physical Android checks passed alongside 666 backend and 116 mobile tests. Both MySQL schemas reached `0008` and the development upgrade preserved 244 rows across ten application tables. Secure OTP handover belongs to Checkpoint 3. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Acceptance and Android walkthrough](docs/SHOWCASE_CHECKPOINT_2.md)
 
 ## Run the mobile app on Windows
 
@@ -241,7 +241,7 @@ The backend lists location IDs and labels for the signed-in member's own organis
 
 ### P2.4c and P2.4d mobile workflows
 
-These request-driven workflows established role-scoped screens, owned location selection and mutation recovery. P2.4e physical acceptance was superseded before completion. The current donor tabs are Donations, History and Profile. Recipient tabs are Browse and Profile. Recipient request management is outside the active mobile experience. [Historical P2.4 runbook](docs/P2_4_MOBILE_ACCEPTANCE.md) · [Current Android runbook](docs/SHOWCASE_CHECKPOINT_1.md)
+These request-driven workflows established role-scoped screens, owned location selection and mutation recovery. P2.4e physical acceptance was superseded before completion. The active donor tabs are Donations, History and Profile. Recipient tabs are Browse, Pickups and Profile. Recipient request management is outside the active mobile experience. [Historical P2.4 runbook](docs/P2_4_MOBILE_ACCEPTANCE.md) · [Current Android runbook](docs/SHOWCASE_CHECKPOINT_2.md#physical-android-13-acceptance)
 
 ### Verification version migration 0004
 
@@ -415,7 +415,7 @@ try {
 }
 ```
 
-For that historical P1.3 upgrade from P1.2, expect `0002` before the upgrade and `0003` afterward. The current showcase development baseline is `0007`. Use the [migration recovery notes](docs/DATABASE.md#recovering-from-a-partially-applied-migration) if SQL execution fails. Development is forward-only.
+For that historical P1.3 upgrade from P1.2, expect `0002` before the upgrade and `0003` afterward. The accepted showcase development baseline is `0008`. [Checkpoint 2 migration and acceptance record](docs/SHOWCASE_CHECKPOINT_2.md#accepted-development-migration)
 
 Restart Uvicorn after editing `.env`. With valid auth settings and MySQL reachable, both commands return HTTP 200 and `{"status":"ok"}`. When MySQL or authentication configuration is unavailable, `/ready` returns a generic 503 and `/health` still returns 200.
 

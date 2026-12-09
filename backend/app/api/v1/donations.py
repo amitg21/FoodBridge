@@ -29,14 +29,18 @@ class DonationRoute(AuthRoute):
 router = APIRouter(prefix="/donations", tags=["donations"], route_class=DonationRoute)
 
 
-def get_donations(auth: Authentication, request: Request) -> DonationService:
+def local_demo(request: Request) -> bool:
     local_request = request.client is not None and request.client.host in {
         "127.0.0.1",
         "::1",
     }
+    return local_request and getattr(request.app.state, "demo_mode", False)
+
+
+def get_donations(auth: Authentication, request: Request) -> DonationService:
     return DonationService(
         auth.database,
-        demo_mode=local_request and getattr(request.app.state, "demo_mode", False),
+        demo_mode=local_demo(request),
     )
 
 

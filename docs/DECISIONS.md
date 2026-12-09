@@ -2,9 +2,19 @@
 
 ## Active decision - direct pickup showcase, 2026-12-07
 
-The approved four-checkpoint direct-pickup roadmap replaces the request-driven mobile plan. The previous P2.4e was superseded before completion. Historical acceptance evidence, declared donations, request rows and their compatibility APIs are retained. Checkpoint 1 uses a distinct synthetic publication endpoint to keep existing validation and fingerprints intact. Synthetic listings store no preparation value or declaration. The backend enables synthetic posting and recipient discovery only by explicit local demo configuration. Pickups and reservation controls belong to Checkpoint 2. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+The approved four-checkpoint direct-pickup roadmap replaces the request-driven mobile plan. The previous P2.4e was superseded before completion. Historical acceptance evidence, declared donations, request rows and their compatibility APIs are retained. Checkpoint 1 uses a distinct synthetic publication endpoint to keep existing validation and fingerprints intact. Synthetic listings store no preparation value or declaration. The backend enables synthetic posting, recipient discovery and direct reservations only by explicit local demo configuration. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
 
 Checkpoint 1 was accepted on 2026-12-08 after physical checks on Android 13 with Expo Go 58.0.5. The compact bottom bar tracks chronological navigation within each role, and organisation details refresh verification when opened. The development upgrade to `0007` preserved 205 rows across 10 application tables. Backup restoration is untested, the earlier Back failure cause is unconfirmed and dependency updates remain deferred. [Acceptance record](SHOWCASE_CHECKPOINT_1.md)
+
+## Checkpoint 2 reservation decisions, accepted 2026-12-09
+
+At the first successful direct reservation, freeze the five synthetic donation fields and capture the agreed pickup label and address. Later reservations reuse that snapshot. The donor's saved location can continue serving other listings. Declared listings retain their existing edit policy.
+
+A verified recipient owner can cancel an active reservation, including when the donor has lost verification. A recipient organisation that loses verification loses write access and precise pickup details. Donor ownership permits listing cancellation under the existing lifecycle and counter guards. Expiry releases servings independently of either organisation's verification, using deadline-based reads and bounded cleanup on pickup list requests. [Direct reservation contract](API.md#checkpoint-2-direct-reservations)
+
+Treat reservation creation and release as transactional changes to the donation balance. Stable lock ordering protects concurrent reservations and a generated active slot enforces one active reservation for each donation and recipient organisation. Audit events and applicable idempotency receipts commit with the transition. The API exposes the immutable pickup snapshot only in an authorised active detail response. The app clears it on scope change or stale access. [Database contract](DATABASE.md#checkpoint-2-direct-reservation-transactions)
+
+Revision `0008` preserved all 244 original application rows. Checkpoint 2 is frozen after the consolidated regressions and 25 physical Android checks. Backup restoration is untested and dependency updates remain deferred. [Acceptance record](SHOWCASE_CHECKPOINT_2.md)
 
 ## Decision history
 

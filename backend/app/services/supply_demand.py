@@ -74,6 +74,8 @@ def remember(
     fingerprint: bytes,
     event: AuditLog,
     now: datetime,
+    *,
+    retain_until: datetime | None = None,
 ) -> None:
     session.flush()
     if saved is None:
@@ -83,4 +85,4 @@ def remember(
         session.add(saved)
     saved.request_digest = fingerprint
     saved.safe_result_reference = event.id
-    saved.expires_at = now + REPLAY_WINDOW
+    saved.expires_at = max(now + REPLAY_WINDOW, retain_until or now)

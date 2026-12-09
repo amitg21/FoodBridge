@@ -2,7 +2,25 @@
 
 Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access tokens on protected endpoints. All request and response models are typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope lists to the authorized user, organization or assigned resource as applicable. P1.2 covers health, readiness and authentication. P1.3 covers the organisation and onboarding location routes.
 
-The active showcase uses authentication, organisation verification, owned locations, synthetic donation management and scoped recipient discovery. Declared donations and recipient requests retain their APIs for compatibility. Planned request-driven endpoint contracts belong to the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+The active showcase uses authentication, organisation verification, owned locations, synthetic donation management, scoped recipient discovery and direct reservations. Declared donations and recipient requests retain their APIs for compatibility. Planned request-driven endpoint contracts belong to the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+
+## Checkpoint 2 direct reservations
+
+Reservation routes require loopback demo mode. All reads return `Cache-Control: no-store`. List reads use the standard `items`, `limit`, `offset`, and `total` envelope, with `view=active` by default or `view=history`. Both views sort by creation time and ID, newest first. History includes cancelled and expired reservations. The server treats `expires_at` as an exclusive deadline, so an elapsed active row appears as `EXPIRED` immediately, including before the bounded sweep releases its stored servings.
+
+| Method and path | Behaviour |
+| --- | --- |
+| `POST /reservations` | Verified recipient owner reserves `{ "donation_id": "<uuid>", "servings": 3 }` against an eligible synthetic donation from a verified donor. Requires `Idempotency-Key`. Returns `201`, `Location: /api/v1/reservations/{id}`, and a receipt with `id`, `lifecycle: ACTIVE`, and `created_at`. |
+| `GET /reservations` | Recipient owners and members list their own organisation's pickups. Each row includes the listing ID and meal name, donor display name, serving quantity, status, creation time, pickup deadline and end time. |
+| `GET /reservations/{id}` | Same recipient scope. Returns `pickup` with the frozen label and fictional address only while the reservation is active, the deadline is in the future, the donation is open and both organisations are verified. Otherwise `pickup` is null. |
+| `POST /reservations/{id}/cancel` | Verified recipient owner cancels an active, unelapsed pickup with `{}` and `Idempotency-Key`. A donor suspension leaves cancellation available to a verified recipient. Returns `200` with `id`, `lifecycle: CANCELLED`, and `cancelled_at`. |
+| `GET /donations/{id}/reservations` | Donor owners and members list reservations only for their own synthetic donation. The organisation display name is the recipient's. |
+
+Pickup and donation reservation lists carry no precise pickup fields, including active list rows. Browse detail may return `has_active_reservation: true` for the caller's organisation. Donor donation detail may return `has_reservation_history: true` after the first booking. Each flag is omitted when false. All synthetic donation editing freezes after that first booking. A verified donor owner can still cancel an open, unelapsed donation with zero reserved and completed servings. Declared donations retain their existing rules.
+
+`401` applies to invalid authentication, `403` to forbidden roles and membership actions, and `404` to inaccessible resources. `409 RESERVATION_STATE_CONFLICT` covers stale lifecycle, deadline or location, `ACTIVE_RESERVATION_CONFLICT` covers an existing active hold, and `RESERVATION_QUANTITY_CONFLICT` covers insufficient quantities. A recipient organisation that loses verification can still read its scoped history and pickup status. Its reservation mutations return `409 ORGANISATION_STATE_CONFLICT`. Expiry ignores verification status.
+
+Reserve and cancel return `Idempotency-Replayed` on successful keyed responses. The same authorised actor, operation, key and payload receives the original receipt during the replay period. Creation receipts remain eligible through the pickup deadline plus 24 hours, subject to the maximum stored timestamp. Cancellation uses the standard 24-hour replay window. Altered payloads return `409 IDEMPOTENCY_CONFLICT`. The original creation receipt can replay after cancellation or expiry, so use current pickup detail for lifecycle and access. Receipts contain no private pickup details. [Accepted Checkpoint 2 evidence](SHOWCASE_CHECKPOINT_2.md)
 
 ## Error and retry conventions
 ```json

@@ -36,6 +36,9 @@ export function useWorkflowAccess() {
   useEffect(() => manager.subscribeInvalidation(() => {
     setLookup((old) => ({ ...old, fresh: false }));
   }), [manager]);
+  useEffect(() => manager.subscribeAccessChange(() => {
+    setLookup((old) => ({ ...old, fresh: false }));
+  }), [manager]);
 
   useFocusEffect(useCallback(() => {
     focused.current = true;
@@ -87,7 +90,7 @@ export function useWorkflowPages<T extends { id: string }>(
 }
 
 export function useWorkflowDetail<T>(
-  view: ScopedView, identity: string, read: () => Promise<T>,
+  view: ScopedView, identity: string, read: () => Promise<T>, retain = true,
 ) {
   const { scope, lookup, supplyDemand } = view;
   const [controller] = useState(() => createScopedQuery<T | null>(supplyDemand.scope, null, false));
@@ -95,8 +98,11 @@ export function useWorkflowDetail<T>(
   useEffect(() => controller.connect(), [controller]);
   useEffect(() => {
     if (!lookup.fresh) return;
-    void controller.load(scope, identity, read);
-    return () => controller.pause();
-  }, [controller, scope, identity, read, lookup.fresh, lookup.version]);
+    void controller.load(scope, identity, read, retain);
+    return () => retain ? controller.pause() : controller.clear();
+  }, [controller, scope, identity, read, lookup.fresh, lookup.version, retain]);
+  useEffect(() => {
+    if (!retain) return supplyDemand.scope.subscribeAccessChange(controller.clear);
+  }, [controller, retain, supplyDemand]);
   return snapshot;
 }

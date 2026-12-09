@@ -424,7 +424,7 @@ def migration_config(*arguments: str) -> Config:
 
 def test_offline_upgrade_renders_only_supply_demand_tables():
     config = migration_config()
-    assert ScriptDirectory.from_config(config).get_current_head() == "0007"
+    assert ScriptDirectory.from_config(config).get_current_head() == "0008"
     command.upgrade(config, "0004:0005", sql=True)
     ddl = config.output_buffer.getvalue()
     assert ddl.count("CREATE TABLE") == 3
@@ -444,10 +444,10 @@ def test_offline_upgrade_renders_only_supply_demand_tables():
     flattened = sub(r"\s+", "", ddl)
     for model in (Donation, FoodSafetyRecord, FoodRequest):
         for check in model.__table__.constraints:
-            if (
-                isinstance(check, CheckConstraint)
-                and check.name != "ck_donations_listing_kind"
-            ):
+            if isinstance(check, CheckConstraint) and check.name not in {
+                "ck_donations_listing_kind",
+                "ck_donations_pickup_snapshot",
+            }:
                 expected = f"CONSTRAINT {check.name} CHECK ({check.sqltext})"
                 assert sub(r"\s+", "", expected) in flattened
 
@@ -490,3 +490,19 @@ def test_revision_0006_refuses_offline_downgrade(arguments):
     with pytest.raises(SystemExit, match="requires online"):
         command.downgrade(config, "0006:0005", sql=True)
     assert "ALTER TABLE" not in config.output_buffer.getvalue()
+
+
+def test_revision_0008_renders_additive_reservation_schema():
+    config = migration_config("target=test")
+    command.upgrade(config, "0007:0008", sql=True)
+    ddl = config.output_buffer.getvalue()
+    assert ddl.count("CREATE TABLE") == 1 and "CREATE TABLE reservations" in ddl
+    assert "ADD COLUMN pickup_snapshot JSON NULL" in ddl
+    assert "ck_donations_pickup_snapshot" in ddl
+    assert "UNIQUE (donation_id, recipient_org_id, active_slot)" in ddl
+    assert "KEY ix_reservations_expiry (status, expires_at, id)" in ddl
+    assert "DROP" not in ddl and "UPDATE donations" not in ddl
+    with pytest.raises(SystemExit, match="requires online"):
+        command.downgrade(
+            migration_config("target=test", "disposable=yes"), "0008:0007", sql=True
+        )

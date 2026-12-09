@@ -24,6 +24,7 @@ export function createOrganisationScope(
   let fresh = false;
   let identity: string | undefined;
   const listeners = new Set<() => void>();
+  const accessListeners = new Set<() => void>();
 
   function invalidate() {
     epoch += 1;
@@ -64,6 +65,10 @@ export function createOrganisationScope(
       listeners.add(notify);
       return () => { listeners.delete(notify); };
     },
+    subscribeAccessChange(notify: () => void) {
+      accessListeners.add(notify);
+      return () => { accessListeners.delete(notify); };
+    },
     async refresh() {
       const serial = ++request;
       fresh = false;
@@ -72,6 +77,9 @@ export function createOrganisationScope(
       const state = session.getSnapshot();
       const accepted = state.status === 'signed-in' && isOrganisationRole(state.account.role) &&
         value?.organisation.type === state.account.role ? value : null;
+      const accessChanged = scope?.organisationId === accepted?.organisation.id && membership && accepted &&
+        (membership.membership_role !== accepted.membership_role ||
+          membership.organisation.verification_status !== accepted.organisation.verification_status);
       if (scope && scope.organisationId !== accepted?.organisation.id) invalidate();
       if (!scope && accepted && state.status === 'signed-in') {
         scope = Object.freeze({
@@ -80,12 +88,13 @@ export function createOrganisationScope(
       }
       membership = accepted;
       fresh = true;
+      if (accessChanged) for (const notify of accessListeners) notify();
       return { scope, membership };
     },
     isCurrent: (expected: OrganisationScope) => scope === expected,
     async authorized<T>(
       expected: OrganisationScope, action: (token: string) => Promise<T>,
-      write?: 'donations' | 'requests' | 'locations',
+      write?: 'donations' | 'requests' | 'locations' | 'reservations',
     ) {
       assertScope(expected);
       const value = await session.authorized((token) => {
@@ -95,6 +104,7 @@ export function createOrganisationScope(
           const access = supplyDemandAccess(state.status === 'signed-in' ? state.account : null, membership, fresh);
           const permitted = {
             donations: access.canWriteDonations, requests: access.canWriteRequests, locations: access.canCreateLocation,
+            reservations: access.canWriteRequests,
           };
           if (!permitted[write]) throw new ApiError('http', 'Refresh organisation access.', 403, 'FORBIDDEN');
         }

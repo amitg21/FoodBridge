@@ -5,10 +5,11 @@ import { ApiError, createApiClient } from '../services/api.ts';
 import { createDonationsApi } from '../services/donations-api.ts';
 import { createFoodRequestsApi } from '../services/food-requests-api.ts';
 import { createLocationsApi } from '../services/locations-api.ts';
+import { createReservationsApi } from '../services/reservations-api.ts';
 import { createMutationController } from '../services/mutation-controller.ts';
 import { createSupplyDemandTransport } from '../services/supply-demand-api.ts';
 import { supplyDemandError } from '../services/supply-demand-errors.ts';
-import { donation, donationInput, foodRequest, id, org, other, prepared, requestInput, scope, site } from './supply-demand-fixtures.mjs';
+import { donation, donationInput, end, foodRequest, id, org, other, prepared, requestInput, scope, site } from './supply-demand-fixtures.mjs';
 
 const key = 'synthetic-key';
 const malformed = { name: 'ApiError', kind: 'invalid-response' };
@@ -48,8 +49,32 @@ function fixture() {
     donations: createDonationsApi(transport),
     requests: createFoodRequestsApi(transport),
     locations: createLocationsApi(transport),
+    reservations: createReservationsApi(transport),
   };
 }
+
+test('pickup clients submit keyed mutations and only decode precise details from an active detail', async () => {
+  const f = fixture();
+  const row = { id, donation_id: other, food_name: 'Fictional lunch', organisation_name: 'Synthetic organisation',
+    servings: 3, status: 'ACTIVE', expires_at: end, created_at: prepared, ended_at: null };
+  const pickup = { label: 'Fictional library', address: 'Fictional entrance' };
+  f.respond({ id, lifecycle: 'ACTIVE', created_at: prepared, pickup }, 201, createHeaders('reservations'));
+  const { receipt, replayed } = await execute(f.reservations.reserve(scope, other, 3));
+  assert.deepEqual(receipt, { id, lifecycle: 'ACTIVE', created_at: prepared });
+  assert.equal(replayed, false);
+  assert.equal(f.calls[0].headers.get('Idempotency-Key'), key);
+  assert.deepEqual(JSON.parse(f.calls[0].body), { donation_id: other, servings: 3 });
+  f.respond(page([{ ...row, pickup }]));
+  assert.deepEqual((await f.reservations.list(scope, 'active', {}, other)).items, [row]);
+  f.respond(page([{ ...row, pickup }]));
+  await assert.rejects(f.reservations.list(scope, 'active', {}, id), malformed);
+  f.respond({ ...row, pickup });
+  assert.deepEqual((await f.reservations.detail(scope, id)).pickup, pickup);
+  f.respond({ ...row, status: 'EXPIRED', ended_at: end, pickup });
+  await assert.rejects(f.reservations.detail(scope, id), malformed);
+  f.respond({ id, lifecycle: 'CANCELLED', cancelled_at: prepared }, 200, { 'Idempotency-Replayed': 'true' });
+  assert.equal((await execute(f.reservations.cancel(scope, id))).replayed, true);
+});
 
 test('showcase posts exactly five fields and discovers only the safe listing projection', async () => {
   const f = fixture();

@@ -18,6 +18,7 @@ from app.models import (
     Location,
     Organisation,
     OrganisationMember,
+    Reservation,
 )
 from app.schemas.donations import (
     DeclarationDetail,
@@ -179,7 +180,11 @@ def lock_donation(
     return donation, declaration
 
 
-def donation_fields(donation: Donation, now: datetime) -> dict:
+def donation_fields(
+    donation: Donation, now: datetime, *, tracked_pickup: bool = False
+) -> dict:
+    elapsed = donation.collection_deadline <= now
+    reserved = 0 if tracked_pickup and elapsed else donation.reserved_servings
     return {
         "id": donation.id,
         "donor_org_id": donation.donor_org_id,
@@ -189,16 +194,16 @@ def donation_fields(donation: Donation, now: datetime) -> dict:
         "category": donation.category,
         "lifecycle": donation.lifecycle,
         "total_servings": donation.total_servings,
-        "reserved_servings": donation.reserved_servings,
+        "reserved_servings": reserved,
         "completed_servings": donation.completed_servings,
         "available_servings": donation.total_servings
-        - donation.reserved_servings
+        - reserved
         - donation.completed_servings,
         "preparation_at": as_utc(donation.preparation_at)
         if donation.preparation_at is not None
         else None,
         "collection_deadline": as_utc(donation.collection_deadline),
-        "deadline_elapsed": donation.collection_deadline <= now,
+        "deadline_elapsed": elapsed,
         "created_at": as_utc(donation.created_at),
         "updated_at": as_utc(donation.updated_at),
     }
@@ -233,10 +238,12 @@ def detail(
     now: datetime,
     *,
     reveal_declaration: bool,
+    tracked_pickup: bool = False,
 ) -> DonationDetail:
     require_declaration_consistency(donation, declaration)
     return DonationDetail(
-        **donation_fields(donation, now),
+        **donation_fields(donation, now, tracked_pickup=tracked_pickup),
+        has_reservation_history=tracked_pickup,
         safety=DeclarationDetail(
             **declaration_fields(declaration),
             handling_declaration=declaration.handling_declaration
@@ -389,7 +396,9 @@ class DonationService:
         if not self.demo_mode:
             raise not_found()
 
-    def discovery_query(self, session: Session, actor_id: str):
+    def discovery_query(
+        self, session: Session, actor_id: str, *, include_reservation: bool = False
+    ):
         self.require_demo()
         actor = active_actor(session, actor_id)
         membership = membership_for(session, actor_id)
@@ -407,7 +416,8 @@ class DonationService:
             - Donation.reserved_servings
             - Donation.completed_servings
         )
-        return (
+        now = self._now()
+        query = (
             select(
                 Donation.id,
                 Donation.food_name,
@@ -425,7 +435,7 @@ class DonationService:
             .where(
                 Donation.listing_kind == "SYNTHETIC",
                 Donation.lifecycle == "OPEN",
-                Donation.collection_deadline > self._now(),
+                Donation.collection_deadline > now,
                 available > 0,
                 Donation.preparation_at.is_(None),
                 ~Donation.safety_record.has(),
@@ -433,6 +443,19 @@ class DonationService:
                 Organisation.verification_status == "VERIFIED",
             )
         )
+        if include_reservation:
+            query = query.add_columns(
+                select(Reservation.id)
+                .where(
+                    Reservation.donation_id == Donation.id,
+                    Reservation.recipient_org_id == organisation.id,
+                    Reservation.active_slot == 1,
+                    Reservation.expires_at > now,
+                )
+                .exists()
+                .label("has_active_reservation")
+            )
+        return query
 
     @staticmethod
     def discovery_listing(row) -> DiscoveryListing:
@@ -463,9 +486,9 @@ class DonationService:
         with self.database.sessions() as session:
             row = (
                 session.execute(
-                    self.discovery_query(session, actor_id).where(
-                        Donation.id == str(donation_id)
-                    )
+                    self.discovery_query(
+                        session, actor_id, include_reservation=True
+                    ).where(Donation.id == str(donation_id))
                 )
                 .mappings()
                 .one_or_none()
@@ -492,8 +515,8 @@ class DonationService:
             total = session.scalar(
                 select(func.count()).select_from(Donation).where(*scope)
             )
-            rows = session.scalars(
-                select(Donation)
+            rows = session.execute(
+                select(Donation, Donation.pickup_snapshot.is_not(None))
                 .options(
                     joinedload(Donation.safety_record).defer(
                         FoodSafetyRecord.handling_declaration
@@ -506,12 +529,12 @@ class DonationService:
             ).all()
             now = self._now()
             items = []
-            for donation in rows:
+            for donation, tracked_pickup in rows:
                 declaration = donation.safety_record
                 require_declaration_consistency(donation, declaration)
                 items.append(
                     DonationSummary(
-                        **donation_fields(donation, now),
+                        **donation_fields(donation, now, tracked_pickup=tracked_pickup),
                         safety=DeclarationSummary(**declaration_fields(declaration))
                         if declaration is not None
                         else None,
@@ -523,19 +546,23 @@ class DonationService:
         with self.database.sessions() as session:
             administrator, org_id = read_scope(session, actor_id)
             declaration = joinedload(Donation.safety_record)
-            query = select(Donation).where(Donation.id == str(donation_id))
+            query = select(Donation, Donation.pickup_snapshot.is_not(None)).where(
+                Donation.id == str(donation_id)
+            )
             if administrator:
                 declaration = declaration.defer(FoodSafetyRecord.handling_declaration)
             else:
                 query = query.where(Donation.donor_org_id == org_id)
-            donation = session.scalar(query.options(declaration))
-            if donation is None:
+            row = session.execute(query.options(declaration)).one_or_none()
+            if row is None:
                 raise not_found()
+            donation, tracked_pickup = row
             return detail(
                 donation,
                 donation.safety_record,
                 self._now(),
                 reveal_declaration=not administrator,
+                tracked_pickup=tracked_pickup,
             )
 
     def create(
@@ -623,6 +650,8 @@ class DonationService:
                 )
             else:
                 self.require_demo()
+                if donation.pickup_snapshot is not None:
+                    raise state_conflict()
                 if patch.model_fields_set & {"preparation_at", "safety"}:
                     raise invalid_input()
                 changes = patch.model_dump(exclude_unset=True)

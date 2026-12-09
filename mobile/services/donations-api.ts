@@ -4,7 +4,7 @@ import type { SupplyDemandTransport } from './supply-demand-api.ts';
 import {
   categories, code, decodePage, donationCreate, donationDetail, donationPatch, donationSummary,
   lifecycles, pagination, uuid, readFields, object, partialFields, syntheticDonationFields,
-  contractText, integer, utc,
+  bool, contractText, integer, utc,
 } from './supply-demand-contracts.ts';
 import type { Category, DonationCreate, DonationFilters, DonationPatch, Pagination, SyntheticDonation } from './supply-demand-contracts.ts';
 import type { OrganisationScope } from './supply-demand-session.ts';
@@ -15,6 +15,7 @@ function discoveryListing(value: unknown) {
     id: uuid(row.id), food_name: contractText(row.food_name, 160),
     category: code(row.category, categories), donor_display_name: contractText(row.donor_display_name, 160),
     available_servings: integer(row.available_servings, 1), collection_deadline: utc(row.collection_deadline),
+    ...(row.has_active_reservation === undefined ? {} : { has_active_reservation: bool(row.has_active_reservation) }),
   };
 }
 

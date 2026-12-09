@@ -9,6 +9,7 @@ import { createSession } from './session';
 import { createDonationsApi } from './donations-api';
 import { createFoodRequestsApi } from './food-requests-api';
 import { createLocationsApi } from './locations-api';
+import { createReservationsApi } from './reservations-api';
 import { createMutationController } from './mutation-controller';
 import { generateOperationKey } from './secure-operation-key';
 import { createSupplyDemandTransport } from './supply-demand-api';
@@ -27,6 +28,7 @@ function createProviderValue(url: string | undefined) {
       donations: createDonationsApi(transport),
       requests: createFoodRequestsApi(transport),
       locations: createLocationsApi(transport),
+      reservations: createReservationsApi(transport),
       mutations: createMutationController(scope, generateOperationKey),
     },
   };

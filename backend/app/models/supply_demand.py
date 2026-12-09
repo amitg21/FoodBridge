@@ -85,6 +85,11 @@ class Donation(UpdatedRecord, Base):
             name="ck_donations_listing_kind",
         ),
         CheckConstraint(
+            "pickup_snapshot IS NULL OR "
+            "(listing_kind = 'SYNTHETIC' AND JSON_TYPE(pickup_snapshot) = 'OBJECT')",
+            name="ck_donations_pickup_snapshot",
+        ),
+        CheckConstraint(
             "CHAR_LENGTH(TRIM(food_name)) > 0", name="ck_donations_food_name"
         ),
         TABLE_OPTIONS,
@@ -103,6 +108,9 @@ class Donation(UpdatedRecord, Base):
     food_name: Mapped[str] = mapped_column(String(160))
     listing_kind: Mapped[str] = mapped_column(
         String(9, collation=EXACT_COLLATION), server_default=text("'DECLARED'")
+    )
+    pickup_snapshot: Mapped[dict[str, str] | None] = mapped_column(
+        JSON(none_as_null=True), deferred=True
     )
     category: Mapped[str] = mapped_column(String(24, collation=EXACT_COLLATION))
     total_servings: Mapped[int] = mapped_column(INTEGER())

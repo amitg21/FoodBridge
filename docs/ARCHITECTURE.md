@@ -2,7 +2,7 @@
 
 ## Active architecture — direct pickup
 
-FoodBridge is a local synthetic portfolio showcase. Checkpoint 1 is accepted. Verified donor owners publish five-field listings and verified recipients browse available food. Later checkpoints add direct serving reservations, pickup management and donor-issued OTP handover. The existing recipient request API and tables remain for compatibility. Scored matching, offers, collector logistics and notifications belong to the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+FoodBridge is a local synthetic portfolio showcase. Checkpoints 1 and 2 are accepted. Verified donor owners publish five-field listings, and verified recipients browse available food and manage direct serving reservations. Donor-issued OTP handover belongs to Checkpoint 3. The existing recipient request API and tables remain for compatibility. Scored matching, offers, collector logistics and notifications belong to the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
 
 Checkpoint 1 keeps the declared-donation path and uses a separate, loopback-only synthetic publication endpoint. Revision `0007` records listing kind and classifies pre-existing rows as `DECLARED`. Synthetic listings have neither a preparation timestamp nor a declaration record. Discovery exposes food, organisation display name, available servings and deadline through a verified-recipient projection. Precise locations and private records stay out of that response. Native pickers, verified ownership and mutation recovery reuse the accepted foundation. [Checkpoint 1 acceptance](SHOWCASE_CHECKPOINT_1.md)
 
@@ -10,7 +10,7 @@ Checkpoint 1 keeps the declared-donation path and uses a separate, loopback-only
 ```mermaid
 flowchart TD
   M[Expo mobile app] <-->|REST JSON| A[FastAPI modular monolith]
-  A --> S[Auth, organisation, location and donation services]
+  A --> S[Auth, organisations, donations and reservations]
   S --> R[SQLAlchemy repositories and transactions]
   R --> D[(Native MySQL)]
 ```
@@ -85,7 +85,7 @@ The mobile Fetch client reads `EXPO_PUBLIC_API_BASE_URL` through Expo and valida
 
 In P1.4, authentication uses the same typed client with Expo's native Fetch transport on Android and redirects disabled. Sign-in and protected requests use HTTPS except for development loopback. Registration creates the account and returns to sign-in. The root Expo Router stack gates its auth and application groups on session restoration and removes protected history on sign-out. The authenticated home reads the caller's membership and current verification status from `GET /users/me/organisation`. Owners can create a matching organisation or change its name. The app does not retrieve location fields.
 
-P2.4a adds backend location discovery at `GET /locations`. Active donor and recipient owners and members can rediscover their own organisation's IDs and selection labels across sessions. The existing private detail route retains its membership check. The mobile workflows use the scoped list for owned-location selection and rediscovery. Synthetic creation supplies fixed fixture values. The screens fetch no private location detail. Allocation-based disclosure of exact pickup details belongs to a later phase. [Owned location contract](API.md#owned-location-discovery)
+P2.4a adds backend location discovery at `GET /locations`. Active donor and recipient owners and members can rediscover their own organisation's IDs and selection labels across sessions. The existing private detail route retains its membership check. The mobile donation selector uses the scoped list and synthetic creation supplies fixed fixture values. Checkpoint 2 reads the agreed pickup details through the scoped reservation detail route. [Owned location contract](API.md#owned-location-discovery)
 
 The authenticated stack separates donor, recipient and shared location routes. Screens confirm membership on focus and foregrounding, then load scoped pages or current detail. A backgrounded screen discards pending read results. New writes require current access, and eligible edits send only intended changes. Pending operations remain in signed-in memory through navigation. An ambiguous PATCH or location creation requires a scoped read and explicit review. A validated keyed receipt triggers a current detail read. [Mobile acceptance runbook](P2_4_MOBILE_ACCEPTANCE.md)
 
@@ -96,15 +96,15 @@ For P0.8, prefer USB `adb reverse` with Uvicorn and Metro bound to loopback. On 
 ## Domain flow and transactions
 
 1. **Checkpoint 1, implemented.** A verified donor owner posts a synthetic listing under explicit demo configuration with an owned pickup location and a future deadline. Browse returns open synthetic listings with a future pickup deadline and positive available servings. The donor can edit and cancel eligible listings with existing scoped protections and mutation recovery.
-2. **Checkpoint 2, planned.** A verified recipient reserves part of a donation directly. Revalidate availability under a donation lock. The reservation, serving count and receipt must commit together. Cancelling or expiring a reservation releases its servings once. Restrict precise pickup details to authorized participants.
+2. **Checkpoint 2, accepted 2026-12-09.** A verified recipient owner reserves part of a synthetic donation directly. Mutations check live access and availability under ordered locks. The reservation transition, serving delta, audit event and applicable idempotency receipt commit together. The first reservation permanently freezes the five donation fields and captures the existing fictional pickup label and address for later reservations on that listing. Cancellation or expiry releases the reserved servings once. Recipient pickup detail checks ownership, both organisations' current verification, active status and the deadline before disclosing the snapshot. [Reservation semantics](DATABASE.md#checkpoint-2-direct-reservation-transactions)
 3. **Checkpoint 3, planned.** Use a short-lived in-app OTP to verify an existing reservation and move its servings from reserved to completed exactly once. Keep attempts, consumption and completion consistent under concurrent requests.
 
 ## Failure handling
 - Validation: 422 for malformed data; 409 for business conflicts; 401/403/404 as defined in API.md. Never expose stack traces.
 - Deadlocks/conflicts: retry bounded transactions or return retryable conflict; use consistent lock order. Idempotency handles ambiguous mobile retries.
 - Offline: read-only cache, no pending offline writes for reservation/OTP. Clearly show stale data.
-- Expiry: browse already filters elapsed listings. Checkpoint 2 defines reservation expiry and release, using server UTC and repeatable transitions.
-- Privacy: keep OTPs, tokens, passwords and precise coordinates out of logs. Limit future pickup information to authorized reservation participants.
+- Expiry uses the donation deadline in server UTC. Pickup reads apply the deadline immediately. A successful pickup list read then processes one bounded batch, including suspended organisations.
+- Privacy relies on a dedicated, non-cacheable pickup detail response. The mobile screen clears precise details on blur, loss of access or session change and hides them at the deadline and while a mutation is unresolved.
 
 ## Test and release design
-Test authorization and validation at the API, and use disposable MySQL for migrations, transaction and idempotency coverage. Add competing-reservation cases in Checkpoint 2 and OTP completion races in Checkpoint 3. Use focused mobile tests during development, followed by consolidated regression and physical Android acceptance for the showcase release.
+Test authorisation and validation at the API, and use disposable MySQL for migrations, transaction and idempotency coverage. Checkpoint 2 accepted competing-reservation tests and 25 physical Android checks. Checkpoint 3 adds OTP completion races. Use focused mobile tests during development, followed by consolidated regression and physical Android acceptance for the showcase release. [Checkpoint 2 evidence](SHOWCASE_CHECKPOINT_2.md)

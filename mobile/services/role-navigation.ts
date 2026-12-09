@@ -6,7 +6,7 @@ type RoleTabState = TabNavigationState<Record<string, object | undefined>>;
 
 export function roleTabs(role: string | undefined) {
   if (role === 'DONOR') return ['donations/index', 'donations/history', 'profile'] as const;
-  if (role === 'RECIPIENT') return ['browse/index', 'profile'] as const;
+  if (role === 'RECIPIENT') return ['browse/index', 'pickups/index', 'profile'] as const;
   return ['profile'] as const;
 }
 

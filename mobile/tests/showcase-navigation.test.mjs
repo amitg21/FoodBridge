@@ -65,6 +65,7 @@ function begin(type, routeNames) {
 const donations = 'donations/index';
 const history = 'donations/history';
 const browse = 'browse/index';
+const pickups = 'pickups/index';
 
 function createTabs(role) {
   const layout = readLayout(showcase + '_layout.tsx', role).default();
@@ -108,6 +109,8 @@ for (const [role, home, visits] of [
   ['DONOR', donations, ['profile']],
   ['DONOR', donations, [history]],
   ['RECIPIENT', browse, ['profile']],
+  ['RECIPIENT', browse, [pickups, 'profile']],
+  ['RECIPIENT', browse, ['profile', pickups]],
 ]) {
   test(role + ' Back follows ' + visits.join(' → ') + ' in reverse, then exits from the role root', () => {
     const tabs = createTabs(role);
@@ -163,7 +166,7 @@ test('the next account starts with independent tabs and cannot return to a donor
   const recipient = createTabs('RECIPIENT');
   assert.notEqual(donor.layout.key, recipient.layout.key);
   assert.deepEqual(donor.routes, [donations, history, 'profile']);
-  assert.deepEqual(recipient.routes, [browse, 'profile']);
+  assert.deepEqual(recipient.routes, [browse, pickups, 'profile']);
   assert.equal(recipient.dispatch(navigate(history)), false);
   assert.equal(recipient.dispatch(back), false);
   const administrator = createTabs('ADMIN');
@@ -184,10 +187,12 @@ test('outer workflow screens preserve donor and recipient deep-link guards', () 
     const protectedGroups = children.filter(({ type }) => type === Navigator.Protected);
     const donor = protectedGroups.find(({ props }) => Array.isArray(props.children));
     const recipient = protectedGroups.find(({ props }) => props.children.props?.name === 'browse/[id]');
+    const pickup = protectedGroups.find(({ props }) => props.children.props?.name === 'pickups/[id]');
     assert.deepEqual(donor.props.children.map(({ props }) => props.name),
       ['donations/new', 'donations/[id]/index', 'donations/[id]/edit']);
     assert.equal(donor.props.guard, role === 'DONOR');
     assert.equal(recipient.props.guard, role === 'RECIPIENT');
+    assert.equal(pickup.props.guard, role === 'RECIPIENT');
   }
 });
 
@@ -228,6 +233,9 @@ test('Expo resolves the same public paths, anchors donation deep links and emits
 
   assert.equal(active(tabState('/profile')).name, 'profile');
   assert.equal(active(tabState('/browse')).name, browse);
+  assert.equal(active(tabState('/pickups')).name, pickups);
+  const pickupStack = active(getStateFromPath('/pickups/57956300-a495-48b7-ad9f-4442b035ec01', config)).state;
+  assert.equal(active(pickupStack).name, 'pickups/[id]');
   assert.equal(active(tabState('/donations/history')).name, history);
   const appStack = active(getStateFromPath('/donations/57956300-a495-48b7-ad9f-4442b035ec01/edit', config)).state;
   assert.equal(active(appStack).name, 'donations/[id]/edit');
@@ -246,7 +254,7 @@ test('the shared bar follows the active route, declares accessible labels, and k
     if (name.endsWith('/theme')) return { colors };
     return require(name);
   });
-  const routes = [browse, donations, 'profile', history, 'pickups'].map((name) => ({ key: name, name }));
+  const routes = [browse, donations, 'profile', history, pickups].map((name) => ({ key: name, name }));
   const calls = [];
   const props = { state: { index: 2, routes }, descriptors: {}, insets: { bottom: 24, left: 2, right: 3 },
     emitter: { emit: (event) => { calls.push(event.type); return { defaultPrevented: false }; } },
@@ -264,5 +272,5 @@ test('the shared bar follows the active route, declares accessible labels, and k
   assert.deepEqual(calls, ['tabPress', 'tabPress', history]);
   const recipient = RoleBottomBar({ ...props, state: { index: 0, routes }, visibleTabs: navigationPolicy.roleTabs('RECIPIENT') });
   assert.deepEqual(recipient.props.children.map(({ props }) => [props.accessibilityLabel, props.accessibilityState.selected]),
-    [['Browse', true], ['Profile', false]]);
+    [['Browse', true], ['Pickups', false], ['Profile', false]]);
 });

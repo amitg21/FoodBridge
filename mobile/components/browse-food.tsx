@@ -1,15 +1,18 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 
 import type { DiscoveryListing } from '../services/donations-api';
+import { servingQuantity } from '../services/pickup-policy';
 import { categories } from '../services/supply-demand-contracts';
 import type { Category } from '../services/supply-demand-contracts';
 import { displayLocalTime, routeRecordId } from '../services/workflow-screen-policy';
-import { Busy, Button, Copy, Message, Screen } from './form';
+import { Busy, Button, Copy, Field, Message, Screen } from './form';
+import { PickupRecovery } from './pickups';
 import { DemoHeading, Dropdown, ListingRow, ShowcaseList } from './showcase';
 import { useWorkflowAccess, useWorkflowDetail, useWorkflowPages } from './use-workflow';
 import type { ScopedView } from './use-workflow';
 import { choices, readable } from './workflow-fields';
+import { mutationPending, useMutationState } from './workflow-mutation';
 
 export function BrowseFood({ detail = false }: { detail?: boolean }) {
   const view = useWorkflowAccess();
@@ -65,21 +68,43 @@ function BrowseDetail({ view, id }: { view: ScopedView; id: string }) {
   const { scope, supplyDemand, lookup, refresh } = view;
   const read = useCallback(() => supplyDemand.donations.discoverOne(scope, id), [scope, supplyDemand, id]);
   const detail = useWorkflowDetail<DiscoveryListing>(view, id, read);
+  const [quantity, setQuantity] = useState('1');
+  const [savedId, setSavedId] = useState<string>();
+  useFocusEffect(useCallback(() => () => setSavedId(undefined), []));
+  const mutation = useMutationState(view, 'reservations');
   const now = useBrowseClock();
   const elapsed = !!detail.data && Date.parse(detail.data.collection_deadline) <= now;
   const item = elapsed ? null : detail.data;
   const error = lookup.error || detail.error?.message;
+  const servings = item ? servingQuantity(quantity, item.available_servings) : null;
+  const canReserve = !!item && !savedId && !item.has_active_reservation && view.access.canWriteRequests &&
+    lookup.fresh && !detail.readOnly && !mutationPending(mutation);
   return <Screen>
     <DemoHeading title={item?.food_name ?? 'Food details'} />
-    {error ? <Message tone="error">{error}</Message> : null}
+    <PickupRecovery view={view} completed={(pickupId) => { setSavedId(pickupId); void refresh(); }} />
+    {savedId && <>
+      <Message>Reservation recorded.</Message>
+      <Button label="View pickup" onPress={() => router.push(`/pickups/${savedId}`)} />
+    </>}
+    {error && (!savedId || lookup.error) ? <Message tone="error">{error}</Message> : null}
     {elapsed ? <Message>This listing is no longer available.</Message> : null}
-    {!item && !error && !elapsed && <Busy label="Loading food details" />}
+    {!item && !error && !elapsed && !savedId && <Busy label="Loading food details" />}
     {item && <>
       <Copy>{item.donor_display_name} · {readable(item.category)}</Copy>
       <Copy>{item.available_servings} servings available</Copy>
       <Copy>Available for pickup until {displayLocalTime(item.collection_deadline)}</Copy>
       {(detail.readOnly || !lookup.fresh) && <Copy>Showing the last loaded details.</Copy>}
       <Copy>Food safety information unavailable.</Copy>
+      {item.has_active_reservation && !savedId && <Message>Your organisation already has an active reservation. Open Pickups to view it.</Message>}
+      {canReserve && <>
+        <Field label="Servings to reserve" keyboardType="number-pad" maxLength={10} value={quantity} onChangeText={setQuantity} />
+        <Button label="Reserve food" disabled={servings === null} onPress={() => {
+          if (servings !== null && view.ticket()() && Date.parse(item.collection_deadline) > Date.now() &&
+              !mutationPending(supplyDemand.mutations.state('reservations'))) {
+            void supplyDemand.mutations.submit(supplyDemand.reservations.reserve(scope, id, servings));
+          }
+        }} />
+      </>}
     </>}
     {error ? <Button label="Refresh details" secondary onPress={() => void refresh()} /> : null}
     <Button label="Back to browse" secondary onPress={() => router.dismissTo('/browse')} />

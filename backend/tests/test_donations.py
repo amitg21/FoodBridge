@@ -142,6 +142,7 @@ def test_normal_entry_point_exposes_legacy_and_showcase_operations():
         PATH: {"get", "post"},
         f"{PATH}/{{donation_id}}": {"get", "patch"},
         f"{PATH}/{{donation_id}}/cancel": {"post"},
+        f"{PATH}/{{donation_id}}/reservations": {"get"},
         f"{PATH}/synthetic": {"post"},
         f"{PATH}/discovery": {"get"},
         f"{PATH}/discovery/{{donation_id}}": {"get"},

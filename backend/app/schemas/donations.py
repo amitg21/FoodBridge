@@ -104,6 +104,9 @@ class DiscoveryListing(SupplyDemandContract):
     donor_display_name: str
     available_servings: int
     collection_deadline: AwareDatetime
+    has_active_reservation: bool = Field(
+        default=False, exclude_if=lambda value: not value
+    )
 
 
 class DiscoveryPage(SupplyDemandContract):
@@ -150,6 +153,9 @@ class DonationSummary(SupplyDemandContract):
 
 class DonationDetail(DonationSummary):
     safety: DeclarationDetail | None
+    has_reservation_history: bool = Field(
+        default=False, exclude_if=lambda value: not value
+    )
 
 
 class DonationPage(SupplyDemandContract):

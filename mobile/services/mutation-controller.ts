@@ -2,7 +2,7 @@ import { mayHaveCommitted, supplyDemandError } from './supply-demand-errors.ts';
 import type { OrganisationScope, OrganisationSession } from './supply-demand-session.ts';
 
 type Kind = 'create' | 'cancel' | 'patch' | 'location';
-type Workflow = 'donations' | 'requests' | 'locations';
+type Workflow = 'donations' | 'requests' | 'locations' | 'reservations';
 declare const resultType: unique symbol;
 
 export type MutationIntent<Result> = Readonly<{
