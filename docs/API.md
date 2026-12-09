@@ -4,6 +4,8 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 
 The active showcase uses authentication, organisation verification, owned locations, synthetic donation management, scoped recipient discovery and direct reservations. Declared donations and recipient requests retain their APIs for compatibility. Planned request-driven endpoint contracts belong to the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
 
+Checkpoint 3 plans reservation-based OTP handover and Checkpoint 4 plans geographically scoped discovery. These capabilities are approved scope. Their endpoint and payload contracts will be documented as agreed for each checkpoint. The allocation OTP, matching, collector and inbox examples below describe historical plans. [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
 ## Checkpoint 2 direct reservations
 
 Reservation routes require loopback demo mode. All reads return `Cache-Control: no-store`. List reads use the standard `items`, `limit`, `offset`, and `total` envelope, with `view=active` by default or `view=history`. Both views sort by creation time and ID, newest first. History includes cancelled and expired reservations. The server treats `expires_at` as an exclusive deadline, so an elapsed active row appears as `EXPIRED` immediately, including before the bounded sweep releases its stored servings.

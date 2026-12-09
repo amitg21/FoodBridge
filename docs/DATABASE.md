@@ -2,7 +2,9 @@
 
 MySQL with InnoDB, utf8mb4, SQLAlchemy and Alembic. Verify actual installed server version; use supported MySQL features and explicitly test constraint enforcement. All timestamps UTC (DATETIME(6), serialized with Z). IDs use UUID strings CHAR(36) initially; integer servings; money not modeled. Coordinates DECIMAL(9,6) with valid range. Enum-like values validated by schemas and DB constraints where supported. Index all FKs; use restrictive deletes for historical records, deactivate rather than delete. Do not store real personal data for demo.
 
-Development and disposable MySQL reached revision `0008` for Checkpoint 2. The development upgrade preserved 244 rows across ten application tables and passed the backup completeness and SHA-256 checks. Recipient request tables remain in use for compatibility. Proposed matching, collector and notification tables below describe the superseded logical design. [Accepted migration results](SHOWCASE_CHECKPOINT_2.md#accepted-development-migration)
+Development and disposable MySQL reached revision `0008` for Checkpoint 2. The development upgrade preserved 244 rows across ten application tables and passed the backup completeness and SHA-256 checks. Recipient request tables remain in use for compatibility. The planned matching, collector and notification tables below describe the historical request-driven design. [Accepted migration results](SHOWCASE_CHECKPOINT_2.md#accepted-development-migration)
+
+Checkpoint 3 plans OTP state for direct reservations. Checkpoint 4 plans structured geography and immutable authorised destinations. The historical allocation OTP and routing tables below are reference material. Review schema changes for each checkpoint independently. The geographical data model and migration require formal approval before Checkpoint 4 implementation. [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 ## Checkpoint 2 direct reservation transactions
 

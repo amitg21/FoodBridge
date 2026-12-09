@@ -1,16 +1,18 @@
 # FoodBridge — instructions for Codex
 
 ## Mission and source of truth
-FoodBridge is an Android-first portfolio showcase for posting fictional surplus food, reserving servings and confirming direct pickup. Development and demonstrations use synthetic data exclusively.
+FoodBridge is an Android-first portfolio showcase for geographic discovery, fictional surplus food listings, direct serving reservations and secure pickup confirmation. Development and demonstrations use synthetic data exclusively.
 
 Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before changing code. `PROJECT_SPEC.md` defines scope; `ARCHITECTURE.md` defines system boundaries; `DATABASE.md`, `API.md` and `MATCHING_ALGORITHM.md` define technical contracts; `DECISIONS.md` records rationale. If they conflict, identify the conflict before implementation and propose a documented resolution. Do not silently change the agreed scope.
+
+Reference the applicable rows of the [approved requirements traceability matrix](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix) in every checkpoint plan and in final release acceptance. Preserve accepted requirements, checkpoint evidence, and historical decisions.
 
 ## Environment and stack
 - Windows native development; PowerShell, Git, VS Code, Node 24, npm, Python launcher (`py`), JDK 17, Android SDK 36 (37 also installed), ADB, and native MySQL on localhost:3306. Physical Android 13 phone; no emulator, Docker, WSL or virtualization required locally.
 - Mobile: React Native, Expo, TypeScript, Expo Router; npm and committed lockfile. Start with Expo Go where supported; use a compatible development build when native modules require it.
 - Backend: Python, FastAPI, Pydantic, SQLAlchemy, Alembic, PyMySQL, pytest. Start with installed Python 3.14; verify dependencies; if incompatible, propose a supported side-by-side Python version. Do not change system installations without approval.
 - Database: existing MySQL Windows service; check actual server version and compatibility. Use a dedicated application account, never root at runtime.
-- Optional: Expo Location, MapLibre with licensed tiles, OpenRouteService, Expo Notifications. Verify compatible versions against official documentation at implementation. No mandatory external datasets, APIs or cloud accounts for the core demo.
+- Checkpoint 4 requires geographic map and list discovery with manual selection and service fallbacks. `react-native-maps` is the first Expo Go compatibility candidate. Approve the data model, migration, exact dependency versions and provider configuration before implementation. External map/routing providers, device location and custom builds are separate implementation decisions. No mandatory external datasets, APIs or cloud accounts for the core demo.
 
 ## npm commands on Windows
 - Use `npm` and `npx` in all new development instructions. Run `npm ci` for a clean locked install, `npm install` for an approved dependency change, and `npm run` to list or run project scripts.
@@ -19,8 +21,10 @@ Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before chang
 
 ## Non-negotiable scope
 - Roles: donor, recipient, collector (later), administrator. Organization-based permissions and verification; self-registration never grants administrator or verified status.
-- Showcase: synthetic donation listings, recipient discovery, direct serving reservations and cancellation, in-app OTP pickup, and history for both roles. The four direct-pickup checkpoints in ROADMAP.md supersede the request-driven plan.
-- Deferred: recipient demand and matching, maps, routing, collector logistics, notifications, analytics and benchmarks. Preserve the existing request data and endpoints for compatibility.
+- Showcase: the five checkpoints in `ROADMAP.md` govern the synthetic donation form, geographically scoped discovery for both roles, direct serving reservations and release, secure in-app OTP pickup, history and final role-specific dashboards. Checkpoints 1 and 2 remain accepted and frozen.
+- Geographic discovery is a core requirement. Apply city and distance filters on the server, share eligible map and list results, keep markers coarse, and allow manual location selection. Keep exact details and directions within authorised access to immutable pickup destinations. Leave existing unmapped locations unmapped until explicitly assigned.
+- Superseded: recipient demand forms, request-driven matching and rematching, and automatic allocation. Preserve the existing request and declared-donation data and compatibility APIs.
+- Deferred beyond the showcase: collector logistics, inbox and push notifications, a full administrator dashboard, advanced simulations and benchmarks. Checkpoint 5 includes scoped donation and pickup statistics.
 - Excluded: event surplus prediction, event datasets, QR verification, SMS OTP, paid-service requirements, unnecessary ML, microservices, payments and public donor home addresses.
 - Use synthetic data and simulated handovers throughout development. Real operation requires verified organizations, authorized adult collection partners, food-handling procedures and separate operational/legal review. Do not claim automated food safety certification.
 
@@ -48,7 +52,7 @@ Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before chang
 
 ## Engineering conventions
 - Use `/api/v1` routes, JSON, UTC ISO-8601 timestamps, integer servings and consistent errors as defined in API.md. Server time is authoritative.
-- Keep `/api/v1/health` independent of DB credentials and JWT/OTP secrets. Require DB credentials and add `/api/v1/ready` in P0.7, require JWT secrets when Phase 1 auth is introduced, and require OTP secrets when Phase 4 handover verification is introduced. Optional integrations stay disabled unless explicitly enabled and configured.
+- Keep `/api/v1/health` independent of DB credentials and JWT/OTP secrets. Readiness uses DB credentials and authentication requires its JWT secret. Checkpoint 3 handover verification requires a separate OTP secret. Optional integrations stay disabled unless explicitly enabled and configured.
 - Enforce access control on each resource/action, not only UI visibility. Passwords use Argon2id; tokens are short-lived with revocable refresh sessions. In-app OTP is for handover, not login; use secure random codes, keyed digest, expiry, attempt limit and atomic consumption.
 - Prevent overselling supply and demand with MySQL transactions, row locks in stable order, unique constraints and idempotency. Use migrations, not schema auto-creation in production. Test concurrency against MySQL, not solely SQLite.
 - Reuse the existing owned pickup locations. When reservations are introduced, lock the donation and persist the reservation and serving counter changes atomically. Completion consumes an existing reservation, including when the unreserved balance is zero.

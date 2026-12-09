@@ -1,6 +1,14 @@
 # FoodBridge — architectural decision log
 
-## Active decision - direct pickup showcase, 2026-12-07
+## Approved scope amendment, 2026-12-09
+
+The approved five-checkpoint roadmap retains direct pickup and freezes Checkpoints 1 and 2. Checkpoint 3 owns OTP handover. Geographical discovery is core scope in Checkpoint 4. Final dashboards, UI polish and verification belong to Checkpoint 5. Request-driven workflows were superseded. Inbox and push notifications, collector logistics, advanced simulations and the full administrator dashboard remain deferred. [Approved roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
+Checkpoint 4 starts from explicit city scope, same-city mode, a 10 km nearby default and 5, 10, 25 and 50 km presets. Coarse markers and server-authoritative filters keep map and list eligibility the same. Manual location selection, privacy-safe responses and authorised immutable destinations are required. Existing unmapped locations remain unmapped until assigned. `react-native-maps` is the first Expo Go compatibility candidate. Geographical data model, migration, exact dependency versions and provider configuration remain for formal approval before implementation. [Design and compatibility review](FOODBRIDGE_VISION_PROPOSAL.md#checkpoint-4-geography-proposal)
+
+Checkpoint 5 adds Home as the default authenticated root. Donor tabs become Home, Donations, History and Profile. Recipient tabs become Home, Browse, Pickups and Profile. Keep the accepted navigation during Checkpoints 3 and 4. [Approved screen inventory](FOODBRIDGE_VISION_PROPOSAL.md#finished-screen-inventory)
+
+## Historical decision - direct pickup showcase, 2026-12-07
 
 The approved four-checkpoint direct-pickup roadmap replaces the request-driven mobile plan. The previous P2.4e was superseded before completion. Historical acceptance evidence, declared donations, request rows and their compatibility APIs are retained. Checkpoint 1 uses a distinct synthetic publication endpoint to keep existing validation and fingerprints intact. Synthetic listings store no preparation value or declaration. The backend enables synthetic posting, recipient discovery and direct reservations only by explicit local demo configuration. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
 
@@ -18,7 +26,7 @@ Revision `0008` preserved all 244 original application rows. Checkpoint 2 is fro
 
 ## Decision history
 
-The original ADRs below retain implementation rationale and acceptance evidence. Request-driven offers and matching, collector logistics, maps, notifications and the Phase 8 polish schedule belong to the previous roadmap. Checkpoint 4 now owns role-specific Home dashboards, statistics and final visual polish.
+The original ADRs below retain implementation rationale and acceptance evidence. References to optional maps, earlier phase numbers and the original polish schedule describe their historical scope. The accepted 2026-12-09 amendment governs new work.
 
 | ID | Decision | Rationale / consequence |
 |---|---|---|

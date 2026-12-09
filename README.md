@@ -1,7 +1,9 @@
 # FoodBridge
-An Android portfolio showcase for sharing fictional surplus food through direct pickup.
+**Bridging surplus and need.** FoodBridge is an Android portfolio showcase connecting verified food donors with nearby verified recipient organisations for simulated direct pickup of fictional surplus food.
 
 **Checkpoint 2 accepted on 2026-12-09.** Verified donors post fictional food. Verified recipients browse listings and reserve, cancel and manage their own pickups. All 25 physical Android checks passed alongside 666 backend and 116 mobile tests. Both MySQL schemas reached `0008` and the development upgrade preserved 244 rows across ten application tables. Secure OTP handover belongs to Checkpoint 3. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Acceptance and Android walkthrough](docs/SHOWCASE_CHECKPOINT_2.md)
+
+Checkpoint 4 adds the required geographic map and list discovery for both roles, with server-side city and distance filters and a manual fallback. Checkpoint 5 adds role-specific Home dashboards, synthetic completion statistics and final polish. The current tabs stay in place for Checkpoints 3 and 4. Home becomes the default authenticated root in Checkpoint 5. [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 ## Run the mobile app on Windows
 
@@ -116,7 +118,7 @@ P1.4 uses Expo SecureStore `58.0.3`, included in SDK 58 Expo Go. Expo stays pinn
 
 The current pins passed all 23 mobile tests, TypeScript, ESLint, and Android development and release bundle exports. The local Expo compatibility manifest accepted all three pins. The targeted scan of 82 repository files and Android bundles found no credential matches. The review session passed 54 focused backend tests and collected 116 tests for the full suite. Windows socket error 10013 blocked its MySQL connection. In local Windows PowerShell, Amit confirmed the full backend regression passed.
 
-On 2026-12-02, Amit confirmed the physical Android 13 acceptance checklist passed. This covered authentication, organisation onboarding, profile retrieval, verification status, SecureStore restoration, logout, protected navigation, and backend outage recovery. The emerald interface carries forward into the showcase. Final visual polish belongs to [Checkpoint 4](ROADMAP.md#active-roadmap--direct-pickup-showcase).
+On 2026-12-02, Amit confirmed the physical Android 13 acceptance checklist passed. This covered authentication, organisation onboarding, profile retrieval, verification status, SecureStore restoration, logout, protected navigation, and backend outage recovery. The emerald interface carries forward into the showcase. Final visual polish belongs to [Checkpoint 5](ROADMAP.md#active-roadmap--direct-pickup-showcase).
 
 Use synthetic identities over USB. The Wi-Fi instructions above can still be used for the development connection panel. Authentication requires HTTPS in release builds and accepts HTTP only for development loopback.
 

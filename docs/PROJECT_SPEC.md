@@ -1,6 +1,37 @@
 # FoodBridge — product requirements
 
-The active product is the approved local direct-pickup showcase. Its workflow is post, browse, reserve, coordinate pickup, confirm by OTP, and view history. The request-driven requirements below document the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+## Approved product vision
+
+**Bridging surplus and need.** FoodBridge connects verified food donors with nearby verified food distribution organisations for simulated direct pickup of fictional surplus food. Distributors are existing recipient organisations. The Android-first showcase combines geographic discovery, direct serving reservations, cancellation and expiry, authorised pickup details, a donor-issued in-app OTP and completed-pickup history. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Approved requirements traceability matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
+| Area | Active requirement |
+| --- | --- |
+| Identity and compatibility | Maintain organisation-scoped authentication, onboarding, membership and verification. Administrators verify organisations through the existing authorised workflow. Preserve historical request and declared-donation data and APIs. |
+| Listings and reservations | Keep the synthetic donation form to meal name, meal type/category, servings, pickup location and pickup deadline. Verified recipients reserve servings directly. Preserve cancellation, expiry, exactly-once release, immutable pickup snapshots and the permanent edit freeze after a reservation. |
+| Handover | Donor issues a short-lived in-app OTP for an existing reservation. Recipient verifies it with current authorisation. Limit attempts across reissues and record completion once with an atomic serving transfer. |
+| Geography | Donors discover nearby or same-city verified recipients. Recipients discover nearby eligible donations. Both use server-scoped map and list results. Support manual location selection, approximate distances, coarse markers and a functional list during provider failure. Reveal precise details and directions through an authorised pickup to its immutable destination. Global discovery is outside the approved showcase. |
+| Final showcase | Provide organisation-scoped Home dashboards with backend-derived completed servings and confirmed pickup counts, consistent emerald branding, accessible navigation and a reproducible Android walkthrough. Evaluate an installable build as a separate release decision. |
+
+### Approved finished screen inventory
+
+| Area | Donor | Recipient |
+| --- | --- | --- |
+| Home | Listing and pickup summaries, confirmed statistics, and shortcuts to post/manage food and discover verified organisations. | Pickup summaries, confirmed statistics, and shortcuts to Browse and Pickups. |
+| Listings and discovery | Donations and History, five-field post/edit form, listing details and reservation balances, recipient organisation map/list and coarse detail. | Browse map/list with city, distance, category and availability, listing details, reservation quantity and recovery. |
+| Handover | Scoped active reservation detail, OTP issue and reissue, and terminal history. | Active pickups and history, cancellation and recovery, private details and directions, OTP entry and completion outcome. |
+| Shared | Welcome, registration, sign-in, Profile, organisation management and verification, scoped saved places, map and manual location selection, offline/error/accessibility states, and sign-out. | Same shared flows, with manual city selection available when the organisation has no saved location. |
+
+In Checkpoint 5, Home becomes the default authenticated root. Donor tabs are **Home, Donations, History, Profile**. Recipient tabs are **Home, Browse, Pickups, Profile**. Checkpoints 3 and 4 keep the accepted navigation.
+
+### Release boundary and evidence
+
+Use fictional accounts, organisations and locations. The showcase excludes real collection, public deployment, real-world food safety or impact claims, continuous tracking, public home addresses, payments, event surplus prediction, QR or SMS handover, and mandatory external datasets or paid services. Request-driven demand forms, offers, automatic allocation and rematching were superseded by direct pickup. Collector logistics, advanced simulations, notification inbox and push, and a full administrator dashboard stay deferred beyond the showcase.
+
+Final release acceptance must trace the relevant matrix rows to evidence. Demonstrate both geographic views on Android 13, reserve a split donation without over-allocation, recover from unavailable map or routing services with the list, confirm a pickup exactly once and reconcile both organisation dashboards with committed MySQL results. Retain the native Windows PowerShell 5.1 and USB ADB workflow. Checkpoints 1 and 2 remain accepted and frozen. [Approved traceability matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
+## Historical product specification
+
+The original requirements, release gates and scenarios below are retained as history. Their disposition is documented in the approved traceability matrix.
 
 ## Product definition
 Tagline: Bridging surplus and need. FoodBridge helps verified food donors offer surplus food to recipient organizations, allocate available servings intelligently, coordinate collection and record confirmed handovers. Android first, cross-platform architecture. No required outside dataset. Prototype works with synthetic organizations and self-entered coordinates; actual food rescue depends on participating organizations and authorized operations.

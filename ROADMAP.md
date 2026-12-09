@@ -1,7 +1,7 @@
 # FoodBridge — development roadmap
 
 ## How to use
-Use the active direct-pickup roadmap below for new work. Complete each checkpoint after its acceptance criteria pass. Phases 0–2 retain the original implementation and acceptance history.
+Use the active direct-pickup roadmap below for new work. Every checkpoint plan and the final release acceptance record must reference the applicable rows of the [approved requirements traceability matrix](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix) and record evidence for those requirements. Complete each checkpoint after its acceptance criteria pass. Phases 0-2 retain the original implementation and acceptance history.
 
 ## Phase 0 — Foundation (week 1)
 - [x] P0.1 Install Git, VS Code, Node/npm/npx, Python/pip, Java 17 and Android SDK/ADB. Verify JAVA_HOME and ANDROID_HOME. User supplied successful command outputs.
@@ -41,7 +41,10 @@ Use the active direct-pickup roadmap below for new work. Complete each checkpoin
 | --- | --- |
 | [x] 1. Post and browse | Accepted 2026-12-08 on physical Android 13 with Expo Go 58.0.5. Verified donor owners post, edit and cancel five-field synthetic listings. Verified recipients browse, filter and open eligible listings. Development and disposable MySQL reached `0007` and the development upgrade preserved 205 rows across 10 application tables. [Acceptance record](docs/SHOWCASE_CHECKPOINT_1.md) |
 | [x] 2. Reserve and collect | Accepted 2026-12-09. All 25 physical Android checks, 666 backend tests and 116 mobile tests passed. Direct reservations, cancellation, expiry and pickup privacy passed. Both MySQL schemas reached `0008` with clean Alembic checks. The development upgrade preserved 244 rows across ten application tables. [Acceptance record](docs/SHOWCASE_CHECKPOINT_2.md) |
-| [ ] 3. Confirm handover | Add secure in-app OTP verification for a reservation. Protect the secret, bound attempts across reissues, and test exactly-once pickup completion and serving updates. |
-| [ ] 4. Showcase release | Add role-specific Home dashboards with meaningful donation and pickup statistics. Finish UI polish and consolidated verification, and prepare setup documentation and a portfolio walkthrough. |
+| [ ] 3. OTP handover | Add donor-issued in-app OTPs for existing reservations with current organisation authorisation, expiry, replay protection and attempt limits across reissues. Move reserved servings to completed atomically, including at zero available servings. Verify denial, replay, competing verification, cancellation and expiry against MySQL, and exercise both roles on physical Android 13. |
+| [ ] 4. Maps and geographical discovery | Core product scope. Provide donor map/list discovery of verified recipient organisations and recipient map/list discovery of eligible donations. Apply server-side city and distance filters and recipient category/availability filters before pagination. Support coarse markers, manual selection, privacy-safe results and authorised directions to immutable pickup destinations. Verify map/list parity, geographic boundaries, eligibility, legacy unmapped records, service outage and permission denial on MySQL and physical Android. Confirm the data model, migration, dependency versions and provider configuration before implementation. |
+| [ ] 5. Final showcase release | Add role-specific Home dashboards and backend-derived completed servings and confirmed pickup counts. Finish final UI and UX with `#16834D`, accessibility, navigation, consolidated verification, README, setup, architecture diagrams, screenshots and a portfolio walkthrough. Accept on Android 13 against the traceability matrix. Evaluate an installable Android build separately. |
 
-Request-driven matching, rematching and expiry, collector logistics, maps, notifications and benchmarks belong to the superseded roadmap. Gate 2 remains open in the historical record. FoodBridge remains a synthetic portfolio demonstration.
+Keep the accepted navigation during Checkpoints 3 and 4. In Checkpoint 5, Home becomes the default authenticated root. Donor tabs are Home, Donations, History and Profile. Recipient tabs are Home, Browse, Pickups and Profile.
+
+Request-driven forms, matching, rematching, and automatic allocation are superseded. Collector logistics, advanced simulations, inbox and push notifications, and a full administrator dashboard remain deferred beyond the synthetic showcase. Preserve the historical request and declared-donation data and compatibility APIs. Gate 2 remains open in the historical record.
