@@ -512,6 +512,16 @@ class DonationService:
                 scope.append(Donation.lifecycle == filters.lifecycle)
             if filters.category is not None:
                 scope.append(Donation.category == filters.category)
+            now = self._now()
+            if filters.view is not None:
+                # Before the shared pickup deadline, reserved plus available
+                # is total minus completed. The quantity check permits either.
+                actionable = (
+                    (Donation.lifecycle == "OPEN")
+                    & (Donation.collection_deadline > now)
+                    & (Donation.completed_servings < Donation.total_servings)
+                )
+                scope.append(actionable if filters.view == "active" else ~actionable)
             total = session.scalar(
                 select(func.count()).select_from(Donation).where(*scope)
             )
@@ -527,7 +537,6 @@ class DonationService:
                 .limit(filters.limit)
                 .offset(filters.offset)
             ).all()
-            now = self._now()
             items = []
             for donation, tracked_pickup in rows:
                 declaration = donation.safety_record

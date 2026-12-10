@@ -42,9 +42,9 @@ class Reservation(UpdatedRecord, Base):
         CheckConstraint("expires_at > created_at", name="ck_reservations_window"),
         CheckConstraint(
             "(status = 'ACTIVE' AND ended_at IS NULL) OR "
-            "(status = 'CANCELLED' AND ended_at IS NOT NULL AND ended_at >= created_at AND ended_at < expires_at) OR "
+            "(status IN ('CANCELLED', 'COMPLETED') AND ended_at IS NOT NULL AND ended_at >= created_at AND ended_at < expires_at) OR "
             "(status = 'EXPIRED' AND ended_at IS NOT NULL AND ended_at = expires_at)",
-            name="ck_reservations_status",
+            name="ck_reservations_lifecycle",
         ),
         TABLE_OPTIONS,
     )

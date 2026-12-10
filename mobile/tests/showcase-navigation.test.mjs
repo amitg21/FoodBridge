@@ -189,7 +189,7 @@ test('outer workflow screens preserve donor and recipient deep-link guards', () 
     const recipient = protectedGroups.find(({ props }) => props.children.props?.name === 'browse/[id]');
     const pickup = protectedGroups.find(({ props }) => props.children.props?.name === 'pickups/[id]');
     assert.deepEqual(donor.props.children.map(({ props }) => props.name),
-      ['donations/new', 'donations/[id]/index', 'donations/[id]/edit']);
+      ['donations/new', 'donations/[id]/index', 'donations/[id]/edit', 'donations/[id]/reservations/[pickup]']);
     assert.equal(donor.props.guard, role === 'DONOR');
     assert.equal(recipient.props.guard, role === 'RECIPIENT');
     assert.equal(pickup.props.guard, role === 'RECIPIENT');
@@ -200,10 +200,11 @@ test('donation history, details, edit and post retain the expected stack predece
   const { anchor } = readLayout('app/(app)/_layout.tsx').unstable_settings;
   const detail = 'donations/[id]/index';
   const edit = 'donations/[id]/edit';
+  const reservation = 'donations/[id]/reservations/[pickup]';
   const stack = StackRouter({ initialRouteName: anchor });
   const push = (state, name) => stack.getStateForAction(state, navigate(name, 'PUSH'), routerOptions).state;
   const pop = (state) => stack.getStateForAction(state, back, routerOptions).state;
-  const home = begin('stack', [anchor, detail, edit, 'donations/new', 'browse/[id]']);
+  const home = begin('stack', [anchor, detail, edit, reservation, 'donations/new', 'browse/[id]']);
   assert.equal(active(pop(push(home, 'donations/new'))).name, anchor);
   for (const tab of [donations, history]) {
     const tabs = createTabs('DONOR');
@@ -211,6 +212,7 @@ test('donation history, details, edit and post retain the expected stack predece
     const list = { ...home, routes: [{ ...home.routes[0], state: tabs.getState() }] };
     const opened = push(list, detail);
     assert.equal(active(pop(push(opened, edit))).name, detail);
+    assert.equal(active(pop(push(opened, reservation))).name, detail);
     assert.equal(active(active(pop(opened)).state).name, tab);
   }
   assert.equal(active(pop(push(home, 'browse/[id]'))).name, anchor);

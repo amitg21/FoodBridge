@@ -3,8 +3,9 @@ import type { ResponseMetadata } from './api.ts';
 import { invalidContract, object, utc, uuid } from './supply-demand-contracts.ts';
 import type { CancellationReceipt, CreationReceipt, Receipt } from './supply-demand-contracts.ts';
 import type { OrganisationScope, OrganisationSession } from './supply-demand-session.ts';
+import { losesReadScope, supplyDemandError } from './supply-demand-errors.ts';
 
-type TransportOptions = { development: boolean; fetcher?: typeof fetch; timeoutMs?: number };
+type TransportOptions = { development: boolean; fetcher?: typeof fetch; timeoutMs?: number; onUnavailable?: () => void };
 export type Route = `/${string}`;
 
 export function bearer(token: string, method = 'GET', body?: string, key?: string): RequestInit {
@@ -72,7 +73,16 @@ export function createSupplyDemandTransport(url: string | undefined, options: Tr
       return createApiClient(url, {
         transport: options.development ? 'loopback' : 'https', fetcher: options.fetcher, timeoutMs: options.timeoutMs,
       }).request(path, decode, bearer(token, method, body, key));
-    }, method ? workflow : undefined);
+    }, method ? (workflow === 'reservations' && path.endsWith('/otp/issue') ? 'donations' : workflow) : undefined)
+      .catch((error: unknown) => {
+        if (options.onUnavailable && session.isCurrent(scope)) {
+          const safe = supplyDemandError(error);
+          if (losesReadScope(error) || safe.action === 'retry-read' || safe.code === 'ORGANISATION_STATE_CONFLICT') {
+            options.onUnavailable();
+          }
+        }
+        throw error;
+      });
   };
 }
 

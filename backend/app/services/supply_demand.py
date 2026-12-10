@@ -6,7 +6,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.auth_security import AuthError
 from app.models import AuditLog, IdempotencyKey
-from app.models.identity import UpdatedRecord
+from app.models.identity import IdentityRecord, UpdatedRecord
 from app.schemas.supply_demand import SUPPLY_DEMAND_AUDIT
 
 REPLAY_WINDOW = timedelta(hours=24)
@@ -72,7 +72,7 @@ def remember(
     operation: str,
     key_digest: bytes,
     fingerprint: bytes,
-    event: AuditLog,
+    result: IdentityRecord,
     now: datetime,
     *,
     retain_until: datetime | None = None,
@@ -84,5 +84,5 @@ def remember(
         )
         session.add(saved)
     saved.request_digest = fingerprint
-    saved.safe_result_reference = event.id
+    saved.safe_result_reference = result.id
     saved.expires_at = max(now + REPLAY_WINDOW, retain_until or now)

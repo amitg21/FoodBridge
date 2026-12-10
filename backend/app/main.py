@@ -13,7 +13,7 @@ from app.api.v1.organisations import router as organisations_router
 from app.api.v1.ready import router as ready_router
 from app.api.v1.reservations import router as reservations_router
 from app.core.auth_security import AuthError
-from app.core.config import AuthSettings, DatabaseSettings, DemoSettings
+from app.core.config import AuthSettings, DatabaseSettings, DemoSettings, OtpSettings
 from app.core.database import Database
 from app.services.auth import AuthService
 
@@ -40,6 +40,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             pass
     try:
         app.state.auth = None
+        app.state.otp_key = None
         try:
             auth_settings = AuthSettings()
         except ValidationError, OSError:
@@ -47,6 +48,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         else:
             if database is not None:
                 app.state.auth = AuthService(database, auth_settings)
+                try:
+                    otp_settings = OtpSettings()
+                except ValidationError, OSError:
+                    pass
+                else:
+                    if otp_settings.key() != auth_settings.signing_key():
+                        app.state.otp_key = otp_settings.key()
         yield
     finally:
         if database is not None:

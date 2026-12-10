@@ -25,6 +25,7 @@ export function createOrganisationScope(
   let identity: string | undefined;
   const listeners = new Set<() => void>();
   const accessListeners = new Set<() => void>();
+  const membershipListeners = new Set<(accountId: string, membership: Membership | null) => void>();
 
   function invalidate() {
     epoch += 1;
@@ -69,17 +70,25 @@ export function createOrganisationScope(
       accessListeners.add(notify);
       return () => { accessListeners.delete(notify); };
     },
+    subscribeMembership(notify: (accountId: string, membership: Membership | null) => void) {
+      membershipListeners.add(notify);
+      return () => { membershipListeners.delete(notify); };
+    },
     async refresh() {
       const serial = ++request;
       fresh = false;
-      const value = await session.authorized(ownOrganisation);
+      const value = await session.authorized(ownOrganisation).catch((error: unknown) => {
+        if (serial === request) for (const notify of accessListeners) notify();
+        throw error;
+      });
       if (serial !== request) throw new SessionError('A newer organisation lookup replaced this one.');
       const state = session.getSnapshot();
       const accepted = state.status === 'signed-in' && isOrganisationRole(state.account.role) &&
         value?.organisation.type === state.account.role ? value : null;
       const accessChanged = scope?.organisationId === accepted?.organisation.id && membership && accepted &&
         (membership.membership_role !== accepted.membership_role ||
-          membership.organisation.verification_status !== accepted.organisation.verification_status);
+          membership.organisation.verification_status !== accepted.organisation.verification_status ||
+          membership.organisation.verification_version !== accepted.organisation.verification_version);
       if (scope && scope.organisationId !== accepted?.organisation.id) invalidate();
       if (!scope && accepted && state.status === 'signed-in') {
         scope = Object.freeze({
@@ -89,6 +98,9 @@ export function createOrganisationScope(
       membership = accepted;
       fresh = true;
       if (accessChanged) for (const notify of accessListeners) notify();
+      if (state.status === 'signed-in') {
+        for (const notify of membershipListeners) notify(state.account.id, accepted);
+      }
       return { scope, membership };
     },
     isCurrent: (expected: OrganisationScope) => scope === expected,

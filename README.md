@@ -1,9 +1,9 @@
 # FoodBridge
 **Bridging surplus and need.** FoodBridge is an Android portfolio showcase connecting verified food donors with nearby verified recipient organisations for simulated direct pickup of fictional surplus food.
 
-**Checkpoint 2 accepted on 2026-12-09.** Verified donors post fictional food. Verified recipients browse listings and reserve, cancel and manage their own pickups. All 25 physical Android checks passed alongside 666 backend and 116 mobile tests. Both MySQL schemas reached `0008` and the development upgrade preserved 244 rows across ten application tables. Secure OTP handover belongs to Checkpoint 3. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Acceptance and Android walkthrough](docs/SHOWCASE_CHECKPOINT_2.md)
+**Checkpoint 3 accepted and frozen on 2026-12-11.** Verified donor owners issue OTPs and verified recipient owners confirm simulated pickup exactly once. Donors manage actionable listings in Donations and view completed, expired, cancelled and closed listings in History. A valid donor OTP can return after backgrounding or switching back to the issuing account once the server confirms it is current. Both MySQL schemas reached `0009`, the latest mobile regression passed 124 tests, and all ten final Android retention checks passed. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Checkpoint 3 acceptance](docs/SHOWCASE_CHECKPOINT_3.md) · [Checkpoint 2 acceptance](docs/SHOWCASE_CHECKPOINT_2.md)
 
-Checkpoint 4 adds the required geographic map and list discovery for both roles, with server-side city and distance filters and a manual fallback. Checkpoint 5 adds role-specific Home dashboards, synthetic completion statistics and final polish. The current tabs stay in place for Checkpoints 3 and 4. Home becomes the default authenticated root in Checkpoint 5. [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+Checkpoint 4 requires a primary organisation location before verification submission for both roles and adds interactive map and manual selection, server-side city and radius filtering, privacy-safe discovery and authorised pickup directions. Checkpoint 5 adds role-specific Home dashboards, backend-derived synthetic statistics, final UI redesign and portfolio preparation. Home becomes the default authenticated root in Checkpoint 5. [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 ## Run the mobile app on Windows
 
@@ -50,6 +50,8 @@ FoodBridge targets Android 10 (API 29) and newer, with physical Android 13 as th
 ### USB on Windows
 
 USB keeps both development servers on loopback and requires no firewall changes. Enable USB debugging on the phone, attach it by USB, and approve the computer's debugging prompt. From the repo root, start FastAPI in one PowerShell window.
+
+The synthetic Checkpoint 3 handover uses a stable server-side `OTP_SECRET` in the ignored root `.env`. Follow the [OTP provisioning and acceptance runbook](docs/SHOWCASE_CHECKPOINT_3.md#provision-the-otp-secret) after the guarded schema upgrade.
 
 ```powershell
 Set-Location backend

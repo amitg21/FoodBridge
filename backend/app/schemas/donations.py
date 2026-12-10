@@ -81,6 +81,7 @@ class DonationFilters(SupplyDemandContract):
     offset: QueryInteger = Field(default=0, ge=0, le=10_000)
     lifecycle: Lifecycle | None = None
     category: FoodCategory | None = None
+    view: Literal["active", "history"] | None = None
 
 
 class SyntheticDonationCreate(SupplyDemandContract):

@@ -64,10 +64,11 @@ export function useWorkflowAccess() {
   const membership = scope ? manager.membership() : { value: null, fresh: false };
   const access = supplyDemandAccess(account, membership.value, lookup.fresh && membership.fresh);
   const lastAccess = supplyDemandAccess(account, membership.value, true);
-  const ticket = () => {
+  const ticket = useCallback(() => {
     const version = sequence.current;
-    return () => focused.current && version === sequence.current && !!scope && manager.isCurrent(scope);
-  };
+    return () => focused.current && version === sequence.current && !!scope && manager.isCurrent(scope) &&
+      manager.membership().fresh;
+  }, [manager, scope]);
   return { supplyDemand, scope, access, lastAccess, lookup, refresh, ticket };
 }
 

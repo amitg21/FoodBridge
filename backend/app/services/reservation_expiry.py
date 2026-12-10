@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth_security import AuthError
 from app.core.database import Database
-from app.models import AuditLog, Donation, Reservation
+from app.models import AuditLog, Donation, Reservation, ReservationOtpIssuance
 from app.services.supply_demand import stamp_update
 
 EXPIRY_BATCH_SIZE = 25
@@ -44,6 +44,26 @@ def release_servings(donation: Donation, servings: int, now: datetime) -> None:
     stamp_update(donation, now)
 
 
+def outstanding_issuance(
+    session: Session, reservation_id: str
+) -> ReservationOtpIssuance | None:
+    # The caller holds the reservation lock.
+    return session.scalar(
+        select(ReservationOtpIssuance)
+        .where(
+            ReservationOtpIssuance.reservation_id == reservation_id,
+            ReservationOtpIssuance.current_slot == 1,
+        )
+        .with_for_update()
+    )
+
+
+def invalidate_issuance(session: Session, reservation_id: str, now: datetime) -> None:
+    issuance = outstanding_issuance(session, reservation_id)
+    if issuance is not None:
+        issuance.invalidated_at = now
+
+
 def sweep_expired(database: Database, now: datetime) -> int:
     # Discover one candidate, then lock the donation before re-reading its due rows.
     with database.sessions.begin() as session:
@@ -75,6 +95,7 @@ def sweep_expired(database: Database, now: datetime) -> int:
             return 0
         release_servings(donation, sum(row.servings for row in rows), now)
         for row in rows:
+            invalidate_issuance(session, row.id, now)
             row.status = "EXPIRED"
             row.ended_at = row.expires_at
             stamp_update(row, now)

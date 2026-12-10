@@ -9,6 +9,7 @@ from app.models.identity import (
     User,
 )
 from app.models.reservation import Reservation
+from app.models.reservation_otp import ReservationOtpAttempt, ReservationOtpIssuance
 from app.models.supply_demand import Donation, FoodRequest, FoodSafetyRecord
 
 __all__ = [
@@ -23,5 +24,7 @@ __all__ = [
     "OrganisationMember",
     "RefreshSession",
     "Reservation",
+    "ReservationOtpAttempt",
+    "ReservationOtpIssuance",
     "User",
 ]

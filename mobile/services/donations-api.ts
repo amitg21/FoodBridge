@@ -2,7 +2,7 @@ import { mutationIntent } from './mutation-controller.ts';
 import { cancellation, creation, identity, queryPath, requireStatus } from './supply-demand-api.ts';
 import type { SupplyDemandTransport } from './supply-demand-api.ts';
 import {
-  categories, code, decodePage, donationCreate, donationDetail, donationPatch, donationSummary,
+  categories, code, decodePage, donationCreate, donationDetail, donationPatch, donationSummary, donationViews,
   lifecycles, pagination, uuid, readFields, object, partialFields, syntheticDonationFields,
   bool, contractText, integer, utc,
 } from './supply-demand-contracts.ts';
@@ -69,6 +69,7 @@ export function createDonationsApi(request: SupplyDemandTransport) {
         ...page,
         ...(filters.lifecycle === undefined ? {} : { lifecycle: code(filters.lifecycle, lifecycles) }),
         ...(filters.category === undefined ? {} : { category: code(filters.category, categories) }),
+        ...(filters.view === undefined ? {} : { view: code(filters.view, donationViews) }),
       };
       return request(scope, queryPath(base, params), (value, meta) => {
         requireStatus(meta);

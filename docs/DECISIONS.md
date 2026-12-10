@@ -1,5 +1,11 @@
 # FoodBridge — architectural decision log
 
+## Checkpoint 3 acceptance, 2026-12-11
+
+Keep the accepted direct handover, transaction and retry contracts in revision `0009`. The donor client retains a valid OTP in account-isolated process memory across navigation, backgrounding and account switching. Redisplay requires fresh authorised server status for the original issuer and the same current issuance and expiry. Uncertain connectivity hides the code until revalidation. The earlier background and account-switch clearing policy is historical. Expiry, completion, supersession, confirmed access loss and process termination clear the cached copy.
+
+Separate actionable Donations from terminal or expired listings in History by applying a server-side view filter before paging. Fully reserved listings remain actionable while awaiting pickup and completion leaves the donation lifecycle intact. The full backend run and subsequent focused verification are recorded separately. Keep the dependencies pinned and defer the 22 SQLAlchemy `Result.tuples()` warnings, backup restoration testing and coordinated Expo SDK, Expo Go and npm evaluation. [Acceptance and limitations](SHOWCASE_CHECKPOINT_3.md)
+
 ## Approved scope amendment, 2026-12-09
 
 The approved five-checkpoint roadmap retains direct pickup and freezes Checkpoints 1 and 2. Checkpoint 3 owns OTP handover. Geographical discovery is core scope in Checkpoint 4. Final dashboards, UI polish and verification belong to Checkpoint 5. Request-driven workflows were superseded. Inbox and push notifications, collector logistics, advanced simulations and the full administrator dashboard remain deferred. [Approved roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)

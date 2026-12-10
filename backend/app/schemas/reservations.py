@@ -7,7 +7,7 @@ from app.schemas.donations import QueryInteger
 from app.schemas.organisations import Address, LocationLabel
 from app.schemas.supply_demand import Servings, SupplyDemandContract
 
-ReservationStatus = Literal["ACTIVE", "CANCELLED", "EXPIRED"]
+ReservationStatus = Literal["ACTIVE", "CANCELLED", "EXPIRED", "COMPLETED"]
 
 
 class ReserveFood(SupplyDemandContract):

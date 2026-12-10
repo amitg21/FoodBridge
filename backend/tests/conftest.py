@@ -7,7 +7,12 @@ import pytest
 from alembic.config import Config
 
 from alembic import command
-from app.core.config import AuthSettings, DatabaseSettings, load_test_database_settings
+from app.core.config import (
+    AuthSettings,
+    DatabaseSettings,
+    OtpSettings,
+    load_test_database_settings,
+)
 from app.core.database import Database
 
 
@@ -20,11 +25,12 @@ def isolate_unit_database_settings(
 
     monkeypatch.setitem(DatabaseSettings.model_config, "env_file", None)
     monkeypatch.setitem(AuthSettings.model_config, "env_file", None)
+    monkeypatch.setitem(OtpSettings.model_config, "env_file", None)
     for name in os.environ:
         if name.upper().startswith(("DB_", "TEST_DB_", "JWT_")) or name.upper() in {
             "ACCESS_TOKEN_MINUTES",
             "REFRESH_TOKEN_DAYS",
-            "OTP_HMAC_SECRET",
+            "OTP_SECRET",
         }:
             monkeypatch.delenv(name)
 

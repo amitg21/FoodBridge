@@ -51,6 +51,7 @@ IDENTITY_TABLES_0002 = {
 }
 IDENTITY_TABLES = IDENTITY_TABLES_0002 | {"idempotency_keys"}
 SUPPLY_DEMAND_TABLES = {"donations", "food_safety_records", "food_requests"}
+OTP_TABLES = {"reservation_otp_issuances", "reservation_otp_attempts"}
 TABLES_BY_REVISION = {
     "0001": set(),
     "0002": IDENTITY_TABLES_0002,
@@ -60,6 +61,7 @@ TABLES_BY_REVISION = {
     "0006": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
     "0007": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
     "0008": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES | {"reservations"},
+    "0009": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES | {"reservations"} | OTP_TABLES,
 }
 VERSION_TABLE = "alembic_version"
 EXPIRES = datetime(2035, 1, 1)
@@ -199,7 +201,7 @@ def migrated_database():
                 "SELECT DATABASE(), CURRENT_USER()"
             ).one() == ("foodbridge_test", "foodbridge_test@127.0.0.1")
             present = set(inspect(connection).get_table_names())
-            assert present <= TABLES_BY_REVISION["0008"] | {VERSION_TABLE}
+            assert present <= TABLES_BY_REVISION["0009"] | {VERSION_TABLE}
             versions = (
                 connection.exec_driver_sql("SELECT version_num FROM alembic_version")
                 .scalars()
@@ -243,11 +245,12 @@ def migrated_database():
         assert_schema(database, "0004")
 
         check_supply_demand_migration(database, config)
+        check_otp_migration(database, config)
 
         command.downgrade(config, "0002")
         assert_schema(database, "0002")
         command.upgrade(config, "head")
-        assert_schema(database, "0008")
+        assert_schema(database, "0009")
 
         command.downgrade(config, "base")
         with database.engine.begin() as connection:
@@ -261,9 +264,9 @@ def migrated_database():
             assert not inspect(connection).get_table_names()
 
         command.upgrade(config, "head")
-        assert_schema(database, "0008")
+        assert_schema(database, "0009")
         command.upgrade(config, "head")
-        assert_schema(database, "0008")
+        assert_schema(database, "0009")
         command.check(config)
         yield database
     finally:
@@ -578,7 +581,6 @@ def check_optional_preparation_migration(
                 ).scalar_one()
                 == 0
             )
-        command.check(config)
         with pytest.raises(SystemExit, match="disposable=yes"):
             command.downgrade(migration_config("target=test"), "0007")
         command.downgrade(config, "0007")
@@ -591,6 +593,150 @@ def check_optional_preparation_migration(
         command.upgrade(config, "0007")
         assert_schema(database, "0007")
         assert snapshot() == before
+
+
+def check_otp_migration(database: Database, config: Config) -> None:
+    command.upgrade(config, "0008")
+    actor, donor, recipient, location, donation_id = [str(uuid4()) for _ in range(5)]
+    reservation_ids = [str(uuid4()) for _ in range(3)]
+    created = datetime(2034, 12, 31)
+    with database.engine.begin() as connection:
+        tables = reflect_revision(connection, TABLES_BY_REVISION["0008"])
+    users, orgs, locations, donations, reservations, audits, keys = (
+        tables[name]
+        for name in (
+            "users",
+            "organisations",
+            "locations",
+            "donations",
+            "reservations",
+            "audit_logs",
+            "idempotency_keys",
+        )
+    )
+    with cleanup_migration_fixture(
+        database,
+        keys.delete().where(keys.c.user_id == actor),
+        audits.delete().where(audits.c.actor_user_id == actor),
+        reservations.delete().where(reservations.c.id.in_(reservation_ids)),
+        donations.delete().where(donations.c.id == donation_id),
+        locations.delete().where(locations.c.id == location),
+        orgs.delete().where(orgs.c.id.in_([donor, recipient])),
+        users.delete().where(users.c.id == actor),
+    ):
+        event = str(uuid4())
+        with database.engine.begin() as connection:
+            connection.execute(
+                users.insert().values(
+                    id=actor,
+                    display_name="Fixture owner",
+                    role="RECIPIENT",
+                    email_normalized=f"{actor}@example.invalid",
+                    password_hash="fixture",
+                )
+            )
+            connection.execute(
+                orgs.insert(),
+                [
+                    {"id": donor, "name": "Synthetic donor", "type": "DONOR"},
+                    {
+                        "id": recipient,
+                        "name": "Synthetic recipient",
+                        "type": "RECIPIENT",
+                    },
+                ],
+            )
+            connection.execute(
+                locations.insert().values(
+                    id=location,
+                    organisation_id=donor,
+                    label="Fixture",
+                    address_private="Synthetic location",
+                    latitude=0,
+                    longitude=0,
+                )
+            )
+            connection.execute(
+                donations.insert().values(
+                    id=donation_id,
+                    donor_org_id=donor,
+                    location_id=location,
+                    food_name="Synthetic meal",
+                    category="COOKED_VEG",
+                    total_servings=10,
+                    reserved_servings=3,
+                    collection_deadline=EXPIRES,
+                    listing_kind="SYNTHETIC",
+                    pickup_snapshot={
+                        "label": "Fixture",
+                        "address": "Synthetic location",
+                    },
+                )
+            )
+            connection.execute(
+                reservations.insert(),
+                [
+                    {
+                        "id": id_,
+                        "donation_id": donation_id,
+                        "recipient_org_id": recipient,
+                        "servings": 3,
+                        "status": status,
+                        "created_at": created,
+                        "expires_at": EXPIRES,
+                        "ended_at": ended,
+                    }
+                    for id_, (status, ended) in zip(
+                        reservation_ids,
+                        [
+                            ("ACTIVE", None),
+                            ("CANCELLED", created + timedelta(hours=1)),
+                            ("EXPIRED", EXPIRES),
+                        ],
+                        strict=True,
+                    )
+                ],
+            )
+            connection.execute(
+                audits.insert().values(
+                    id=event,
+                    actor_user_id=actor,
+                    entity_type="reservation",
+                    entity_id=reservation_ids[0],
+                    action="RESERVATION_CREATED",
+                    sanitized_metadata={
+                        "donation_id": donation_id,
+                        "organisation_id": recipient,
+                    },
+                )
+            )
+            connection.execute(
+                keys.insert().values(
+                    id=str(uuid4()),
+                    user_id=actor,
+                    operation="reservation.create",
+                    key=bytes(32),
+                    request_digest=bytes(32),
+                    safe_result_reference=event,
+                    expires_at=EXPIRES,
+                )
+            )
+        preserved = snapshot_rows(database, tables)
+        command.upgrade(config, "0009")
+        assert_schema(database, "0009")
+        assert snapshot_rows(database, tables) == preserved
+        with database.engine.connect() as connection:
+            assert all(
+                connection.execute(text(f"SELECT COUNT(*) FROM {name}")).scalar_one()
+                == 0
+                for name in OTP_TABLES
+            )
+        command.check(config)
+        with pytest.raises(SystemExit, match="disposable=yes"):
+            command.downgrade(migration_config("target=test"), "0008")
+        command.downgrade(config, "0008")
+        assert_schema(database, "0008")
+        assert snapshot_rows(database, tables) == preserved
 
 
 def assert_schema(database: Database, revision: str) -> None:
@@ -668,7 +814,14 @@ def assert_schema(database: Database, revision: str) -> None:
                     revision >= "0008"
                     or constraint.name != "ck_donations_pickup_snapshot"
                 )
-            }
+                and (
+                    revision >= "0009" or constraint.name != "ck_reservations_lifecycle"
+                )
+            } | (
+                {"ck_reservations_status"}
+                if name == "reservations" and revision == "0008"
+                else set()
+            )
             assert {
                 fk["name"]: fk.get("options", {}).get("ondelete", "RESTRICT")
                 for fk in inspector.get_foreign_keys(name)
@@ -737,7 +890,7 @@ def assert_schema(database: Database, revision: str) -> None:
 
 
 def test_alembic_upgrade_on_isolated_mysql(migrated_database) -> None:
-    assert_schema(migrated_database, "0008")
+    assert_schema(migrated_database, "0009")
 
 
 @pytest.fixture

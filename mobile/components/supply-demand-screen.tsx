@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 
+import { donationStatus } from '../services/donation-display';
 import { canChangeResource } from '../services/supply-demand-access';
 import { categories, lifecycles, urgencies } from '../services/supply-demand-contracts';
 import type { Category, DonationDetail, DonationSummary, FoodRequestDetail, Lifecycle, Urgency } from '../services/supply-demand-contracts';
@@ -42,7 +43,7 @@ function Timing({ record, now }: { record: Row; now: Date }) {
 
 function RecordCard({ record, now, detail = false }: { record: Row | DonationDetail; now: Date; detail?: boolean }) {
   return <>
-    <Copy>{readable(record.lifecycle)}</Copy>
+    <Copy>{'food_name' in record ? donationStatus(record) : readable(record.lifecycle)}</Copy>
     <Timing record={record} now={now} />
     {'food_name' in record ? <>
       <Copy>{readable(record.category)}</Copy>
@@ -108,13 +109,23 @@ function RecordList({ view, workflow, history }: { view: ScopedView; workflow: W
   const read = useCallback((limit: number, offset: number) => {
     const page = { limit, offset, lifecycle: lifecycle === 'ALL' ? undefined : lifecycle };
     return workflow === 'donations'
-      ? supplyDemand.donations.list(scope, { ...page, category: category === 'ALL' ? undefined : category })
+      ? supplyDemand.donations.list(scope, { ...page, view: history ? 'history' : 'active',
+        lifecycle: undefined, category: category === 'ALL' ? undefined : category })
       : supplyDemand.requests.list(scope, { ...page, urgency: urgency === 'ALL' ? undefined : urgency });
-  }, [scope, supplyDemand, workflow, lifecycle, category, urgency]);
-  const { snapshot, more } = useWorkflowPages<Row>(view, `${lifecycle}/${category}/${urgency}`, read);
+  }, [scope, supplyDemand, workflow, lifecycle, category, urgency, history]);
+  const { snapshot, more } = useWorkflowPages<Row>(view, `${history}/${lifecycle}/${category}/${urgency}`, read);
   const fresh = lookup.fresh && snapshot?.readOnly === false;
   const items = snapshot?.items ?? [];
   const now = new Date();
+  useEffect(() => {
+    if (workflow !== 'donations' || history || !fresh) return;
+    const now = Date.now();
+    const next = Math.min(...(snapshot?.items ?? []).flatMap((item) =>
+      'collection_deadline' in item && Date.parse(item.collection_deadline) > now ? [Date.parse(item.collection_deadline)] : []));
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => void refresh(), Math.min(next - now + 1, 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [fresh, history, refresh, snapshot?.items, workflow]);
 
   return <ShowcaseList items={items} aboveTabs={workflow === 'donations'}
     refresh={() => void refresh()} refreshing={snapshot?.status === 'refreshing'}
@@ -126,7 +137,7 @@ function RecordList({ view, workflow, history }: { view: ScopedView; workflow: W
         {canWrite(view, workflow) && !history && <Button label={workflow === 'donations' ? 'Post food' : 'New request'}
           disabled={!fresh || mutationPending(state)} onPress={() => router.push(`${base}/new`)} />}
         {!canWrite(view, workflow) && <Copy>A verified organisation owner can publish and manage {noun}.</Copy>}
-        {history && <Dropdown label="Status" value={lifecycle} onChange={setLifecycle} options={[
+        {history && workflow === 'requests' && <Dropdown label="Status" value={lifecycle} onChange={setLifecycle} options={[
           { value: 'ALL', label: 'All lifecycles' }, ...choices(lifecycles),
         ]} disabled={!lookup.fresh} />}
         {workflow === 'donations'
@@ -141,7 +152,8 @@ function RecordList({ view, workflow, history }: { view: ScopedView; workflow: W
       </>}
       row={(item) => <ListingRow title={title(item)} onPress={() => router.push(`${base}/${item.id}`)}>
         {'food_name' in item ? `${item.available_servings} servings available · ` : ''}
-        {item.lifecycle === 'OPEN' && compareTimestamps(until(item), now.toISOString()) <= 0 ? 'Pickup window ended' : readable(item.lifecycle)}
+        {'food_name' in item ? donationStatus(item) :
+          item.lifecycle === 'OPEN' && compareTimestamps(until(item), now.toISOString()) <= 0 ? 'Pickup window ended' : readable(item.lifecycle)}
         {'\n'}{displayLocalTime(until(item))}
       </ListingRow>}
       footer={snapshot?.nextOffset != null && <Button label="Load more" secondary disabled={!fresh}

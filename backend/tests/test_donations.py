@@ -106,6 +106,7 @@ def test_patch_rejects_unsupported_fields_and_values(payload):
         {"offset": "-1"},
         {"lifecycle": "open"},
         {"category": "OTHER"},
+        {"view": "completed"},
         {"donor_org_id": str(uuid4())},
     ],
 )
@@ -116,6 +117,9 @@ def test_list_filters_are_bounded_and_scoped(payload):
 
 def test_filter_defaults_and_cancel_contract():
     filters = DonationFilters()
+    assert filters.view is None
+    assert DonationFilters.model_validate({"view": "active"}).view == "active"
+    assert DonationFilters.model_validate({"view": "history"}).view == "history"
     assert (filters.limit, filters.offset, filters.lifecycle, filters.category) == (
         20,
         0,
@@ -143,6 +147,7 @@ def test_normal_entry_point_exposes_legacy_and_showcase_operations():
         f"{PATH}/{{donation_id}}": {"get", "patch"},
         f"{PATH}/{{donation_id}}/cancel": {"post"},
         f"{PATH}/{{donation_id}}/reservations": {"get"},
+        f"{PATH}/{{donation_id}}/reservations/{{pickup_id}}": {"get"},
         f"{PATH}/synthetic": {"post"},
         f"{PATH}/discovery": {"get"},
         f"{PATH}/discovery/{{donation_id}}": {"get"},

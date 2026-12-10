@@ -22,6 +22,7 @@ export default function AuthenticatedLayout() {
       <Stack.Screen name="donations/new" options={donationHeader} />
       <Stack.Screen name="donations/[id]/index" options={donationHeader} />
       <Stack.Screen name="donations/[id]/edit" options={donationHeader} />
+      <Stack.Screen name="donations/[id]/reservations/[pickup]" options={donationHeader} />
     </Stack.Protected>
     <Stack.Protected guard={role === 'RECIPIENT'}><Stack.Screen name="browse/[id]" /></Stack.Protected>
     <Stack.Protected guard={role === 'RECIPIENT'}><Stack.Screen name="pickups/[id]" options={donationHeader} /></Stack.Protected>

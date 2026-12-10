@@ -31,6 +31,7 @@ from app.schemas.reservations import (
 from app.services.donations import membership_for
 from app.services.organisations import active_actor, forbidden, not_found
 from app.services.reservation_expiry import (
+    invalidate_issuance,
     release_servings,
     reservation_event,
     reservation_unavailable,
@@ -94,6 +95,26 @@ def scoped_pickup_donation(session: Session, org_id: str, pickup_id: str) -> str
     if target is None:
         raise not_found()
     return target
+
+
+def scoped_donor_pickup(
+    session: Session, org_id: str, pickup_id: str, donation_id: str | None = None
+) -> tuple[str, str]:
+    query = (
+        select(Reservation.donation_id, Reservation.recipient_org_id)
+        .join(Donation, Donation.id == Reservation.donation_id)
+        .where(
+            Reservation.id == pickup_id,
+            Donation.donor_org_id == org_id,
+            Donation.listing_kind == "SYNTHETIC",
+        )
+    )
+    if donation_id is not None:
+        query = query.where(Reservation.donation_id == donation_id)
+    result = session.execute(query).tuples().one_or_none()
+    if result is None:
+        raise not_found()
+    return result
 
 
 def pickup_row(
@@ -374,6 +395,7 @@ class ReservationService:
             if row.status != "ACTIVE" or not row.created_at <= now < row.expires_at:
                 raise reserve_state_conflict()
             release_servings(donation, row.servings, now)
+            invalidate_issuance(session, row.id, now)
             row.status = "CANCELLED"
             row.ended_at = now
             stamp_update(row, now)
@@ -458,3 +480,19 @@ class ReservationService:
         # Keep housekeeping outside the scoped read and independent of verification.
         sweep_expired(self.database, now)
         return page
+
+    def donor_detail(
+        self, actor_id: str, donation_id: UUID, pickup_id: UUID
+    ) -> ReservationSummary:
+        self._require_demo()
+        with self.database.sessions.begin() as session:
+            session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+            org_id = require_scope(session, actor_id, "DONOR", lock=True)
+            target, recipient_id = scoped_donor_pickup(
+                session, org_id, str(pickup_id), str(donation_id)
+            )
+            donation, recipient, donor, _ = lock_target(session, target, recipient_id)
+            if donor.id != org_id:
+                raise not_found()
+            row = pickup_row(session, str(pickup_id), recipient_id, target)
+            return summary(row, donation.food_name, recipient.name, self._now())

@@ -92,6 +92,20 @@ class AuthSettings(BaseSettings):
         return urlsafe_b64decode(self.jwt_secret.get_secret_value() + "=")
 
 
+class OtpSettings(BaseSettings):
+    model_config = AuthSettings.model_config
+
+    otp_secret: SecretStr
+
+    @field_validator("otp_secret")
+    @classmethod
+    def validate_otp_key(cls, secret: SecretStr) -> SecretStr:
+        return AuthSettings.validate_signing_key(secret)
+
+    def key(self) -> bytes:
+        return urlsafe_b64decode(self.otp_secret.get_secret_value() + "=")
+
+
 def load_test_database_settings() -> DatabaseSettings:
     settings = DatabaseSettings(_env_prefix="TEST_DB_")
     if (settings.host, settings.name, settings.user) != (

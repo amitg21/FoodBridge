@@ -3,9 +3,11 @@ import test from 'node:test';
 
 import { ApiError, createApiClient } from '../services/api.ts';
 import { createDonationsApi } from '../services/donations-api.ts';
+import { donationStatus } from '../services/donation-display.ts';
+import { createDonorOtpMemory } from '../services/donor-otp-memory.ts';
 import { createFoodRequestsApi } from '../services/food-requests-api.ts';
 import { createLocationsApi } from '../services/locations-api.ts';
-import { createReservationsApi } from '../services/reservations-api.ts';
+import { canPresentPickupCode, createReservationsApi, validPickupCode } from '../services/reservations-api.ts';
 import { createMutationController } from '../services/mutation-controller.ts';
 import { createSupplyDemandTransport } from '../services/supply-demand-api.ts';
 import { supplyDemandError } from '../services/supply-demand-errors.ts';
@@ -74,6 +76,104 @@ test('pickup clients submit keyed mutations and only decode precise details from
   await assert.rejects(f.reservations.detail(scope, id), malformed);
   f.respond({ id, lifecycle: 'CANCELLED', cancelled_at: prepared }, 200, { 'Idempotency-Replayed': 'true' });
   assert.equal((await execute(f.reservations.cancel(scope, id))).replayed, true);
+});
+
+test('OTP issue replies must match current authorised status before displaying digits', async () => {
+  const f = fixture();
+  const result = { id, issuance_id: other, issued_at: prepared, expires_at: end, code: '000049' };
+  const current = { ...result, state: 'CURRENT', server_time: prepared, issue_limit_until: null, attempt_limit_until: null };
+  delete current.code;
+  f.respond(result, 200, { 'Idempotency-Replayed': 'false' });
+  const issued = await f.reservations.issueOtp(scope, id, null, key, () => {});
+  assert.equal(issued.code, '000049');
+  assert.deepEqual(JSON.parse(f.calls.at(-1).body), { expected_issuance_id: null });
+  f.respond(current);
+  const status = await f.reservations.otpStatus(scope, id);
+  assert.equal(canPresentPickupCode(issued, status, Date.parse(prepared)), true);
+  assert.equal(canPresentPickupCode(issued, { ...status, issuance_id: id }, Date.parse(prepared)), false);
+  assert.equal(canPresentPickupCode(issued, { ...status, state: 'INVALIDATED' }, Date.parse(prepared)), false);
+  assert.equal(canPresentPickupCode(issued, status, Date.parse(end)), false);
+  f.respond(result, 200, { 'Idempotency-Replayed': 'true' });
+  await assert.rejects(f.reservations.issueOtp(scope, id, null, key, () => {}), malformed);
+  f.respond({ ...result, code: null }, 200, { 'Idempotency-Replayed': 'true' });
+  const replay = await f.reservations.issueOtp(scope, id, null, key, () => {});
+  assert.equal(canPresentPickupCode(replay, status, Date.parse(prepared)), false);
+});
+
+test('foreground reopening confirms cached OTP with a status read and uses no issuance allowance', async (t) => {
+  const f = fixture();
+  const memory = createDonorOtpMemory((candidate) => candidate === scope);
+  t.after(memory.clear);
+  memory.setForeground(true);
+  const result = { id, issuance_id: other, issued_at: prepared, expires_at: end, code: '000049' };
+  const { code: _digits, ...metadata } = result;
+  const status = { ...metadata, state: 'CURRENT', server_time: prepared, issue_limit_until: null, attempt_limit_until: null };
+  const now = Date.parse(end) - 30_000;
+  f.respond(result, 200, { 'Idempotency-Replayed': 'false' });
+  const issued = await f.reservations.issueOtp(scope, id, null, key, () => {});
+  f.respond(status);
+  memory.remember(scope, await f.reservations.otpStatus(scope, id), issued, now, memory.ticket(scope));
+  const getDisplay = (fresh) => fresh && canPresentPickupCode(memory.get(scope, id) ?? {}, fresh, now);
+
+  assert.equal(getDisplay(undefined), undefined);
+  f.respond(status);
+  const reopened = await f.reservations.otpStatus(scope, id);
+  memory.reconcile(scope, reopened, now, memory.ticket(scope));
+  assert.equal(getDisplay(reopened), true);
+  assert.deepEqual(f.calls.map(({ method }) => method), ['POST', 'GET', 'GET']);
+
+  f.respond({ error: { code: 'RESERVATION_STATE_CONFLICT' } }, 409);
+  await assert.rejects(f.reservations.otpStatus(scope, id), { status: 409 });
+  memory.discard(scope, id);
+  assert.equal(getDisplay(reopened), false);
+});
+
+test('donor list supplies view filtering to the server for every page', async () => {
+  const f = fixture();
+  const reserved = { ...donation, reserved_servings: 20, available_servings: 0 };
+  const collected = { ...donation, id: other, completed_servings: 20, available_servings: 0 };
+  f.respond(page([reserved], 1, 0, 2));
+  const active = await f.donations.list(scope, { view: 'active', limit: 1, offset: 0 });
+  f.respond(page([{ ...reserved, id: site, reserved_servings: 13, completed_servings: 7 }], 1, 1, 2));
+  const next = await f.donations.list(scope, { view: 'active', limit: 1, offset: 1 });
+  f.respond(page([collected], 1, 0, 1));
+  const history = await f.donations.list(scope, { view: 'history', limit: 1, offset: 0 });
+  assert.deepEqual(f.calls.map(({ url }) => Object.fromEntries(new URL(url).searchParams)),
+    [{ view: 'active', limit: '1', offset: '0' }, { view: 'active', limit: '1', offset: '1' },
+      { view: 'history', limit: '1', offset: '0' }]);
+  assert.deepEqual([active.total, next.total, history.total], [2, 2, 1]);
+  assert.equal(donationStatus(active.items[0]), 'Awaiting pickup');
+  assert.equal(donationStatus(next.items[0]), 'Awaiting pickup');
+  assert.equal(donationStatus(history.items[0]), 'Completed');
+  assert.equal(history.items[0].lifecycle, 'OPEN');
+});
+
+test('donation display derives states from authoritative counters, lifecycle and expiry', () => {
+  assert.equal(donationStatus({ ...donation, completed_servings: 3 }), 'Open');
+  assert.equal(donationStatus({ ...donation, deadline_elapsed: true, reserved_servings: 5 }), 'Expired');
+  assert.equal(donationStatus({ ...donation, lifecycle: 'EXPIRED' }), 'Expired');
+  assert.equal(donationStatus({ ...donation, lifecycle: 'CANCELLED', deadline_elapsed: true }), 'Cancelled');
+  assert.equal(donationStatus({ ...donation, lifecycle: 'CLOSED' }), 'Closed');
+});
+
+test('verification retains only scoped recovery identity and completed details reject private fields', async () => {
+  const f = fixture();
+  for (const invalid of ['000049\n', '１２３４５６', '00049', 49]) assert.equal(validPickupCode(invalid), false);
+  f.respond({ id, lifecycle: 'COMPLETED', completed_at: prepared }, 200, { 'Idempotency-Replayed': 'true' });
+  const receipt = await f.reservations.verifyOtp(scope, id, other, '000049', key,
+    () => f.reservations.rememberOtpVerification(scope, id, { issuanceId: other, key }));
+  assert.equal(receipt.replayed, true);
+  assert.deepEqual(JSON.parse(f.calls.at(-1).body), { issuance_id: other, code: '000049' });
+  assert.deepEqual(f.reservations.otpRecovery(scope, id), { issuanceId: other, key });
+  assert.equal(f.reservations.otpRecovery({ ...scope }, id), undefined);
+  f.reservations.clearOtpRecovery(scope, id, key);
+  assert.equal(f.reservations.otpRecovery(scope, id), undefined);
+  const row = { id, donation_id: other, food_name: 'Fictional lunch', organisation_name: 'Synthetic organisation',
+    servings: 3, status: 'COMPLETED', expires_at: end, created_at: prepared, ended_at: prepared };
+  f.respond({ ...row, pickup: null });
+  assert.equal((await f.reservations.detail(scope, id)).status, 'COMPLETED');
+  f.respond({ ...row, pickup: { label: 'Fictional', address: 'Fictional' } });
+  await assert.rejects(f.reservations.detail(scope, id), malformed);
 });
 
 test('showcase posts exactly five fields and discovers only the safe listing projection', async () => {

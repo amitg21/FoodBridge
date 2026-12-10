@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ApiError } from '../services/api.ts';
+import { createDonorOtpMemory } from '../services/donor-otp-memory.ts';
 import { createMutationController, mutationIntent } from '../services/mutation-controller.ts';
 import { createScopedPages, createScopedQuery } from '../services/scoped-query.ts';
 import { createSession } from '../services/session.ts';
@@ -33,6 +34,116 @@ function sessionHarness(owner = account()) {
     publish(next) { snapshot = next; for (const listener of listeners) listener(); },
   };
 }
+
+test('backgrounding and uncertain connectivity hide the OTP until fresh status confirms the original receipt', async (t) => {
+  const session = sessionHarness();
+  let fail = false;
+  const manager = createOrganisationScope(session, scope.apiScope, async () => {
+    if (fail) throw network();
+    return membership();
+  });
+  const memory = createDonorOtpMemory(manager.isCurrent);
+  const detach = [manager.connect(), manager.subscribeInvalidation(memory.hide), manager.subscribeAccessChange(memory.hide)];
+  t.after(() => { memory.clear(); for (const release of detach) release(); });
+  const { scope: donor } = await manager.refresh();
+  const receipt = { issuance_id: other, expires_at: end, code: '000049' };
+  const status = { id, issuance_id: other, expires_at: end, state: 'CURRENT', attempt_limit_until: null };
+  const now = Date.parse(end) - 30_000;
+  memory.setForeground(true);
+  const beforeBackground = memory.ticket(donor);
+  memory.remember(donor, status, receipt, now, beforeBackground);
+  assert.equal(memory.get(donor, id)?.issuance_id, other);
+  memory.setForeground(false);
+  assert.equal(memory.get(donor, id), undefined);
+  memory.setForeground(true);
+  memory.remember(donor, status, receipt, now, beforeBackground);
+  memory.reconcile(donor, status, now, beforeBackground);
+  assert.equal(memory.get(donor, id), undefined);
+  memory.reconcile(donor, status, now, memory.ticket(donor));
+  assert.equal(memory.get(donor, id), receipt);
+
+  const beforeFailure = memory.ticket(donor);
+  fail = true;
+  await assert.rejects(manager.refresh(), { kind: 'network' });
+  assert.equal(memory.get(donor, id), undefined);
+  fail = false;
+  await manager.refresh();
+  memory.reconcile(donor, status, now, beforeFailure);
+  assert.equal(memory.get(donor, id), undefined);
+  memory.reconcile(donor, status, now, memory.ticket(donor));
+  assert.equal(memory.get(donor, id), receipt);
+});
+
+test('the original account can revalidate its own OTP after switching, and confirmed access loss removes it', async (t) => {
+  const original = account();
+  const alternate = { ...original, id: site };
+  const session = sessionHarness(original);
+  let verification = 'VERIFIED';
+  const manager = createOrganisationScope(session, scope.apiScope, async () => membership('DONOR', 'OWNER', verification));
+  const memory = createDonorOtpMemory(manager.isCurrent);
+  const detach = [manager.connect(), manager.subscribeInvalidation(memory.hide), manager.subscribeAccessChange(memory.hide),
+    manager.subscribeMembership((accountId, confirmed) => memory.retainOrganisation(
+      accountId, confirmed?.organisation.verification_status === 'VERIFIED' ? confirmed.organisation.id : undefined,
+    ))];
+  t.after(() => { memory.clear(); for (const release of detach) release(); });
+  const { scope: donor } = await manager.refresh();
+  const receipt = { issuance_id: other, expires_at: end, code: '000049' };
+  const status = { id, issuance_id: other, expires_at: end, state: 'CURRENT', attempt_limit_until: null };
+  const now = Date.parse(end) - 30_000;
+  memory.setForeground(true);
+  const beforeSwitch = memory.ticket(donor);
+  memory.remember(donor, status, receipt, now, beforeSwitch);
+  session.publish({ status: 'signed-out' });
+  assert.equal(memory.get(donor, id), undefined);
+  session.publish({ status: 'signed-in', account: alternate });
+  const { scope: switched } = await manager.refresh();
+  memory.remember(donor, status, receipt, now, beforeSwitch);
+  memory.reconcile(switched, status, now, memory.ticket(switched));
+  assert.equal(memory.get(donor, id), undefined);
+  assert.equal(memory.get(switched, id), undefined);
+
+  const alternateStatus = { ...status, issuance_id: site };
+  memory.remember(switched, alternateStatus, { ...receipt, issuance_id: site }, now, memory.ticket(switched));
+  session.publish({ status: 'signed-in', account: original });
+  const { scope: returned } = await manager.refresh();
+  assert.notEqual(returned, donor);
+  assert.equal(memory.get(returned, id), undefined);
+  memory.reconcile(returned, status, now, beforeSwitch);
+  assert.equal(memory.get(returned, id), undefined);
+  memory.reconcile(returned, status, now, memory.ticket(returned));
+  assert.equal(memory.get(returned, id), receipt);
+  assert.equal(memory.get(switched, id), undefined);
+
+  verification = 'SUSPENDED';
+  await manager.refresh();
+  assert.equal(memory.get(returned, id), undefined);
+  verification = 'VERIFIED';
+  await manager.refresh();
+  memory.reconcile(returned, status, now, memory.ticket(returned));
+  assert.equal(memory.get(returned, id), undefined);
+  session.publish({ status: 'signed-in', account: alternate });
+  const { scope: alternateReturned } = await manager.refresh();
+  memory.reconcile(alternateReturned, alternateStatus, now, memory.ticket(alternateReturned));
+  assert.equal(memory.get(alternateReturned, id)?.issuance_id, site);
+});
+
+test('expired, superseded and invalidated OTPs are removed on revalidation', (t) => {
+  const memory = createDonorOtpMemory((candidate) => candidate === scope);
+  t.after(memory.clear);
+  memory.setForeground(true);
+  const receipt = { issuance_id: other, expires_at: end, code: '000049' };
+  const status = { id, issuance_id: other, expires_at: end, state: 'CURRENT', attempt_limit_until: null };
+  const now = Date.parse(end) - 30_000;
+  for (const update of [{ issuance_id: site }, { state: 'INVALIDATED' }, { state: 'EXPIRED' }]) {
+    memory.remember(scope, status, receipt, now, memory.ticket(scope));
+    memory.reconcile(scope, { ...status, ...update }, now, memory.ticket(scope));
+    assert.equal(memory.get(scope, id), undefined);
+  }
+  memory.remember(scope, status, receipt, now, memory.ticket(scope));
+  memory.reconcile(scope, status, Date.parse(end), memory.ticket(scope));
+  memory.reconcile(scope, status, now, memory.ticket(scope));
+  assert.equal(memory.get(scope, id), undefined);
+});
 
 for (const role of ['DONOR', 'RECIPIENT']) {
   test(`${role} access separates member reads, owner writes and pending location creation`, () => {
