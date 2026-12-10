@@ -1,5 +1,7 @@
 # FoodBridge — matching and allocation engine
 
+This document preserves the historical request-driven design. The approved showcase uses direct reservations. Checkpoint 4 retains approximate straight-line distance for geographic discovery, with eligibility scoped by the approved roadmap. The historical scoring, offers, rematching and optimisation algorithms remain reference material. [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
 ## Purpose and boundaries
 Maximize eligible surplus allocated, then prioritize reasonable proximity, recipient demand and urgency. The engine recommends quantities; only the database service may reserve or change state. It is not a food-safety assessor or a guarantee of feasible transport. Work with synthetic fixtures until approved real pilot. No external dataset or AI required.
 
@@ -7,6 +9,8 @@ Maximize eligible surplus allocated, then prioritize reasonable proximity, recip
 Donation: UUID, verified donor, category, available integer servings, valid coordinates, preparation and collection deadline, storage requirements, handling declaration, allergen declaration and attestation. Request: UUID, verified recipient, outstanding demand, available capacity, coordinates, accepted categories, supported storage, excluded allergens, urgency, availability interval, max distance and lifecycle. Inject UTC `now`; no reading system clock in pure functions. Snapshot includes algorithm version, config and deterministic order. Use outstanding capacity after reservations and completions, not original quantities. See DATABASE.md.
 
 ## 1. Hard eligibility rules
+
+A donation with unknown preparation time is ineligible for future automatic matching. Use a structured missing-preparation reason and stop before scoring. Creation time and attestation time are never substitutes for preparation time. An owner can supply a known time through a freshly attested edit, subject to the existing state and time checks.
 For new offers, reject with a structured reason if either org is unverified or inactive, listing/request is not OPEN, available supply or effective demand is zero, coordinates or metadata are missing or invalid, donor attestation is absent, allergens are unknown or intersect excluded allergens, category or storage is incompatible, current time >= donor deadline or recipient availability end, or there is no overlap between `[now, collection_deadline)` and `[availability_start, availability_end)`. Reject if straight-line distance exceeds recipient max distance. Do not infer road ETA or actual safety from a distance cutoff. For later routing/collector phase, check explicit travel/handling/capacity constraints with valid road estimates before confirming route feasibility; if unavailable, label unknown and require authorized review. Skip recipients who rejected the same donation during its current lifecycle to avoid offer loops. Candidate scores are never computed for failed mandatory conditions. Acceptance uses the eligibility and reservation checks in section 5.
 
 ## 2. Haversine distance (MVP)

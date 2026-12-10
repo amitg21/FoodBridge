@@ -1,13 +1,29 @@
 from argparse import Namespace
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from re import sub
 from uuid import uuid4
 
 import pytest
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import CheckConstraint, delete, func, insert, inspect, select, text
+from sqlalchemy import (
+    CheckConstraint,
+    Delete,
+    MetaData,
+    Table,
+    UniqueConstraint,
+    delete,
+    func,
+    insert,
+    inspect,
+    select,
+    text,
+)
+from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from alembic import command
@@ -25,7 +41,28 @@ from app.models import (
 )
 
 pytestmark = pytest.mark.mysql
-IDENTITY_TABLES = set(Base.metadata.tables)
+IDENTITY_TABLES_0002 = {
+    "audit_logs",
+    "locations",
+    "organisation_members",
+    "organisations",
+    "refresh_sessions",
+    "users",
+}
+IDENTITY_TABLES = IDENTITY_TABLES_0002 | {"idempotency_keys"}
+SUPPLY_DEMAND_TABLES = {"donations", "food_safety_records", "food_requests"}
+OTP_TABLES = {"reservation_otp_issuances", "reservation_otp_attempts"}
+TABLES_BY_REVISION = {
+    "0001": set(),
+    "0002": IDENTITY_TABLES_0002,
+    "0003": IDENTITY_TABLES,
+    "0004": IDENTITY_TABLES,
+    "0005": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
+    "0006": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
+    "0007": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
+    "0008": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES | {"reservations"},
+    "0009": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES | {"reservations"} | OTP_TABLES,
+}
 VERSION_TABLE = "alembic_version"
 EXPIRES = datetime(2035, 1, 1)
 
@@ -99,6 +136,43 @@ def migration_config(*arguments: str) -> Config:
     )
 
 
+def reflect_revision(connection: Connection, names: Iterable[str]) -> dict[str, Table]:
+    metadata = MetaData()
+    return {
+        name: Table(name, metadata, autoload_with=connection, resolve_fks=False)
+        for name in sorted(names)
+    }
+
+
+def snapshot_rows(database: Database, tables: dict[str, Table]):
+    with database.engine.connect() as connection:
+        return {
+            name: connection.execute(select(table).order_by(table.c.id)).all()
+            for name, table in tables.items()
+        }
+
+
+@contextmanager
+def cleanup_migration_fixture(
+    database: Database, *statements: Delete
+) -> Iterator[None]:
+    failure = None
+    try:
+        yield
+    except BaseException as error:
+        failure = error
+        raise
+    finally:
+        try:
+            with database.engine.begin() as connection:
+                for statement in statements:
+                    connection.execute(statement)
+        except Exception as cleanup_error:
+            if failure is None:
+                raise
+            failure.add_note(f"Disposable fixture cleanup also failed: {cleanup_error}")
+
+
 def test_development_migration_refuses_runtime_account(monkeypatch) -> None:
     monkeypatch.setenv("DB_HOST", "127.0.0.1")
     monkeypatch.setenv("DB_PORT", "3306")
@@ -127,47 +201,56 @@ def migrated_database():
                 "SELECT DATABASE(), CURRENT_USER()"
             ).one() == ("foodbridge_test", "foodbridge_test@127.0.0.1")
             present = set(inspect(connection).get_table_names())
-            assert present <= IDENTITY_TABLES | {VERSION_TABLE}
-            for table in Base.metadata.tables.values():
-                if table.name in present:
-                    assert (
-                        connection.scalar(select(func.count()).select_from(table)) == 0
-                    ), (
-                        "Existing test fixtures must be removed before running migration cycles."
-                    )
+            assert present <= TABLES_BY_REVISION["0009"] | {VERSION_TABLE}
+            versions = (
+                connection.exec_driver_sql("SELECT version_num FROM alembic_version")
+                .scalars()
+                .all()
+                if VERSION_TABLE in present
+                else []
+            )
+            if versions:
+                assert len(versions) == 1 and versions[0] in TABLES_BY_REVISION
+                assert present == TABLES_BY_REVISION[versions[0]] | {VERSION_TABLE}, (
+                    "Test schema does not match its revision. Review it before migration cycling."
+                )
+            else:
+                assert present <= {VERSION_TABLE}, "Test schema has unversioned tables."
+            for table in reflect_revision(
+                connection, present - {VERSION_TABLE}
+            ).values():
+                assert (
+                    connection.scalar(select(func.count()).select_from(table)) == 0
+                ), (
+                    f"Disposable table {table.name} contains rows. Inspect fixture residue before running migration cycles."
+                )
 
-        if present & IDENTITY_TABLES:
+        if versions:
+            assert_schema(database, versions[0])
+
+        if present & TABLES_BY_REVISION["0006"]:
             command.downgrade(config, "0001")
         else:
             command.upgrade(config, "0001")
-        with database.engine.connect() as connection:
-            assert set(inspect(connection).get_table_names()) == {VERSION_TABLE}
-            assert (
-                connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0001"
-            )
+        assert_schema(database, "0001")
 
         command.upgrade(config, "0002")
-        with database.engine.connect() as connection:
-            assert set(inspect(connection).get_table_names()) == (
-                IDENTITY_TABLES - {"idempotency_keys"}
-            ) | {VERSION_TABLE}
+        assert_schema(database, "0002")
         command.upgrade(config, "0003")
+        assert_schema(database, "0003")
         check_verification_version_migration(database, config)
-        assert_identity_schema(database)
+        assert_schema(database, "0004")
         with pytest.raises(SystemExit, match="disposable=yes"):
             command.downgrade(migration_config("target=test"), "0001")
-        assert_identity_schema(database)
+        assert_schema(database, "0004")
+
+        check_supply_demand_migration(database, config)
+        check_otp_migration(database, config)
 
         command.downgrade(config, "0002")
-        with database.engine.connect() as connection:
-            assert "idempotency_keys" not in inspect(connection).get_table_names()
-            assert (
-                connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0002"
-            )
+        assert_schema(database, "0002")
         command.upgrade(config, "head")
-        assert_identity_schema(database)
+        assert_schema(database, "0009")
 
         command.downgrade(config, "base")
         with database.engine.begin() as connection:
@@ -181,9 +264,9 @@ def migrated_database():
             assert not inspect(connection).get_table_names()
 
         command.upgrade(config, "head")
-        assert_identity_schema(database)
+        assert_schema(database, "0009")
         command.upgrade(config, "head")
-        assert_identity_schema(database)
+        assert_schema(database, "0009")
         command.check(config)
         yield database
     finally:
@@ -195,8 +278,10 @@ def check_verification_version_migration(database: Database, config: Config) -> 
     admin_id = str(uuid4())
     decided_at = datetime(2026, 11, 30, 12, 0, 0, 123456)
     with database.engine.begin() as connection:
+        tables = reflect_revision(connection, ("users", "organisations"))
+        users, organisations = tables["users"], tables["organisations"]
         connection.execute(
-            insert(User).values(
+            insert(users).values(
                 id=admin_id,
                 email_normalized=f"{admin_id}@example.invalid",
                 role="ADMIN",
@@ -205,7 +290,7 @@ def check_verification_version_migration(database: Database, config: Config) -> 
             )
         )
         connection.execute(
-            insert(Organisation).values(
+            insert(organisations).values(
                 id=organisation_id,
                 name="Synthetic before upgrade",
                 type="DONOR",
@@ -226,37 +311,443 @@ def check_verification_version_migration(database: Database, config: Config) -> 
         expected = ("Synthetic before upgrade", "VERIFIED", admin_id, decided_at)
         assert stored == (expected + (0,) if versioned else expected)
 
-    command.upgrade(config, "0004")
-    assert_preserved(versioned=True)
-    with pytest.raises(SystemExit, match="disposable=yes"):
-        command.downgrade(migration_config("target=test"), "0003")
-    assert_preserved(versioned=True)
-    command.downgrade(config, "0003")
-    assert_preserved(versioned=False)
-    command.upgrade(config, "0004")
-    assert_preserved(versioned=True)
+    with cleanup_migration_fixture(
+        database,
+        organisations.delete().where(organisations.c.id == organisation_id),
+        users.delete().where(users.c.id == admin_id),
+    ):
+        command.upgrade(config, "0004")
+        assert_preserved(versioned=True)
+        with pytest.raises(SystemExit, match="disposable=yes"):
+            command.downgrade(migration_config("target=test"), "0003")
+        assert_preserved(versioned=True)
+        command.downgrade(config, "0003")
+        assert_preserved(versioned=False)
+        command.upgrade(config, "0004")
+        assert_preserved(versioned=True)
 
+
+def check_supply_demand_migration(database: Database, config: Config) -> None:
+    """Compare all Phase 1 rows, including committed versions and audit references."""
+    user_id, admin_id, org_id, location_id, audit_id = (str(uuid4()) for _ in range(5))
+    decided_at = datetime(2026, 12, 3, 12, 0, 0, 123456)
     with database.engine.begin() as connection:
+        tables = reflect_revision(connection, IDENTITY_TABLES)
+        for actor_id, role in ((user_id, "DONOR"), (admin_id, "ADMIN")):
+            connection.execute(
+                insert(tables["users"]).values(
+                    id=actor_id,
+                    role=role,
+                    email_normalized=f"{actor_id}@example.invalid",
+                    display_name="Synthetic migration actor",
+                    password_hash="fixture-only",
+                )
+            )
         connection.execute(
-            delete(Organisation).where(Organisation.id == organisation_id)
+            insert(tables["organisations"]).values(
+                id=org_id,
+                name="Synthetic migration organisation",
+                type="DONOR",
+                verification_status="VERIFIED",
+                verification_version=3,
+                verified_by=admin_id,
+                verified_at=decided_at,
+            )
         )
-        connection.execute(delete(User).where(User.id == admin_id))
+        connection.execute(
+            insert(tables["organisation_members"]).values(
+                id=str(uuid4()),
+                user_id=user_id,
+                organisation_id=org_id,
+                membership_role="OWNER",
+            )
+        )
+        connection.execute(
+            insert(tables["locations"]).values(
+                id=location_id,
+                organisation_id=org_id,
+                label="Synthetic migration location",
+                address_private="Synthetic fixture",
+                latitude=Decimal("0.000001"),
+                longitude=Decimal("-0.000001"),
+            )
+        )
+        connection.execute(
+            insert(tables["refresh_sessions"]).values(
+                id=str(uuid4()),
+                user_id=user_id,
+                token_digest=bytes(range(32)),
+                expires_at=EXPIRES,
+            )
+        )
+        connection.execute(
+            insert(tables["audit_logs"]).values(
+                id=audit_id,
+                actor_user_id=admin_id,
+                entity_id=org_id,
+                entity_type="organisation",
+                action="ORGANISATION_VERIFICATION",
+                created_at=decided_at,
+                sanitized_metadata={
+                    "from_status": "SUSPENDED",
+                    "to_status": "VERIFIED",
+                    "verification_version": 3,
+                    "reason": "REVIEW_COMPLETED",
+                },
+            )
+        )
+        connection.execute(
+            insert(tables["idempotency_keys"]).values(
+                id=str(uuid4()),
+                user_id=admin_id,
+                operation="organisation.verify",
+                key=bytes(32),
+                request_digest=bytes(reversed(range(32))),
+                safe_result_reference=audit_id,
+                expires_at=EXPIRES,
+            )
+        )
+
+    # The nested food fixture cleans up before these referenced identity rows.
+    cleanup = (
+        ("idempotency_keys", "safe_result_reference", [audit_id]),
+        ("audit_logs", "id", [audit_id]),
+        ("refresh_sessions", "user_id", [user_id]),
+        ("organisation_members", "organisation_id", [org_id]),
+        ("locations", "id", [location_id]),
+        ("organisations", "id", [org_id]),
+        ("users", "id", [user_id, admin_id]),
+    )
+    with cleanup_migration_fixture(
+        database,
+        *(
+            tables[name].delete().where(tables[name].c[field].in_(ids))
+            for name, field, ids in cleanup
+        ),
+    ):
+        before = snapshot_rows(database, tables)
+        command.upgrade(config, "0005")
+        assert_schema(database, "0005")
+        assert snapshot_rows(database, tables) == before
+        command.upgrade(config, "0005")
+        assert snapshot_rows(database, tables) == before
+        with pytest.raises(SystemExit, match="disposable=yes"):
+            command.downgrade(migration_config("target=test"), "0004")
+        assert_schema(database, "0005")
+        command.downgrade(config, "0004")
+        assert_schema(database, "0004")
+        assert snapshot_rows(database, tables) == before
+        command.upgrade(config, "0005")
+        assert_schema(database, "0005")
+        assert snapshot_rows(database, tables) == before
+        check_optional_preparation_migration(database, config, org_id, location_id)
+        assert snapshot_rows(database, tables) == before
 
 
-def assert_identity_schema(database: Database) -> None:
+def check_optional_preparation_migration(
+    database: Database, config: Config, org_id: str, location_id: str
+) -> None:
+    donation_id, unknown_id, declaration_id = (str(uuid4()) for _ in range(3))
+    prepared = datetime(2035, 1, 1, 11, 30, 45, 123456)
+    deadline = prepared + timedelta(hours=1)
+    fixture = {
+        "donor_org_id": org_id,
+        "location_id": location_id,
+        "food_name": "Synthetic migration donation",
+        "category": "COOKED_VEG",
+        "total_servings": 3,
+        "collection_deadline": deadline,
+    }
+    with database.engine.begin() as connection:
+        tables = reflect_revision(connection, ("donations", "food_safety_records"))
+        donations, declarations = tables["donations"], tables["food_safety_records"]
+        connection.execute(
+            donations.insert().values(
+                id=donation_id, preparation_at=prepared, **fixture
+            )
+        )
+        connection.execute(
+            declarations.insert().values(
+                id=declaration_id,
+                donation_id=donation_id,
+                storage_requirement="CHILLED",
+                handling_declaration="Synthetic migration declaration",
+                allergen_codes=[],
+                allergens_known=True,
+                donor_attested_at=prepared,
+            )
+        )
+
+    def snapshot():
+        with database.engine.connect() as connection:
+            return (
+                connection.execute(
+                    select(donations).where(donations.c.id == donation_id)
+                ).one(),
+                connection.execute(
+                    select(declarations).where(
+                        declarations.c.donation_id == donation_id
+                    )
+                ).one(),
+            )
+
+    with cleanup_migration_fixture(
+        database,
+        declarations.delete().where(declarations.c.id == declaration_id),
+        donations.delete().where(donations.c.id.in_([donation_id, unknown_id])),
+    ):
+        before = snapshot()
+        command.upgrade(config, "0006")
+        assert_schema(database, "0006")
+        assert snapshot() == before
+        with database.engine.begin() as connection:
+            connection.execute(
+                donations.insert().values(id=unknown_id, preparation_at=None, **fixture)
+            )
+            assert (
+                connection.execute(
+                    select(donations.c.preparation_at).where(
+                        donations.c.id == unknown_id
+                    )
+                ).scalar_one()
+                is None
+            )
+            # PyMySQL maps CHECK error 3819 to OperationalError.
+            with pytest.raises((IntegrityError, OperationalError)) as error:
+                connection.execute(
+                    donations.insert().values(
+                        id=str(uuid4()), preparation_at=deadline, **fixture
+                    )
+                )
+            assert error.value.orig.args[0] == 3819
+            assert "ck_donations_time_window" in error.value.orig.args[1]
+        with pytest.raises(SystemExit, match="disposable=yes"):
+            command.downgrade(migration_config("target=test"), "0005")
+        with pytest.raises(SystemExit, match="unknown preparation"):
+            command.downgrade(config, "0005")
+        assert_schema(database, "0006")
+        with database.engine.begin() as connection:
+            connection.execute(donations.delete().where(donations.c.id == unknown_id))
+        command.downgrade(config, "0005")
+        assert_schema(database, "0005")
+        assert snapshot() == before
+        command.upgrade(config, "0006")
+        assert_schema(database, "0006")
+        assert snapshot() == before
+        command.upgrade(config, "0007")
+        assert_schema(database, "0007")
+        assert snapshot() == before
+        with database.engine.begin() as connection:
+            tables_at_0007 = reflect_revision(connection, TABLES_BY_REVISION["0007"])
+            listings = tables_at_0007["donations"]
+            assert (
+                connection.scalar(
+                    select(listings.c.listing_kind).where(listings.c.id == donation_id)
+                )
+                == "DECLARED"
+            )
+            connection.execute(
+                listings.insert().values(
+                    id=unknown_id, listing_kind="SYNTHETIC", **fixture
+                )
+            )
+            with pytest.raises((IntegrityError, OperationalError)) as error:
+                connection.execute(
+                    listings.insert().values(
+                        id=str(uuid4()),
+                        listing_kind="SYNTHETIC",
+                        preparation_at=prepared,
+                        **fixture,
+                    )
+                )
+            assert error.value.orig.args[0] == 3819
+            assert "ck_donations_listing_kind" in error.value.orig.args[1]
+        with pytest.raises(SystemExit, match="synthetic listings"):
+            command.downgrade(config, "0006")
+        preserved = snapshot_rows(database, tables_at_0007)
+        command.upgrade(config, "0008")
+        assert_schema(database, "0008")
+        assert snapshot_rows(database, tables_at_0007) == preserved
+        with database.engine.connect() as connection:
+            assert (
+                connection.exec_driver_sql(
+                    "SELECT COUNT(*) FROM reservations"
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                connection.exec_driver_sql(
+                    "SELECT COUNT(*) FROM donations WHERE pickup_snapshot IS NOT NULL"
+                ).scalar_one()
+                == 0
+            )
+        with pytest.raises(SystemExit, match="disposable=yes"):
+            command.downgrade(migration_config("target=test"), "0007")
+        command.downgrade(config, "0007")
+        assert snapshot_rows(database, tables_at_0007) == preserved
+        with database.engine.begin() as connection:
+            connection.execute(donations.delete().where(donations.c.id == unknown_id))
+        command.downgrade(config, "0006")
+        assert_schema(database, "0006")
+        assert snapshot() == before
+        command.upgrade(config, "0007")
+        assert_schema(database, "0007")
+        assert snapshot() == before
+
+
+def check_otp_migration(database: Database, config: Config) -> None:
+    command.upgrade(config, "0008")
+    actor, donor, recipient, location, donation_id = [str(uuid4()) for _ in range(5)]
+    reservation_ids = [str(uuid4()) for _ in range(3)]
+    created = datetime(2034, 12, 31)
+    with database.engine.begin() as connection:
+        tables = reflect_revision(connection, TABLES_BY_REVISION["0008"])
+    users, orgs, locations, donations, reservations, audits, keys = (
+        tables[name]
+        for name in (
+            "users",
+            "organisations",
+            "locations",
+            "donations",
+            "reservations",
+            "audit_logs",
+            "idempotency_keys",
+        )
+    )
+    with cleanup_migration_fixture(
+        database,
+        keys.delete().where(keys.c.user_id == actor),
+        audits.delete().where(audits.c.actor_user_id == actor),
+        reservations.delete().where(reservations.c.id.in_(reservation_ids)),
+        donations.delete().where(donations.c.id == donation_id),
+        locations.delete().where(locations.c.id == location),
+        orgs.delete().where(orgs.c.id.in_([donor, recipient])),
+        users.delete().where(users.c.id == actor),
+    ):
+        event = str(uuid4())
+        with database.engine.begin() as connection:
+            connection.execute(
+                users.insert().values(
+                    id=actor,
+                    display_name="Fixture owner",
+                    role="RECIPIENT",
+                    email_normalized=f"{actor}@example.invalid",
+                    password_hash="fixture",
+                )
+            )
+            connection.execute(
+                orgs.insert(),
+                [
+                    {"id": donor, "name": "Synthetic donor", "type": "DONOR"},
+                    {
+                        "id": recipient,
+                        "name": "Synthetic recipient",
+                        "type": "RECIPIENT",
+                    },
+                ],
+            )
+            connection.execute(
+                locations.insert().values(
+                    id=location,
+                    organisation_id=donor,
+                    label="Fixture",
+                    address_private="Synthetic location",
+                    latitude=0,
+                    longitude=0,
+                )
+            )
+            connection.execute(
+                donations.insert().values(
+                    id=donation_id,
+                    donor_org_id=donor,
+                    location_id=location,
+                    food_name="Synthetic meal",
+                    category="COOKED_VEG",
+                    total_servings=10,
+                    reserved_servings=3,
+                    collection_deadline=EXPIRES,
+                    listing_kind="SYNTHETIC",
+                    pickup_snapshot={
+                        "label": "Fixture",
+                        "address": "Synthetic location",
+                    },
+                )
+            )
+            connection.execute(
+                reservations.insert(),
+                [
+                    {
+                        "id": id_,
+                        "donation_id": donation_id,
+                        "recipient_org_id": recipient,
+                        "servings": 3,
+                        "status": status,
+                        "created_at": created,
+                        "expires_at": EXPIRES,
+                        "ended_at": ended,
+                    }
+                    for id_, (status, ended) in zip(
+                        reservation_ids,
+                        [
+                            ("ACTIVE", None),
+                            ("CANCELLED", created + timedelta(hours=1)),
+                            ("EXPIRED", EXPIRES),
+                        ],
+                        strict=True,
+                    )
+                ],
+            )
+            connection.execute(
+                audits.insert().values(
+                    id=event,
+                    actor_user_id=actor,
+                    entity_type="reservation",
+                    entity_id=reservation_ids[0],
+                    action="RESERVATION_CREATED",
+                    sanitized_metadata={
+                        "donation_id": donation_id,
+                        "organisation_id": recipient,
+                    },
+                )
+            )
+            connection.execute(
+                keys.insert().values(
+                    id=str(uuid4()),
+                    user_id=actor,
+                    operation="reservation.create",
+                    key=bytes(32),
+                    request_digest=bytes(32),
+                    safe_result_reference=event,
+                    expires_at=EXPIRES,
+                )
+            )
+        preserved = snapshot_rows(database, tables)
+        command.upgrade(config, "0009")
+        assert_schema(database, "0009")
+        assert snapshot_rows(database, tables) == preserved
+        with database.engine.connect() as connection:
+            assert all(
+                connection.execute(text(f"SELECT COUNT(*) FROM {name}")).scalar_one()
+                == 0
+                for name in OTP_TABLES
+            )
+        command.check(config)
+        with pytest.raises(SystemExit, match="disposable=yes"):
+            command.downgrade(migration_config("target=test"), "0008")
+        command.downgrade(config, "0008")
+        assert_schema(database, "0008")
+        assert snapshot_rows(database, tables) == preserved
+
+
+def assert_schema(database: Database, revision: str) -> None:
+    tables = TABLES_BY_REVISION[revision]
     with database.engine.connect() as connection:
         inspector = inspect(connection)
-        assert set(inspector.get_table_names()) == IDENTITY_TABLES | {VERSION_TABLE}
+        assert set(inspector.get_table_names()) == tables | {VERSION_TABLE}
         assert (
-            connection.scalar(text("SELECT version_num FROM alembic_version")) == "0004"
+            connection.scalar(text("SELECT version_num FROM alembic_version"))
+            == revision
         )
-        version = next(
-            column
-            for column in inspector.get_columns("organisations")
-            if column["name"] == "verification_version"
-        )
-        assert version["type"].unsigned
-        assert version["default"] in {"0", "'0'"}
         schema_collation = connection.scalar(
             text(
                 "SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA "
@@ -267,21 +758,39 @@ def assert_identity_schema(database: Database) -> None:
             "SELECT TABLE_NAME, ENGINE, TABLE_COLLATION FROM information_schema.TABLES "
             "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME <> 'alembic_version'"
         ).all()
-        assert len(table_info) == len(IDENTITY_TABLES)
+        assert len(table_info) == len(tables)
         assert all(
             engine == "InnoDB" and collation == schema_collation
             for _, engine, collation in table_info
         )
 
-        for table in Base.metadata.tables.values():
-            name = table.name
+        for name in tables:
+            table = Base.metadata.tables[name]
             reflected = {
                 column["name"]: column for column in inspector.get_columns(name)
             }
-            assert set(reflected) == set(table.columns.keys())
-            for column in table.columns:
+            columns = set(table.columns.keys())
+            if name == "organisations" and revision < "0004":
+                columns.remove("verification_version")
+            if name == "donations" and revision < "0007":
+                columns.remove("listing_kind")
+            if name == "donations" and revision < "0008":
+                columns.remove("pickup_snapshot")
+            assert set(reflected) == columns
+            for column_name in columns:
+                column = table.columns[column_name]
                 actual = reflected[column.name]
-                assert actual["nullable"] == column.nullable
+                nullable = column.nullable
+                if (
+                    name == "donations"
+                    and column.name == "preparation_at"
+                    and revision < "0006"
+                ):
+                    nullable = False
+                assert actual["nullable"] == nullable
+                if column.name == "verification_version":
+                    assert actual["type"].unsigned
+                    assert actual["default"] in {"0", "'0'"}
                 if getattr(column.type, "collation", None):
                     assert actual["type"].collation == column.type.collation
                 if column.name in {"created_at", "updated_at"}:
@@ -298,15 +807,90 @@ def assert_identity_schema(database: Database) -> None:
                 constraint.name
                 for constraint in table.constraints
                 if isinstance(constraint, CheckConstraint)
-            }
+                and (
+                    revision >= "0007" or constraint.name != "ck_donations_listing_kind"
+                )
+                and (
+                    revision >= "0008"
+                    or constraint.name != "ck_donations_pickup_snapshot"
+                )
+                and (
+                    revision >= "0009" or constraint.name != "ck_reservations_lifecycle"
+                )
+            } | (
+                {"ck_reservations_status"}
+                if name == "reservations" and revision == "0008"
+                else set()
+            )
             assert {
                 fk["name"]: fk.get("options", {}).get("ondelete", "RESTRICT")
                 for fk in inspector.get_foreign_keys(name)
             } == {fk.name: fk.ondelete for fk in table.foreign_key_constraints}
+            if name in SUPPLY_DEMAND_TABLES | {"reservations"}:
+                for column in table.columns:
+                    if column.name not in columns:
+                        continue
+                    actual = reflected[column.name]
+                    assert isinstance(actual["type"], type(column.type))
+                    for attribute in (
+                        "length",
+                        "fsp",
+                        "precision",
+                        "scale",
+                        "display_width",
+                    ):
+                        expected = getattr(column.type, attribute, None)
+                        if expected is not None:
+                            assert getattr(actual["type"], attribute) == expected
+                    assert bool(getattr(actual["type"], "unsigned", False)) == bool(
+                        getattr(column.type, "unsigned", False)
+                    )
+                    if column.name in {"reserved_servings", "completed_servings"}:
+                        assert actual["default"].strip("'") == "0"
+                    elif column.name == "lifecycle":
+                        assert actual["default"].strip("'") == "OPEN"
+                    elif column.name == "listing_kind":
+                        assert actual["default"].strip("'") == "DECLARED"
+                    elif column.name in {"open_slot", "active_slot"}:
+                        generated = actual["computed"]
+                        assert generated["persisted"] is False
+                        normalized = sub(
+                            r"[\s()`]|_utf8mb[34]", "", generated["sqltext"]
+                        )
+                        predicate = (
+                            "LIFECYCLE='OPEN'"
+                            if column.name == "open_slot"
+                            else "STATUS='ACTIVE'"
+                        )
+                        assert (
+                            normalized.upper() == f"CASEWHEN{predicate}THEN1ELSENULLEND"
+                        )
+                    elif column.name not in {"created_at", "updated_at"}:
+                        assert actual["default"] is None
+                expected_indexes = {
+                    index.name: (list(index.columns.keys()), bool(index.unique))
+                    for index in table.indexes
+                } | {
+                    key.name: (list(key.columns.keys()), True)
+                    for key in table.constraints
+                    if isinstance(key, UniqueConstraint)
+                }
+                assert {
+                    index["name"]: (index["column_names"], bool(index["unique"]))
+                    for index in inspector.get_indexes(name)
+                } == expected_indexes
+                assert set(
+                    connection.exec_driver_sql(
+                        "SELECT DISTINCT ENFORCED FROM information_schema.TABLE_CONSTRAINTS "
+                        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s "
+                        "AND CONSTRAINT_TYPE = 'CHECK'",
+                        (name,),
+                    ).scalars()
+                ) == {"YES"}
 
 
 def test_alembic_upgrade_on_isolated_mysql(migrated_database) -> None:
-    assert_identity_schema(migrated_database)
+    assert_schema(migrated_database, "0009")
 
 
 @pytest.fixture

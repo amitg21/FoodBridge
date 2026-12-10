@@ -2,6 +2,45 @@
 
 Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access tokens on protected endpoints. All request and response models are typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope lists to the authorized user, organization or assigned resource as applicable. P1.2 covers health, readiness and authentication. P1.3 covers the organisation and onboarding location routes.
 
+The active showcase uses authentication, organisation verification, owned locations, synthetic donation management, scoped recipient discovery and direct reservations. Declared donations and recipient requests retain their APIs for compatibility. Planned request-driven endpoint contracts belong to the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+
+Checkpoint 3 accepted reservation-based OTP handover and the donor Donations and History views on 2026-12-11. Checkpoint 4 owns geographically scoped discovery. The allocation OTP, matching, collector and inbox examples below describe historical plans. [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
+## Checkpoint 3 direct handover
+
+The same loopback demo gate, bearer authentication and no-store policy apply. Both sides must remain verified for fresh OTP actions and OTP receipt replay. OTP endpoints require current `OWNER` membership on the designated side. An unrelated reservation returns `404 NOT_FOUND` and an incorrect role or membership returns `403 FORBIDDEN`.
+
+| Method and path | Contract |
+| --- | --- |
+| `GET /donations/{id}/reservations/{pickup_id}` | Owning donor owner or member. Returns the existing reservation summary with recipient display name and no precise pickup fields. |
+| `GET /reservations/{pickup_id}/otp` | Either participating verified owner. Returns `{id,state,issuance_id,issued_at,expires_at,issue_limit_until,attempt_limit_until,server_time}`. The state is `NOT_ISSUED`, `CURRENT`, `EXPIRED` or `INVALIDATED`. Issuance metadata is nullable before the first issue. Limit timestamps are nullable when open. |
+| `POST /reservations/{pickup_id}/otp/issue` | Donor owner. Send `{expected_issuance_id}` from status, using null before the first issue. Returns `200 {id,issuance_id,issued_at,expires_at,code}`. The fresh response includes the six-digit string. An authorised keyed replay returns the original metadata and null for `code`. Refresh status before displaying a fresh issue or recovering an interrupted issue. |
+| `POST /reservations/{pickup_id}/otp/verify` | Recipient owner. Send `{issuance_id,code}` with six ASCII digits as a string. Returns `200 {id,lifecycle:"COMPLETED",completed_at}`. An exact authorised replay returns the original receipt, including after the pickup deadline while the receipt is live. |
+
+Both POSTs use one existing-format `Idempotency-Key`, scoped to actor and operation for 24 hours. Successful receipt responses include `Idempotency-Replayed`. An exact replay of a saved mismatch returns `422 OTP_INVALID` without a new charge. A changed payload using the same live key returns `409 IDEMPOTENCY_CONFLICT`. Fresh actions at or beyond the reservation deadline return `409 RESERVATION_STATE_CONFLICT`. Expired current codes return `409 OTP_EXPIRED` while the pickup is still active. A missing, superseded or version-invalidated issuance, or an obsolete issuance expectation, returns `409 OTP_STALE`. An in-scope unverified organisation returns `409 ORGANISATION_STATE_CONFLICT`. A locked budget returns `429 OTP_ATTEMPT_LIMIT` or `429 OTP_ISSUE_LIMIT` with `Retry-After`. Bad shape returns `422 INVALID_INPUT`. Missing key configuration and database failures return `503 DEPENDENCY_UNAVAILABLE`.
+
+The donor client can redisplay a code already held in account-isolated process memory by calling the authorised status endpoint after navigation, foregrounding, returning to the original donor account or recovering connectivity. Display requires the same current issuance and original unexpired expiry. Status returns metadata only and consumes no issuance allowance. [Final retention acceptance](SHOWCASE_CHECKPOINT_3.md#final-otp-retention-android-acceptance)
+
+Both scoped history lists include `COMPLETED` rows with `ended_at` equal to the completion time. Recipient detail returns a null pickup place after completion. Available servings are still total minus reserved minus completed. A partial or full pickup completion does not change the donation's lifecycle. An open future listing appears in Browse only while it has positive available servings. The donor's own donation detail and history retain the listing, its serving totals and the per-reservation history, even when fully completed or past its deadline.
+
+## Checkpoint 2 direct reservations
+
+Reservation routes require loopback demo mode. All reads return `Cache-Control: no-store`. List reads use the standard `items`, `limit`, `offset`, and `total` envelope, with `view=active` by default or `view=history`. Both views sort by creation time and ID, newest first. History includes cancelled and expired reservations. The server treats `expires_at` as an exclusive deadline, so an elapsed active row appears as `EXPIRED` immediately, including before the bounded sweep releases its stored servings.
+
+| Method and path | Behaviour |
+| --- | --- |
+| `POST /reservations` | Verified recipient owner reserves `{ "donation_id": "<uuid>", "servings": 3 }` against an eligible synthetic donation from a verified donor. Requires `Idempotency-Key`. Returns `201`, `Location: /api/v1/reservations/{id}`, and a receipt with `id`, `lifecycle: ACTIVE`, and `created_at`. |
+| `GET /reservations` | Recipient owners and members list their own organisation's pickups. Each row includes the listing ID and meal name, donor display name, serving quantity, status, creation time, pickup deadline and end time. |
+| `GET /reservations/{id}` | Same recipient scope. Returns `pickup` with the frozen label and fictional address only while the reservation is active, the deadline is in the future, the donation is open and both organisations are verified. Otherwise `pickup` is null. |
+| `POST /reservations/{id}/cancel` | Verified recipient owner cancels an active, unelapsed pickup with `{}` and `Idempotency-Key`. A donor suspension leaves cancellation available to a verified recipient. Returns `200` with `id`, `lifecycle: CANCELLED`, and `cancelled_at`. |
+| `GET /donations/{id}/reservations` | Donor owners and members list reservations only for their own synthetic donation. The organisation display name is the recipient's. |
+
+Pickup and donation reservation lists carry no precise pickup fields, including active list rows. Browse detail may return `has_active_reservation: true` for the caller's organisation. Donor donation detail may return `has_reservation_history: true` after the first booking. Each flag is omitted when false. All synthetic donation editing freezes after that first booking. A verified donor owner can still cancel an open, unelapsed donation with zero reserved and completed servings. Declared donations retain their existing rules.
+
+`401` applies to invalid authentication, `403` to forbidden roles and membership actions, and `404` to inaccessible resources. `409 RESERVATION_STATE_CONFLICT` covers stale lifecycle, deadline or location, `ACTIVE_RESERVATION_CONFLICT` covers an existing active hold, and `RESERVATION_QUANTITY_CONFLICT` covers insufficient quantities. A recipient organisation that loses verification can still read its scoped history and pickup status. Its reservation mutations return `409 ORGANISATION_STATE_CONFLICT`. Expiry ignores verification status.
+
+Reserve and cancel return `Idempotency-Replayed` on successful keyed responses. The same authorised actor, operation, key and payload receives the original receipt during the replay period. Creation receipts remain eligible through the pickup deadline plus 24 hours, subject to the maximum stored timestamp. Cancellation uses the standard 24-hour replay window. Altered payloads return `409 IDEMPOTENCY_CONFLICT`. The original creation receipt can replay after cancellation or expiry, so use current pickup detail for lifecycle and access. Receipts contain no private pickup details. [Accepted Checkpoint 2 evidence](SHOWCASE_CHECKPOINT_2.md)
+
 ## Error and retry conventions
 ```json
 {"error":{"code":"ALLOCATION_CONFLICT","message":"The offer is no longer available.","details":[],"request_id":"example-request-id"}}
@@ -25,16 +64,19 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 | PATCH /organisations/{id} | Active owner of the matching organisation. Updates the organisation name. |
 | POST /organisations/{id}/verify | Active admin. Requires a verification decision and an `Idempotency-Key` header. |
 | POST /locations | Active owner of a matching PENDING or VERIFIED organisation. Returns 201. |
+| GET /locations | Active donor or recipient OWNER or MEMBER lists their own organisation's location IDs and labels. |
 | GET /locations/{id} | Active member of the matching organisation. Returns the private location fields. |
 | PATCH /locations/{id} | Active owner of a matching PENDING or VERIFIED organisation. Updates supplied location fields. |
-| POST /donations | verified donor; create listing and safety record |
-| GET /donations | donor own/admin; recipient obtains offers instead of browsing private locations |
-| GET/PATCH /donations/{id} | owner/admin read; owner edit before reservation |
-| POST /donations/{id}/cancel | donor owner; cancel eligible uncollected portions only; conflict for picked-up portions unless exception workflow |
-| POST /requests | verified recipient; one active per org/location |
-| GET /requests | recipient own/admin |
-| GET/PATCH /requests/{id} | owner/admin read; owner edit if no active reservations |
-| POST /requests/{id}/cancel | owner; release eligible reservations and rematch |
+| POST /donations | Verified donor OWNER creates a listing and donor declaration. Requires an idempotency key. |
+| GET /donations | Matching donor OWNER or MEMBER reads their organisation's listings. Active administrators can read across organisations. |
+| GET /donations/{id} | Matching donor OWNER or MEMBER reads own detail. Active administrators receive restricted detail. |
+| PATCH /donations/{id} | Verified donor OWNER edits an open, unelapsed donation with zero reserved and completed servings. |
+| POST /donations/{id}/cancel | Verified donor OWNER cancels an open, unelapsed donation with zero reserved and completed servings. Requires an idempotency key. |
+| POST /requests | Verified recipient OWNER, one OPEN request per organisation and location. Returns an immutable 201 receipt. Requires an idempotency key. |
+| GET /requests | Recipient OWNER or MEMBER within their organisation, or active administrator using the restricted projection. |
+| GET /requests/{id} | Same scope and projection as the list. |
+| PATCH /requests/{id} | Verified recipient OWNER, unelapsed OPEN request and zero reserved and completed servings. |
+| POST /requests/{id}/cancel | Same write guards as PATCH. Returns an immutable 200 receipt and frees the OPEN slot. Requires an idempotency key. Reservation release and rematching belong to Phase 3. |
 | POST /matching/run | admin or owner donor for own donation; trigger bounded job, recheck transactions |
 | GET /allocations | donor/recipient own, collector assigned, admin; state filter |
 | GET /allocations/{id} | scoped detail; precise pickup visible only after acceptance/assignment |
@@ -103,16 +145,124 @@ For a new decision, read the organisation profile and submit its `verification_s
 
 Use a new `Idempotency-Key` of 1–128 ASCII letters, digits, periods, underscores, tildes, or hyphens for each intentional verification. The key is scoped to the active administrator and verification operation. For 24 hours, a retry with the same organisation, action, expected status, expected version, and reason returns the original 200 result, including its original version, even after subsequent decisions. An exact retry of an unexpired pre-`0004` request must still omit `expected_version` and returns its stored result with version 0. These compatibility retries leave the audit history and current version untouched. Changing any of those fields with the same unexpired key returns 409. Failed operations do not consume the key. After expiry, the key can be used for a new decision subject to the usual state checks.
 
-Location coordinates allow up to six decimal places, with latitude between −90 and 90 and longitude between −180 and 180. Global ADMIN status alone gives no private location access in P1.3. Location discovery, allocation-based disclosure, and any future location-specific administrative grant are outside these routes.
+Location coordinates allow up to six decimal places, with latitude between −90 and 90 and longitude between −180 and 180. Global ADMIN status alone gives no private location access. Allocation-based disclosure and any location-specific administrative grant belong to later phases.
 
-## Representative contracts
-POST `/donations` (fictional data, valid times generated relative to demo clock; here illustrative only):
+## Owned location discovery
+
+`GET /locations` returns `{"items":[{"id":"<uuid>","label":"Synthetic site"}],"limit":20,"offset":0,"total":1}`. The organisation comes from current donor or recipient membership. Owners and members can list their own locations in any verification state. A donor or recipient without matching membership receives an empty page. Administrators and collectors receive `403 FORBIDDEN`. Missing or invalid bearer authentication and disabled accounts receive `401 INVALID_CREDENTIALS` with a Bearer challenge.
+
+The list accepts `limit` from 1 to 100 (default 20) and `offset` from 0 to 10000 (default 0). Unknown, repeated and invalid query parameters return `422 INVALID_INPUT`. Results sort by `created_at DESC, id DESC`. The scoped total and page use one read snapshot. An empty page past the last location still reports the scoped total. Dependency errors return a sanitized `503 DEPENDENCY_UNAVAILABLE`. All responses use `Cache-Control: no-store`.
+
+Each item contains only the ID and selection label. Existing membership rules govern access to private location detail. The collection supports rediscovery across sessions and devices. Labels may repeat, so use the location ID to identify a record. Location creation has no idempotency key contract. After an ambiguous creation, reconcile the scoped list before resubmitting. [Accepted synthetic verification](P2_4A_LOCATION_ACCEPTANCE.md#accepted-result-2026-12-06)
+
+## Supply and demand input contracts
+
+P2.1 supplies reusable input and audit validation. The donation routes verify location ownership in the write transaction and persist audit events with their corresponding mutations. Creation saves the donation and required donor declaration in a single transaction.
+
+| Code set | Values |
+|---|---|
+| Food category | `COOKED_VEG`, `COOKED_NON_VEG`, `BAKED_GOODS`, `FRESH_PRODUCE`, `PACKAGED_FOOD` |
+| Storage | `AMBIENT`, `HOT_CONTROLLED`, `CHILLED`, `FROZEN` |
+| Allergen | `CELERY`, `CRUSTACEANS`, `EGG`, `FISH`, `GLUTEN_CEREALS`, `LUPIN`, `MILK`, `MOLLUSCS`, `MUSTARD`, `PEANUT`, `SESAME`, `SOY`, `SULPHITES`, `TREE_NUTS` |
+| Lifecycle | `OPEN`, `CLOSED`, `EXPIRED`, `CANCELLED` |
+| Urgency | `LOW`, `MEDIUM`, `HIGH` |
+
+- Servings are JSON integers from 1 through 2147483647. Request capacity is at most demand. Numeric strings, booleans and fractional quantities are invalid. Food name and handling declaration are trimmed and limited to 160 and 500 characters respectively. Both are required and reject control characters.
+- Provided dates require an ISO-8601 time and explicit offset, with at most six fractional digits. Numeric epochs and timezone-naive values are invalid. Normalize dates to UTC and serialize them with `Z`. Donation publication and edits require a future pickup deadline. Known preparation must strictly precede the deadline and be at or before the current server clock. Requests require availability start to strictly precede availability end, and creation and edits require a future end.
+- Distance is a positive finite JSON number with at most three decimal places and a storage maximum of 99999.999 km. Recipient request create and PATCH parse bounded JSON with decimal tokens preserved before validation. Malformed JSON and validation errors return sanitized `422` responses. Any operational distance policy is independent of storage.
+- Arrays use exact codes and reject duplicates, invalid types, nulls, and omissions. Recipients select at least one category and storage capability. An explicit empty `excluded_allergens` means the recipient declared no exclusions. For a donor, `allergens_known: true` and an empty array means the donor declared none of the supported codes. `false` requires an empty array and records unknown compatibility. Future eligibility rejects unknown or missing compatibility data. These declarations carry no guarantee about actual allergens or food safety.
+- Creation input requires `attested: true` for a donor declaration. The donation service derives the organisation from the authenticated scope and records the attestation timestamp from the server clock. Server-managed IDs, lifecycle, counters, generated columns and timestamps are outside the creation payload. The specified location ID and preparation, deadline or availability dates are input fields. Services verify location ownership in the write transaction and preserve the existing private location rules.
+
+### Supply and demand audit events
+
+All events use the existing `audit_logs` table. Set `entity_type` to `donation` or `food_request`, use the resource ID as `entity_id`, and include `organisation_id` in allowlisted metadata. Owner actions have an authenticated actor and system expiry has a null actor.
+
+| Donation action | Request action | Additional metadata |
+|---|---|---|
+| `DONATION_CREATED` | `FOOD_REQUEST_CREATED` | `to_lifecycle=OPEN` |
+| `DONATION_UPDATED` | `FOOD_REQUEST_UPDATED` | `changed_fields`, a sorted list of approved field names with no values |
+| `DONATION_CANCELLED` | `FOOD_REQUEST_CANCELLED` | `from_lifecycle=OPEN`, `to_lifecycle=CANCELLED`, `reason_code=OWNER_CANCELLED` |
+| `DONATION_EXPIRED` | `FOOD_REQUEST_EXPIRED` | `from_lifecycle=OPEN`, `to_lifecycle=EXPIRED`, and `COLLECTION_DEADLINE_ELAPSED` or `AVAILABILITY_ENDED` as the respective reason code |
+
+Keep submitted values, free-text declarations, private location data, credentials, tokens and digests out of metadata. P2.2, P2.3 and P2.5 write events in the business transaction for a successful change. No-op retries, rollbacks and idempotent replays leave no duplicate audit event. Once allocation history exists, donation edits require that the donation has never been reserved. Released reservations still count as previous reservations.
+
+## Donation management
+
+**Checkpoint 1 showcase.** `POST /donations/synthetic` accepts exactly `food_name`, `category`, `total_servings`, `location_id` and `collection_deadline`. It uses the existing verified-owner and owned-location checks, key namespace and receipt format. The endpoint requires explicit local demo mode. The original create route still requires a declaration. Owner reads include `listing_kind` (`DECLARED` or `SYNTHETIC`). Synthetic rows return `safety: null` and `preparation_at: null`. Synthetic edits accept only the five listing fields. Listing kind cannot be edited. Synthetic cancellation uses the existing endpoint and replay contract in demo mode.
+
+Verified recipient members can use `GET /donations/discovery` with optional `category`, `limit` (1–100) and `offset` (0–10000), and `GET /donations/discovery/{id}`. Results contain only `id`, `food_name`, `category`, `donor_display_name`, `available_servings` and `collection_deadline`. The display name is the donor organisation name. The feed requires a verified donor, owned pickup location, future deadline, positive availability and an open synthetic listing. Pages sort by deadline then ID. Missing or filtered details return 404. Ineligible actors receive 403 while demo mode is enabled. Discovery and synthetic creation return 404 while demo mode is disabled. [Local acceptance procedure](SHOWCASE_CHECKPOINT_1.md)
+
+| Caller | Reads | Writes |
+|---|---|---|
+| Missing or invalid bearer, or disabled account | `401 INVALID_CREDENTIALS` | Same |
+| Donor OWNER of a verified organisation | Own organisation, including history | Own organisation, subject to state and input checks |
+| Donor MEMBER | Own organisation, including history | `403 FORBIDDEN` in own scope |
+| Donor OWNER of a pending, rejected or suspended organisation | Own organisation, including history | `409 ORGANISATION_STATE_CONFLICT` in own scope |
+| Donor with no matching membership | Empty list, `404 NOT_FOUND` for detail | `403 FORBIDDEN` for create and `404 NOT_FOUND` for ID-scoped operations |
+| Active administrator | All organisations with restricted detail | `403 FORBIDDEN` |
+| Recipient or collector | `403 FORBIDDEN` | `403 FORBIDDEN` |
+
+Missing and out-of-scope donations and locations use the same `404 NOT_FOUND` for scoped donor lookups. Admin read access does not grant access to the private location record. Mutation body limits are 8 KiB, including streamed requests. Malformed input returns a sanitized `422 INVALID_INPUT`. Oversize bodies return `413 REQUEST_TOO_LARGE`. A list page, detail or mutation encountering an in-scope donation with a missing declaration returns a generic `503 DEPENDENCY_UNAVAILABLE`. All responses use `Cache-Control: no-store`.
+
+**Create.** Submit `POST /donations` with an `Idempotency-Key` header. The example uses fictional dates relative to a demo clock.
+
+On revision `0006`, omitting `preparation_at` or sending JSON `null` records unknown preparation. Both use the same idempotency fingerprint. Timestamped requests retain their existing fingerprint, including normalized UTC and allergen ordering. The pickup deadline and food declaration remain required.
+
 ```json
 {"food_name":"Rice and dal","category":"COOKED_VEG","total_servings":150,"location_id":"<uuid>","preparation_at":"2026-11-26T08:00:00Z","collection_deadline":"2026-11-26T09:00:00Z","safety":{"storage_requirement":"HOT_CONTROLLED","handling_declaration":"Synthetic demo only","allergen_codes":[],"allergens_known":true,"attested":true}}
 ```
-Response: `id`, submitted public fields, `donor_org_id`, `lifecycle`, `reserved_servings`, `completed_servings`, `available_servings`, timestamps. Actual collection deadline chosen by authorized donor per approved procedures, never automatically certified by app.
 
-POST `/requests` fields: `location_id`, `requested_servings`, `capacity_servings`, `urgency`, `accepted_categories`, `supported_storage`, `excluded_allergens`, `availability_start`, `availability_end`, `max_distance_km`. Response adds id, recipient_org_id, lifecycle and balance fields.
+Success returns `201`, `Location: /api/v1/donations/{id}`, and the creation receipt `{"id":"<uuid>","lifecycle":"OPEN","created_at":"<UTC timestamp>"}`. Fetch the current donation using the detail route. Donor declarations provide no food safety certification or guarantee of allergen absence.
+
+**List and detail.** List parameters are `limit` (1–100, default 20), `offset` (0–10000, default 0), `lifecycle` and `category` (exact codes above). The filters combine with AND. Results are ordered by `created_at DESC, id DESC`. The response is `{"items":[],"limit":20,"offset":0,"total":0}`, with `total` counting all matching scoped rows from the same snapshot, including for an empty page.
+
+Each item contains `id`, `donor_org_id`, `location_id`, `food_name`, `category`, `lifecycle`, `total_servings`, `reserved_servings`, `completed_servings`, `available_servings`, `preparation_at`, `collection_deadline`, `deadline_elapsed`, `created_at`, `updated_at`, and `safety`. Unknown preparation appears as `preparation_at: null` and makes the donation ineligible under the future automatic matching policy. The safety summary contains `storage_requirement`, `allergen_codes`, `allergens_known`, and `donor_attested_at`. Detail adds `safety.handling_declaration` as text for the owning organisation or `null` for admins. Both projections exclude addresses, location labels, coordinates, user information and audit metadata.
+
+`available_servings` is the total minus reserved and completed servings. The optional `lifecycle` filter uses the stored value. Optional `view=active` selects open donations with a future server deadline and servings available or reserved for pickup. `view=history` selects the complement, including fully completed, expired, cancelled and closed donations. The view combines with existing filters before counting and paging. Omitting the view preserves the existing list behavior. `deadline_elapsed` reports the server clock comparison. These views and the donor's display labels leave stored lifecycle unchanged.
+
+**Edit.** `PATCH /donations/{id}` returns the resulting detail. Send at least one editable top-level field from the creation payload or a nested `safety` patch. Omitting `preparation_at` preserves the existing value. Explicit `null` clears it. Other explicit nulls, extra fields and server-managed fields are invalid. The server merges the patch into the locked record and validates the complete result. The existing listing must still be `OPEN` and within its deadline, and both counters must be zero.
+
+Substantive changes to food name, category, preparation time, collection deadline or any declaration value require `safety.attested: true`. For food-field edits, the safety patch may contain only that confirmation. This is valid only alongside an actual food edit. Quantity and location alone require no new attestation. The allergen array is a set for comparison. A refreshed attestation advances the parent update time and the declaration update and attestation times to the same server timestamp. An audit event lists the changed fields and includes `attested` when that refresh occurs. A valid no-op changes no time or audit history. Concurrent PATCHes merge under lock. When successful edits change the same field, the last write wins. PATCH offers neither optimistic concurrency nor an idempotent replay guarantee. After an ambiguous response, fetch current detail before resubmitting.
+
+**Cancel.** `POST /donations/{id}/cancel` requires an `Idempotency-Key` and the JSON body `{}`. Success returns `200` with `{"id":"<uuid>","lifecycle":"CANCELLED","cancelled_at":"<UTC timestamp>"}`. The transition preserves counters and records `OWNER_CANCELLED`. An elapsed or terminal listing returns `409 DONATION_STATE_CONFLICT` for a new attempt, including a new key on a cancelled donation. Nonzero counters on an otherwise eligible listing return `409 DONATION_QUANTITY_CONFLICT`. Only an earlier successful matching key within the replay window returns its receipt.
+
+**Keyed replay.** Send exactly one key of 1–128 characters from `[A-Za-z0-9._~-]` on create and cancel. Keys are scoped to actor and operation for 24 hours. A successful retry returns the original status and immutable receipt with `Idempotency-Replayed: true`. Fresh successes send `false`. The creation receipt describes the original creation even after editing or cancellation. The server rechecks current authorization and scope before replay. A live same-scope key used with a different request returns `409 IDEMPOTENCY_CONFLICT`. A failed transaction leaves the key reusable. After expiry, treat the key as a fresh attempt.
+
+See the [local donation API acceptance runbook](P2_2_DONATION_ACCEPTANCE.md) for synthetic verification.
+
+## Recipient request management
+
+| Caller | Reads | Writes |
+|---|---|---|
+| Missing or invalid bearer token, or disabled account | `401 INVALID_CREDENTIALS` | Same |
+| Recipient OWNER of a verified organisation | Own organisation, including history | Allowed within own scope |
+| Recipient MEMBER | Own organisation, including history | `403 FORBIDDEN` in scope |
+| Recipient OWNER of a pending, rejected or suspended organisation | Own organisation, including history | `409 ORGANISATION_STATE_CONFLICT` in scope |
+| Recipient without a matching membership | Empty list and `404 NOT_FOUND` for detail | `403 FORBIDDEN` on create, `404 NOT_FOUND` for ID-scoped writes |
+| Active administrator | Restricted projection across recipient organisations | `403 FORBIDDEN` |
+| Donor or collector | `403 FORBIDDEN` | `403 FORBIDDEN` |
+
+Missing and out-of-scope requests and locations return the same `404 NOT_FOUND` in scoped lookups. Recipient organisation comes from membership. An opaque `location_id` carries no permission to access the private location endpoint. All responses use `Cache-Control: no-store`.
+
+**Create.** `POST /requests` requires `location_id`, `requested_servings`, `capacity_servings`, `urgency`, `accepted_categories`, `supported_storage`, `excluded_allergens`, `availability_start`, `availability_end` and `max_distance_km`. The serving fields are positive JSON integers up to 2147483647, with capacity at most demand. Category and storage arrays must be nonempty. An explicit empty allergen exclusions array means no exclusions were declared. Food safety and allergen guarantees are outside this contract. Compatibility arrays use the exact codes above, reject duplicates, and are treated as sets with sorted output.
+
+Availability timestamps require an explicit offset and at most six fractional digits. The API normalizes them to UTC. The start must strictly precede the end, and the end must be strictly in the future at publication. Future and already-started windows are allowed. A successful create initializes lifecycle to `OPEN` and counters to zero. The `201` receipt is `{"id":"<uuid>","lifecycle":"OPEN","created_at":"<UTC timestamp>"}`, with `Location: /api/v1/requests/{id}`.
+
+Create and edit parse bounded raw JSON before floating-point conversion. Distance must be an unquoted, finite number from 0.001 through 99999.999 with at most three decimal places after exponent expansion. For example, `1.0000` fails and `1e0` is equivalent to `1`. Distance is returned as a JSON number, and the storage maximum is independent of future operational distance policy. Malformed JSON, duplicate object keys, nulls, server-managed fields and invalid merged values return `422 INVALID_INPUT`. Oversize POST and PATCH bodies, including streams, return `413 REQUEST_TOO_LARGE`. The limit is 8 KiB.
+
+**List and detail.** List filters are `limit` (1–100, default 20), `offset` (0–10000, default 0), `lifecycle` and `urgency`. The latter two match exact stored codes and combine with AND. `{"items":[],"limit":20,"offset":0,"total":0}` returns the scoped filtered total and the page from the same snapshot. Order is `created_at DESC, id DESC`.
+
+List items and detail contain all ten create fields plus `id`, `recipient_org_id`, `reserved_servings`, `completed_servings`, `remaining_capacity_servings`, `lifecycle`, `created_at`, `updated_at`, `availability_not_started` and `availability_elapsed`. The projection excludes private addresses, labels, coordinates, user information and audit metadata. Remaining capacity is `min(requested_servings, capacity_servings) - reserved_servings - completed_servings`. One UTC clock reading sets the flags with `now < availability_start` and `now >= availability_end`. Capacity and flags convey no matching eligibility. An elapsed `OPEN` row keeps its slot until P2.5 transitions its lifecycle.
+
+**Edit.** Send at least one create field in `PATCH /requests/{id}`. The service checks the existing lifecycle, existing window and counters before merging the patch into the locked row. It validates the merged capacity and time window, and checks ownership and slot availability for a location move. Two OPEN requests cannot share a recipient organisation and location. Occupied create and move destinations return `409 OPEN_REQUEST_CONFLICT`. The original location and history survive a failed move. Equivalent decimals, timezone offsets and array order are no-ops. A no-op returns detail and preserves timestamps and audit history. Concurrent PATCHes merge under lock. The last successful write to the same field wins. PATCH provides neither optimistic concurrency nor replay guarantees. Fetch current detail after an ambiguous outcome.
+
+**Cancel.** `POST /requests/{id}/cancel` requires `{}` and an idempotency key. The `200` receipt is `{"id":"<uuid>","lifecycle":"CANCELLED","cancelled_at":"<UTC timestamp>"}`. Cancellation preserves quantities and history and releases the slot with the lifecycle transition. Fresh edits and cancellations return `409 REQUEST_STATE_CONFLICT` for a terminal or elapsed request (including cancellation with a new key after cancellation) and `409 REQUEST_QUANTITY_CONFLICT` when otherwise eligible with nonzero counters. Phase 3 will revisit both guards when reservation history is available.
+
+**Keyed replay.** Create and cancel accept exactly one `Idempotency-Key` of 1–128 characters from `[A-Za-z0-9._~-]`. Successful keyed retries return their original status, body and creation Location for 24 hours and use `Idempotency-Replayed: true`. Fresh successes use `false`. The server rechecks current authorisation and scope. An exact create retry can replay after a move or cancellation. A different canonical payload with a live same-scope key returns `409 IDEMPOTENCY_CONFLICT`. At expiry, the key follows fresh-action rules. Failures leave keys reusable. Database and invalid stored receipt errors use sanitized `503 DEPENDENCY_UNAVAILABLE`.
+
+See the [local request API acceptance runbook](P2_3_REQUEST_ACCEPTANCE.md).
+
+## Representative contracts
 
 Allocation response fields: `id`, `donation_id`, `request_id`, `allocated_servings`, `state`, `score`, `score_breakdown`, `algorithm_version`, `offer_expires_at`, `distance_kind` (STRAIGHT_LINE or ROAD), `distance_km` nullable, `created_at`, `completed_at` nullable. Before acceptance no precise pickup address/coordinates. Do not return OTP digest or private safety/admin notes.
 

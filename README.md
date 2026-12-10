@@ -1,5 +1,9 @@
-# foodbridge
-An intelligent food surplus redistribution platform.
+# FoodBridge
+**Bridging surplus and need.** FoodBridge is an Android portfolio showcase connecting verified food donors with nearby verified recipient organisations for simulated direct pickup of fictional surplus food.
+
+**Checkpoint 3 accepted and frozen on 2026-12-11.** Verified donor owners issue OTPs and verified recipient owners confirm simulated pickup exactly once. Donors manage actionable listings in Donations and view completed, expired, cancelled and closed listings in History. A valid donor OTP can return after backgrounding or switching back to the issuing account once the server confirms it is current. Both MySQL schemas reached `0009`, the latest mobile regression passed 124 tests, and all ten final Android retention checks passed. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Checkpoint 3 acceptance](docs/SHOWCASE_CHECKPOINT_3.md) · [Checkpoint 2 acceptance](docs/SHOWCASE_CHECKPOINT_2.md)
+
+Checkpoint 4 requires a primary organisation location before verification submission for both roles and adds interactive map and manual selection, server-side city and radius filtering, privacy-safe discovery and authorised pickup directions. Checkpoint 5 adds role-specific Home dashboards, backend-derived synthetic statistics, final UI redesign and portfolio preparation. Home becomes the default authenticated root in Checkpoint 5. [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 ## Run the mobile app on Windows
 
@@ -11,7 +15,7 @@ The welcome screen uses Expo SDK 58, React Native, TypeScript and Expo Router. T
    ```powershell
    cd mobile
    npm ci
-   npm start
+   npm exec -- expo start --go --lan
    ```
 
 3. In Expo Go, tap **Scan QR code** and scan the QR code shown in PowerShell. Confirm the screen shows **FoodBridge** and **Bridging surplus and need.**
@@ -26,7 +30,18 @@ npm run lint
 npm test
 ```
 
-Future integrations that need native code outside Expo Go will use a custom Android development build on the physical phone. The initial Expo Go launch only needs Node.js, npm and the phone. See the [technical architecture](docs/ARCHITECTURE.md) for the planned backend and native workflows.
+Run `npm ci` to reproduce the lockfile, `npm install` for approved dependency changes, and `npm run` to list or run project scripts. Use `npx expo install --check` to check compatibility from `mobile/`. The accepted Expo Go build uses the existing pins. [Technical architecture](docs/ARCHITECTURE.md)
+
+### Troubleshoot Node.js and npm on Windows
+
+If PowerShell cannot find the commands, run `Get-Command node,npm,npx` and `nvm list`. Verify NVM's selected Node version, its configured executable or symlink directory, and the current PowerShell PATH. Open a new PowerShell window after correcting the configuration and run `node --version` and `npm --version`.
+
+For Metro troubleshooting with dependencies already installed, this verified Node.js executable is a local fallback. Use the standard npm command for normal startup.
+
+```powershell
+$node = 'C:\Users\amitg\AppData\Local\Author Software\nvm\installs\v24.22.3\node.exe'
+& $node .\node_modules\expo\bin\cli start --go --localhost --port 8081 --clear
+```
 
 ## Test the phone-to-backend connection
 
@@ -35,6 +50,8 @@ FoodBridge targets Android 10 (API 29) and newer, with physical Android 13 as th
 ### USB on Windows
 
 USB keeps both development servers on loopback and requires no firewall changes. Enable USB debugging on the phone, attach it by USB, and approve the computer's debugging prompt. From the repo root, start FastAPI in one PowerShell window.
+
+The synthetic Checkpoint 3 handover uses a stable server-side `OTP_SECRET` in the ignored root `.env`. Follow the [OTP provisioning and acceptance runbook](docs/SHOWCASE_CHECKPOINT_3.md#provision-the-otp-secret) after the guarded schema upgrade.
 
 ```powershell
 Set-Location backend
@@ -51,7 +68,7 @@ $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
 Set-Location mobile
 npm ci
 $env:EXPO_PUBLIC_API_BASE_URL = 'http://127.0.0.1:8000/api/v1'
-npm exec -- expo start --go --localhost --port 8081
+npm exec -- expo start --go --localhost --port 8081 --clear
 ```
 
 Scan Expo's QR code in Expo Go with the USB cable connected. If the scanner cannot open the local URL, use Expo Go's manual URL entry with `exp://127.0.0.1:8081`.
@@ -82,7 +99,7 @@ $lanIp = Read-Host 'Same laptop IPv4 address'
 Set-Location mobile
 npm ci
 $env:EXPO_PUBLIC_API_BASE_URL = "http://${lanIp}:8000/api/v1"
-npm start
+npm exec -- expo start --go --lan
 ```
 
 Scan the QR code in Expo Go. If Windows blocks access on this network, use USB with the loopback commands above. For a persistent local setting, put the same `EXPO_PUBLIC_API_BASE_URL` value in the ignored `mobile/.env.local`. Restart Expo and reload the app after changing the URL.
@@ -103,7 +120,7 @@ P1.4 uses Expo SecureStore `58.0.3`, included in SDK 58 Expo Go. Expo stays pinn
 
 The current pins passed all 23 mobile tests, TypeScript, ESLint, and Android development and release bundle exports. The local Expo compatibility manifest accepted all three pins. The targeted scan of 82 repository files and Android bundles found no credential matches. The review session passed 54 focused backend tests and collected 116 tests for the full suite. Windows socket error 10013 blocked its MySQL connection. In local Windows PowerShell, Amit confirmed the full backend regression passed.
 
-On 2026-12-02, Amit confirmed the physical Android 13 acceptance checklist passed. This covered authentication, organisation onboarding, profile retrieval, verification status, SecureStore restoration, logout, protected navigation, and backend outage recovery. The functional emerald interface is accepted for development. Branding and visual polish are scheduled for [Phase 8](ROADMAP.md#phase-8--analytics-and-polish-week-7).
+On 2026-12-02, Amit confirmed the physical Android 13 acceptance checklist passed. This covered authentication, organisation onboarding, profile retrieval, verification status, SecureStore restoration, logout, protected navigation, and backend outage recovery. The emerald interface carries forward into the showcase. Final visual polish belongs to [Checkpoint 5](ROADMAP.md#active-roadmap--direct-pickup-showcase).
 
 Use synthetic identities over USB. The Wi-Fi instructions above can still be used for the development connection panel. Authentication requires HTTPS in release builds and accepts HTTP only for development loopback.
 
@@ -125,7 +142,7 @@ $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
 & $adb -d reverse --list
 npm ci
 $env:EXPO_PUBLIC_API_BASE_URL = 'http://127.0.0.1:8000/api/v1'
-npm exec -- expo start --go --localhost --port 8081
+npm exec -- expo start --go --localhost --port 8081 --clear
 ```
 
 Open the QR code in SDK 58 Expo Go. If the scanner cannot open it, enter `exp://127.0.0.1:8081` in Expo Go. Keep the USB connection and both PowerShell windows open.
@@ -194,7 +211,41 @@ After the targeted `cross-spawn` 7.1.2 update, the Windows review passed **28 mo
 
 **Phase 1 and Gate 1 were accepted on 2026-12-03.** Amit confirmed the full run on Windows PowerShell `5.1.26100.9818` and a physical Android 13 phone. Synthetic donor and recipient onboarding, administrator approvals, stale decision and idempotent replay checks, organisation isolation, session restoration, logout, protected navigation and outage recovery passed. See the [Gate 1 acceptance record](docs/GATE_1_ACCEPTANCE.md#accepted-result-2026-12-03).
 
-This baseline is for the local MVP. Public deployment requires compatible upstream remediation of the [remaining tooling advisories](docs/DECISIONS.md#p15-security-maintenance) and a renewed security assessment. The major UI redesign remains scheduled for [Phase 8](ROADMAP.md#phase-8--analytics-and-polish-week-7).
+This baseline is for the local showcase. Public deployment would require compatible upstream remediation of the [remaining tooling advisories](docs/DECISIONS.md#p15-security-maintenance) and a renewed security assessment.
+
+### P2.1 supply and demand database
+
+Revision `0005` introduces donations, donor declarations and recipient requests. See the [database contract](docs/DATABASE.md#revision-0005-supply-and-demand), [validation and audit contracts](docs/API.md#supply-and-demand-input-contracts), and [Windows PowerShell 5.1 verification and development runbook](docs/P2_1_DEVELOPMENT_MIGRATION.md).
+
+**P2.1 accepted on 2026-12-05.** The user-confirmed Windows run passed 325 backend tests in 7.27 seconds and 28 mobile tests. TypeScript, ESLint, Ruff lint and formatting, `pip check` and the Alembic schema check passed. Both MySQL schemas reached `0005` using their existing restricted accounts. The development migration preserved all 66 Phase 1 records, with matching counts and checksums across seven tables. Post-migration health and readiness both returned HTTP 200 with `{"status":"ok"}`. All six physical Android 13 smoke checks passed. The backup ACL review and saved SHA-256 comparison passed. Backup restorability remains untested. [Accepted migration results](docs/P2_1_DEVELOPMENT_MIGRATION.md#accepted-result-2026-12-05)
+
+The P2.1 regression cycled the dedicated disposable test schema through revisions up to `0005` and read development for runtime-account and readiness checks. For current migration notes, see the [database contract](docs/DATABASE.md#revision-0007-listing-kind).
+
+### P2.2 donation management APIs
+
+**P2.2 accepted on 2026-12-05.** The user-executed Windows regression passed 420 backend tests in 12.12 seconds, including 45 donation contract tests and 50 donation MySQL integration tests. The disposable test database was at Alembic `0005 (head)`, and the schema comparison found no new upgrade operations. Ruff lint and formatting, `pip check`, TypeScript, ESLint and all 28 mobile tests passed. Live health and readiness returned HTTP 200 with status `ok`. The synthetic donation smoke test passed scoped reads and privacy, attestation and no-op edits, cancellation, and exact receipt replay. [Acceptance results](docs/P2_2_DONATION_ACCEPTANCE.md#accepted-result-2026-12-05)
+
+The five donation endpoints cover creation, listing, detail, editing and cancellation. P2.2 uses the existing schema, privileges and dependency pins. [Donation API contract](docs/API.md#donation-management)
+
+### P2.3 recipient request management APIs
+
+**P2.3 accepted on 2026-12-06.** The user confirmed that the full local backend and mobile regressions and Alembic checks passed. The reviewed suite contains 600 backend cases and 28 mobile cases. The live loopback smoke test passed all four check groups, including health and readiness, scoped reads and numeric distance, transactional location changes, slot reuse and exact receipt replay. All three synthetic requests finished cancelled with their history retained. [Acceptance results](docs/P2_3_REQUEST_ACCEPTANCE.md#accepted-result-2026-12-06)
+
+The five recipient request endpoints remain for compatibility. Elapsed OPEN requests retain their slot until a lifecycle transition. P2.5, request-driven rematching and Gate 2 belong to the historical roadmap. [Recipient request API contract](docs/API.md#recipient-request-management)
+
+### P2.4a owned location discovery
+
+**P2.4a accepted on 2026-12-06.** The user-run native Windows regression passed 644 backend tests in 19.54 seconds, including 44 new location tests. The mobile baseline is 28 passing tests. The disposable MySQL schema remains at `0005 (head)`, and Alembic found no new upgrade operations. All three live loopback smoke groups passed. [Acceptance results](docs/P2_4A_LOCATION_ACCEPTANCE.md#accepted-result-2026-12-06)
+
+The backend lists location IDs and labels for the signed-in member's own organisation. [Location API contract](docs/API.md#owned-location-discovery)
+
+### P2.4b mobile foundations
+
+**P2.4b accepted on 2026-12-07.** The mobile foundations add typed donation, recipient request and owned location clients, session-scoped query state, form validation and mutation recovery. The production operation-key generator passed in Expo Go on a physical Android 13 phone. All 75 mobile tests, TypeScript, ESLint and the Android bundle export passed. The accepted backend baseline is 644 tests and Alembic `0005`. [Acceptance results](docs/P2_4B_MOBILE_FOUNDATIONS.md#accepted-result-2026-12-07)
+
+### P2.4c and P2.4d mobile workflows
+
+These request-driven workflows established role-scoped screens, owned location selection and mutation recovery. P2.4e physical acceptance was superseded before completion. The active donor tabs are Donations, History and Profile. Recipient tabs are Browse, Pickups and Profile. Recipient request management is outside the active mobile experience. [Historical P2.4 runbook](docs/P2_4_MOBILE_ACCEPTANCE.md) · [Current Android runbook](docs/SHOWCASE_CHECKPOINT_2.md#physical-android-13-acceptance)
 
 ### Verification version migration 0004
 
@@ -338,7 +389,7 @@ Keep the `DB_NAME=foodbridge_dev`, `DB_USER=foodbridge_app`, `TEST_DB_NAME=foodb
 
 For an existing P0.7 setup, inspect `SHOW GRANTS` for the three accounts. Grant only the missing privileges on their respective schema scopes. With `partial_revokes=0`, use escaped underscores for exact scope. If an existing scope has a wildcard underscore, add the grants on the escaped scope and revoke the old wildcard grant. Verify runtime has no schema-changing privileges and `SHOW COLLATION WHERE Collation = 'utf8mb4_0900_bin'` returns one row before upgrading.
 
-From `backend/`, run the regression suite against the dedicated, disposable `foodbridge_test` schema. It queries development with read-only SQL. The migration tests cycle the test schema through `0001`, `0002`, `0003`, `0004`, and an empty state. They refuse to clear a schema containing unrelated tables or application records. Keep the test schema exclusively for these checks and take other processes off it during the run.
+From `backend/`, run the regression suite against the dedicated, disposable `foodbridge_test` schema. It queries development with read-only SQL. The migration tests cycle the test schema through `0001`, `0002`, `0003`, `0004`, `0005`, and an empty state. They refuse to clear a schema containing unrelated tables, application records or a table set that disagrees with its revision. Keep the test schema exclusively for these checks and take other processes off it during the run.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
@@ -346,7 +397,7 @@ From `backend/`, run the regression suite against the dedicated, disposable `foo
 .\.venv\Scripts\python.exe -m alembic -x target=test current --check-heads
 ```
 
-After the test checks pass, use the migration account to upgrade the dedicated **development** schema. Enter the password privately in PowerShell 7. The guard verifies the local host and port, schema, and authenticated account before Alembic runs. Start the API separately with the runtime credentials in `.env`.
+The block below documents the historical P1.3 development upgrade from `0002` to `0003`. For revision `0005`, use the separate runbook after explicit development approval. The guard verifies the local host, port, schema and authenticated account before Alembic runs. Start the API separately with the runtime credentials in `.env`.
 
 ```powershell
 $previousDbUser = $env:DB_USER
@@ -354,11 +405,13 @@ $previousDbPassword = $env:DB_PASSWORD
 try {
     $env:DB_USER = 'foodbridge_migrate'
     $env:DB_PASSWORD = Read-Host 'FoodBridge migration account password' -MaskInput
-    .\.venv\Scripts\python.exe -m alembic current
-    if ($LASTEXITCODE -ne 0) { throw 'Could not verify the development migration target.' }
-    .\.venv\Scripts\python.exe -m alembic upgrade head
+    $current = .\.venv\Scripts\python.exe -m alembic current
+    if ($LASTEXITCODE -ne 0 -or ($current -join ' ').Trim() -cne '0002') {
+        throw 'The historical P1.3 procedure requires development revision 0002.'
+    }
+    .\.venv\Scripts\python.exe -m alembic upgrade 0003
     if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed. Follow the migration recovery notes before retrying.' }
-    .\.venv\Scripts\python.exe -m alembic current --check-heads
+    .\.venv\Scripts\python.exe -m alembic current
     if ($LASTEXITCODE -ne 0) { throw 'Could not verify the development revision.' }
 } finally {
     $env:DB_USER = $previousDbUser
@@ -366,7 +419,7 @@ try {
 }
 ```
 
-For a P1.3 upgrade from P1.2, expect `0002` before the upgrade and `0003 (head)` afterward. Use the [migration recovery notes](docs/DATABASE.md#recovering-from-a-partially-applied-migration) if SQL execution fails. Development is forward-only.
+For that historical P1.3 upgrade from P1.2, expect `0002` before the upgrade and `0003` afterward. The accepted showcase development baseline is `0008`. [Checkpoint 2 migration and acceptance record](docs/SHOWCASE_CHECKPOINT_2.md#accepted-development-migration)
 
 Restart Uvicorn after editing `.env`. With valid auth settings and MySQL reachable, both commands return HTTP 200 and `{"status":"ok"}`. When MySQL or authentication configuration is unavailable, `/ready` returns a generic 503 and `/health` still returns 200.
 

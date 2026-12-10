@@ -2,7 +2,7 @@ from datetime import UTC, timedelta
 from hashlib import sha256
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.auth_security import AuthError, invalid_auth, utc_now
@@ -17,7 +17,10 @@ from app.models import (
 )
 from app.schemas.organisations import (
     LocationCreate,
+    LocationFilters,
+    LocationPage,
     LocationPatch,
+    LocationSummary,
     LocationView,
     OrganisationCreate,
     OrganisationPatch,
@@ -300,6 +303,53 @@ class OrganisationService:
             saved.safe_result_reference = event.id
             saved.expires_at = now + timedelta(hours=24)
             return verification_result(event)
+
+    def list_locations(self, actor_id: str, filters: LocationFilters) -> LocationPage:
+        with self.database.sessions() as session:
+            # Set isolation before checking the account or starting the snapshot.
+            session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            actor = active_actor(session, actor_id)
+            if actor.role not in {"DONOR", "RECIPIENT"}:
+                raise forbidden()
+
+            organisation_id = session.scalars(
+                select(Organisation.id)
+                .join(
+                    OrganisationMember,
+                    OrganisationMember.organisation_id == Organisation.id,
+                )
+                .where(
+                    OrganisationMember.user_id == actor.id,
+                    OrganisationMember.membership_role.in_(("OWNER", "MEMBER")),
+                    Organisation.type == actor.role,
+                )
+                .limit(2)
+            ).one_or_none()
+            if organisation_id is None:
+                return LocationPage(
+                    items=[], limit=filters.limit, offset=filters.offset, total=0
+                )
+
+            scope = Location.organisation_id == organisation_id
+            total = session.scalar(
+                select(func.count()).select_from(Location).where(scope)
+            )
+            rows = session.execute(
+                select(Location.id, Location.label)
+                .where(scope)
+                .order_by(Location.created_at.desc(), Location.id.desc())
+                .limit(filters.limit)
+                .offset(filters.offset)
+            )
+            return LocationPage(
+                items=[
+                    LocationSummary(id=location_id, label=label)
+                    for location_id, label in rows
+                ],
+                limit=filters.limit,
+                offset=filters.offset,
+                total=total,
+            )
 
     def create_location(self, actor_id: str, data: LocationCreate) -> LocationView:
         with self.database.sessions.begin() as session:

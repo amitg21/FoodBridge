@@ -44,6 +44,17 @@ class DatabaseSettings(BaseSettings):
         return password
 
 
+class DemoSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=ROOT_ENV,
+        env_file_encoding="utf-8-sig",
+        extra="ignore",
+        env_prefix="FOODBRIDGE_",
+        hide_input_in_errors=True,
+    )
+    demo_mode: bool = False
+
+
 class AuthSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=ROOT_ENV,
@@ -79,6 +90,20 @@ class AuthSettings(BaseSettings):
 
     def signing_key(self) -> bytes:
         return urlsafe_b64decode(self.jwt_secret.get_secret_value() + "=")
+
+
+class OtpSettings(BaseSettings):
+    model_config = AuthSettings.model_config
+
+    otp_secret: SecretStr
+
+    @field_validator("otp_secret")
+    @classmethod
+    def validate_otp_key(cls, secret: SecretStr) -> SecretStr:
+        return AuthSettings.validate_signing_key(secret)
+
+    def key(self) -> bytes:
+        return urlsafe_b64decode(self.otp_secret.get_secret_value() + "=")
 
 
 def load_test_database_settings() -> DatabaseSettings:

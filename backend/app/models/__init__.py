@@ -8,14 +8,23 @@ from app.models.identity import (
     RefreshSession,
     User,
 )
+from app.models.reservation import Reservation
+from app.models.reservation_otp import ReservationOtpAttempt, ReservationOtpIssuance
+from app.models.supply_demand import Donation, FoodRequest, FoodSafetyRecord
 
 __all__ = [
     "AuditLog",
     "Base",
+    "Donation",
+    "FoodRequest",
+    "FoodSafetyRecord",
     "IdempotencyKey",
     "Location",
     "Organisation",
     "OrganisationMember",
     "RefreshSession",
+    "Reservation",
+    "ReservationOtpAttempt",
+    "ReservationOtpIssuance",
     "User",
 ]

@@ -1,6 +1,38 @@
 # FoodBridge — architectural decision log
 
-Status: proposed implementation baseline based on prior user decisions; record amendments here. Do not treat estimated weights or tech versions as verified until tested.
+## Checkpoint 3 acceptance, 2026-12-11
+
+Keep the accepted direct handover, transaction and retry contracts in revision `0009`. The donor client retains a valid OTP in account-isolated process memory across navigation, backgrounding and account switching. Redisplay requires fresh authorised server status for the original issuer and the same current issuance and expiry. Uncertain connectivity hides the code until revalidation. The earlier background and account-switch clearing policy is historical. Expiry, completion, supersession, confirmed access loss and process termination clear the cached copy.
+
+Separate actionable Donations from terminal or expired listings in History by applying a server-side view filter before paging. Fully reserved listings remain actionable while awaiting pickup and completion leaves the donation lifecycle intact. The full backend run and subsequent focused verification are recorded separately. Keep the dependencies pinned and defer the 22 SQLAlchemy `Result.tuples()` warnings, backup restoration testing and coordinated Expo SDK, Expo Go and npm evaluation. [Acceptance and limitations](SHOWCASE_CHECKPOINT_3.md)
+
+## Approved scope amendment, 2026-12-09
+
+The approved five-checkpoint roadmap retains direct pickup and freezes Checkpoints 1 and 2. Checkpoint 3 owns OTP handover. Geographical discovery is core scope in Checkpoint 4. Final dashboards, UI polish and verification belong to Checkpoint 5. Request-driven workflows were superseded. Inbox and push notifications, collector logistics, advanced simulations and the full administrator dashboard remain deferred. [Approved roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
+Checkpoint 4 starts from explicit city scope, same-city mode, a 10 km nearby default and 5, 10, 25 and 50 km presets. Coarse markers and server-authoritative filters keep map and list eligibility the same. Manual location selection, privacy-safe responses and authorised immutable destinations are required. Existing unmapped locations remain unmapped until assigned. `react-native-maps` is the first Expo Go compatibility candidate. Geographical data model, migration, exact dependency versions and provider configuration remain for formal approval before implementation. [Design and compatibility review](FOODBRIDGE_VISION_PROPOSAL.md#checkpoint-4-geography-proposal)
+
+Checkpoint 5 adds Home as the default authenticated root. Donor tabs become Home, Donations, History and Profile. Recipient tabs become Home, Browse, Pickups and Profile. Keep the accepted navigation during Checkpoints 3 and 4. [Approved screen inventory](FOODBRIDGE_VISION_PROPOSAL.md#finished-screen-inventory)
+
+## Historical decision - direct pickup showcase, 2026-12-07
+
+The approved four-checkpoint direct-pickup roadmap replaces the request-driven mobile plan. The previous P2.4e was superseded before completion. Historical acceptance evidence, declared donations, request rows and their compatibility APIs are retained. Checkpoint 1 uses a distinct synthetic publication endpoint to keep existing validation and fingerprints intact. Synthetic listings store no preparation value or declaration. The backend enables synthetic posting, recipient discovery and direct reservations only by explicit local demo configuration. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+
+Checkpoint 1 was accepted on 2026-12-08 after physical checks on Android 13 with Expo Go 58.0.5. The compact bottom bar tracks chronological navigation within each role, and organisation details refresh verification when opened. The development upgrade to `0007` preserved 205 rows across 10 application tables. Backup restoration is untested, the earlier Back failure cause is unconfirmed and dependency updates remain deferred. [Acceptance record](SHOWCASE_CHECKPOINT_1.md)
+
+## Checkpoint 2 reservation decisions, accepted 2026-12-09
+
+At the first successful direct reservation, freeze the five synthetic donation fields and capture the agreed pickup label and address. Later reservations reuse that snapshot. The donor's saved location can continue serving other listings. Declared listings retain their existing edit policy.
+
+A verified recipient owner can cancel an active reservation, including when the donor has lost verification. A recipient organisation that loses verification loses write access and precise pickup details. Donor ownership permits listing cancellation under the existing lifecycle and counter guards. Expiry releases servings independently of either organisation's verification, using deadline-based reads and bounded cleanup on pickup list requests. [Direct reservation contract](API.md#checkpoint-2-direct-reservations)
+
+Treat reservation creation and release as transactional changes to the donation balance. Stable lock ordering protects concurrent reservations and a generated active slot enforces one active reservation for each donation and recipient organisation. Audit events and applicable idempotency receipts commit with the transition. The API exposes the immutable pickup snapshot only in an authorised active detail response. The app clears it on scope change or stale access. [Database contract](DATABASE.md#checkpoint-2-direct-reservation-transactions)
+
+Revision `0008` preserved all 244 original application rows. Checkpoint 2 is frozen after the consolidated regressions and 25 physical Android checks. Backup restoration is untested and dependency updates remain deferred. [Acceptance record](SHOWCASE_CHECKPOINT_2.md)
+
+## Decision history
+
+The original ADRs below retain implementation rationale and acceptance evidence. References to optional maps, earlier phase numbers and the original polish schedule describe their historical scope. The accepted 2026-12-09 amendment governs new work.
 
 | ID | Decision | Rationale / consequence |
 |---|---|---|
@@ -39,6 +71,22 @@ Status: proposed implementation baseline based on prior user decisions; record a
 | ADR-33 | Schedule the visual redesign for Phase 8 | P1.4's interface is accepted for development. Preserve the emerald theme and shared components, and fix functional layout, scrolling and accessibility issues as they arise. Phase 8 owns branding, dashboard design and visual polish. |
 | ADR-34 | Keep verified Expo SDK 58 pins for mobile authentication | Retain Expo `58.0.26`, Expo Router `58.0.32` and SecureStore `58.0.3`. Review the recommended Expo `~58.1.0` and Expo Router `~58.0.33` as deferred maintenance with mobile and Android regression checks. |
 | ADR-35 | Version each organisation verification decision | Revision `0004` initializes each organisation to version 0. New decisions check both version and status under the row lock, so a decision from an earlier occurrence of a status is rejected. Record the committed version on the audit event for exact idempotent replay. Use 0 for the result version of unexpired pre-migration replays. |
+| ADR-36 | Back ADR-16 with a generated unique slot and reuse Phase 1 locations | Revision `0005` indexes `(recipient_org_id, location_id, open_slot)`. Terminal rows have a null slot and can repeat. Future services retain organisation and location locks. Simple FKs preserve parent existence and the existing locations schema, and the service checks ownership under lock. An elapsed request still occupies the slot until its lifecycle changes. |
+| ADR-37 | Store explicit synthetic handling and compatibility declarations | Typed inputs and MySQL checks validate bounded codes, counters, windows and compatibility arrays. Missing or unknown compatibility fails future eligibility. Attestation is donor-reported. FoodBridge provides no certification or guarantee of allergen absence. |
+| ADR-38 | Replay immutable donation receipts through the existing audit reference | Create and cancel share one server timestamp with the persisted mutation and audit event. Replay rechecks current scope and reconstructs the original receipt. Detail supplies the current representation. |
+| ADR-39 | Refresh donor attestation when food or declaration values change | Verified donor owners edit under the donation lock. Food or declaration changes require fresh attestation and share the update time. Quantity and location edits preserve attestation unless a food or declaration value also changes. Same-field concurrent edits follow last-successful-write behavior. |
+| ADR-40 | Validate recipient distance directly from the original JSON token | Bounded raw create and PATCH bodies preserve decimals before validation. Valid values normalize to scale three for storage and fingerprints. The typed projection emits a JSON number. The decimal storage bound is independent of matching policy. |
+| ADR-41 | Use the existing request OPEN slot and audit-backed receipts | The verified recipient owner writes under actor, membership, organisation, location and request locks. Cancellation releases the slot without changing counters. Elapsed OPEN rows remain for P2.5. PATCH uses locked merge and preserves no-op history. Phase 3 owns reservation-history guards and release behavior. |
+| ADR-42 | Discover owned locations through a membership-scoped collection | The backend returns only paginated IDs and labels for the caller's own organisation in any verification state. Exact location fields remain behind existing scoped detail. Repeatable-read paging uses the existing schema and index. |
+| ADR-43 | Separate donor and recipient routes and scope recovery to the signed-in organisation | Role guards protect route groups. Current membership and resource checks precede writes. The shared picker displays only scoped IDs and labels. Pending mutations remain in memory, and a current read precedes completion or reconciliation. The donor form requires a new review if the declaration changed during a substantive edit. |
+
+The P2.1 acceptance run on 2026-12-05 verified ADR-36 and ADR-37 against MySQL 26.10.0. The approved `ix_food_requests_recipient_org_id` gives the recipient foreign key an ordinary index alongside the generated-slot unique key. [Accepted migration results](P2_1_DEVELOPMENT_MIGRATION.md#accepted-result-2026-12-05)
+
+The P2.2 acceptance run on 2026-12-05 verified ADR-38 and ADR-39 through local MySQL regression and live API checks. [Accepted donation API results](P2_2_DONATION_ACCEPTANCE.md#accepted-result-2026-12-05)
+
+The P2.3 acceptance on 2026-12-06 verified ADR-40 and ADR-41 through the user-run local regression and live API checks. [Accepted recipient request results](P2_3_REQUEST_ACCEPTANCE.md#accepted-result-2026-12-06)
+
+The P2.4a acceptance on 2026-12-06 verified ADR-42 through the user-run MySQL regression and loopback smoke test. [Accepted location discovery results](P2_4A_LOCATION_ACCEPTANCE.md#accepted-result-2026-12-06)
 
 ### Deferred verification review
 
@@ -57,7 +105,7 @@ Status: proposed implementation baseline based on prior user decisions; record a
 - Greedy scoring uses Haversine; route API affects later route suggestions, not scoring unless a new algorithm version is documented.
 - Use `develop` for ongoing development and keep `main` stable. Follow the phase gate, review and approval requirements in [AGENTS.md](../AGENTS.md#branching-and-release-policy). Preserve the existing README.
 
-## Known local facts and unverified items
+## Initial setup notes (historical)
 User reported successful Git/Node/npm/npx/Python/pip/Java/Javac/ADB commands, corrected JAVA_HOME, installed SDK 36/37, running MySQL2610 on port 3306, clean cloned Git repository. Physical device connectivity, actual server version/authentication, database migration, compatible Expo SDK and Python package versions, and Android build remain untested. Verify during Phase 0. No code or repository changes are implied by these documents.
 
 ## Decision amendment template

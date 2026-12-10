@@ -1,21 +1,22 @@
 # FoodBridge — technical architecture
 
+## Active architecture — direct pickup
+
+FoodBridge is a local synthetic portfolio showcase for verified donors and nearby verified recipient organisations. Checkpoints 1 through 3 are accepted and frozen. Verified donor owners publish five-field listings and issue pickup OTPs. Verified recipients browse available food, manage direct serving reservations and confirm pickup. Checkpoint 4 adds required organisation location onboarding and geographic discovery for both roles. Checkpoint 5 adds role-specific Home dashboards and final release work. Existing request data and APIs remain for compatibility. Request-driven offers and scoring were superseded. Collector logistics and notifications remain deferred. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+
+Checkpoint 1 keeps the declared-donation path and uses a separate, loopback-only synthetic publication endpoint. Revision `0007` records listing kind and classifies pre-existing rows as `DECLARED`. Synthetic listings have neither a preparation timestamp nor a declaration record. Discovery exposes food, organisation display name, available servings and deadline through a verified-recipient projection. Precise locations and private records stay out of that response. Native pickers, verified ownership and mutation recovery reuse the accepted foundation. [Checkpoint 1 acceptance](SHOWCASE_CHECKPOINT_1.md)
+
 ## System boundaries
 ```mermaid
 flowchart TD
   M[Expo mobile app] <-->|REST JSON| A[FastAPI modular monolith]
-  A --> S[Domain services: auth, donations, requests, allocations, OTP, inbox]
+  A --> S[Auth, organisations, donations and reservations]
   S --> R[SQLAlchemy repositories and transactions]
   R --> D[(Native MySQL)]
-  S --> E[Pure eligibility and allocation engine]
-  A --> I[Optional routing and push adapters]
-  M --> T[Optional licensed map tiles]
-  A --> X[Admin-only isolated simulation]
-  X --> E
 ```
-Mobile never connects to MySQL. FastAPI uses the local classic MySQL listener at `127.0.0.1:3306`. The verified Windows setup disables X Protocol, so port `33060` has no listener. See the [verified MySQL configuration](../README.md#verified-loopback-only-configuration). Keep routing API keys on the backend. Use one API and DB for core prototype, separate simulation/test environments. No Docker, WSL, hypervisor or local emulator required. No microservices, job broker or C++ extension for MVP.
+Mobile calls FastAPI, which uses the local classic MySQL listener at `127.0.0.1:3306`. The verified Windows setup disables X Protocol. Run integration tests against the guarded disposable schema. The showcase uses a single API and a native MySQL service. [Verified MySQL configuration](../README.md#verified-loopback-only-configuration)
 
-## Target tree (scaffold incrementally)
+## Showcase source tree
 ```text
 FoodBridge/
   AGENTS.md
@@ -27,12 +28,8 @@ FoodBridge/
   mobile/
     app/                    # Expo Router role groups
     components/             # reusable accessible UI
-    services/               # API client, secure session, adapters
-    hooks/
-    store/
-    types/
+    services/               # API clients, secure session, workflow policies
     constants/
-    assets/
     tests/
     package.json
     package-lock.json
@@ -43,21 +40,16 @@ FoodBridge/
       core/                 # settings, errors, security, logging
       models/               # SQLAlchemy entities
       schemas/              # Pydantic input/output
-      repositories/         # query and persistence operations
       services/             # business rules, transaction orchestration
-      algorithms/           # pure matching and optimization
-      integrations/         # routing, push adapters
-      simulation/           # seeded generator and benchmarks
     alembic/
     tests/
     requirements.txt        # pinned runtime dependencies
     requirements-dev.txt    # pinned tests and lint tools, plus runtime dependencies
     pyproject.toml          # pytest and Ruff settings
     alembic.ini
-  scripts/                  # local setup, seed, benchmark
-  .github/workflows/        # CI when implemented
+  scripts/                  # guarded local migration procedures
 ```
-Use feature modules within these layers when useful. Expo Router groups `(auth)`, `(donor)`, `(recipient)`, `(collector)`, `(admin)` are navigation conventions, not authorization boundaries. Backend protects each endpoint.
+The root Expo Router stack gates `(app)` on the signed-in session. Within `(app)`, `(showcase)` shows role-specific tabs and the stack handles focused screens. The backend authorizes each endpoint independently.
 
 ## Local setup on Windows
 P0.4 verified PowerShell 7.6.9, Git 2.55, Node 24.22.3, npm/npx 11.19.1, Python 3.14.6, Microsoft OpenJDK 17.0.21.1, Android SDK APIs 36 and 37, and ADB 37.0.3. The native MySQL service is `MySQL2610` on port 3306. Backend dependency compatibility and MySQL version and authentication checks belong to P0.6 and P0.7. Check the Android minimum supported version when selecting an Expo SDK for the physical phone.
@@ -73,7 +65,7 @@ For P0.7, follow the [Windows MySQL setup](../README.md#configure-local-mysql-fo
 
 Alembic shares the application's MySQL settings and declarative metadata. The baseline revision records migration history without creating business tables. Use `alembic -x target=test upgrade head` for an explicitly isolated smoke test. The test target validates its configured and authenticated database and account before any writes.
 
-`/api/v1/ready` checks MySQL connectivity and valid authentication configuration. It returns 200 when ready and 503 if either is unavailable. Liveness is independent of both. Authentication requires `JWT_SECRET`; the OTP HMAC secret becomes required with Phase 4 handover verification. Optional integrations stay disabled unless explicitly enabled and configured.
+`/api/v1/ready` checks MySQL connectivity and valid authentication configuration. It returns 200 when ready and 503 if either is unavailable. Liveness is independent of both. Authentication requires `JWT_SECRET`. OTP handover uses a separate, stable server-side `OTP_SECRET`.
 
 Authentication routes use typed schemas and a service over the existing SQLAlchemy sessions. The bearer dependency verifies the JWT and loads the user's current account. JWTs carry only an internal user ID, issuer, audience, and timestamps. Argon2id uses 19 MiB, two passes and one lane per operation. Each process permits four concurrent password operations and uses a dummy hash for unknown accounts. Fixed one-minute windows cap registration at 8 per source IP, login at 30 per IP and 10 per normalized email, and refresh and logout at 120 each per IP. Limiter state is bounded, process-local and resets on restart. Keep one worker for the local prototype.
 
@@ -85,33 +77,37 @@ From the repository root, start the mobile app in PowerShell:
 ```powershell
 cd mobile
 npm ci
-npm start
+npm exec -- expo start --go --localhost --port 8081 --clear
 ```
-Initial mobile testing uses Expo Go for SDK 58 on the physical Android 13 phone over trusted Wi-Fi. Follow the [README launch instructions](../README.md). Custom Android development builds on the same phone are the future path for native integrations that require their own native runtime. Use a compatible JDK and Android SDK for those builds.
+Use USB forwarding and Expo Go for SDK 58 on the physical Android 13 phone. The walkthrough also documents the explicit local demo flag for the backend. [Showcase launch instructions](SHOWCASE_CHECKPOINT_1.md#physical-android-13-walkthrough)
 
 The mobile Fetch client reads `EXPO_PUBLIC_API_BASE_URL` through Expo and validates JSON responses from `/health` and `/ready`, with a five-second deadline per request. The connection panel appears only in development mode, including Expo Go. Android 10 (API 29) is the minimum supported target and Android 13 is the primary physical test device.
 
 In P1.4, authentication uses the same typed client with Expo's native Fetch transport on Android and redirects disabled. Sign-in and protected requests use HTTPS except for development loopback. Registration creates the account and returns to sign-in. The root Expo Router stack gates its auth and application groups on session restoration and removes protected history on sign-out. The authenticated home reads the caller's membership and current verification status from `GET /users/me/organisation`. Owners can create a matching organisation or change its name. The app does not retrieve location fields.
+
+P2.4a adds backend location discovery at `GET /locations`. Active donor and recipient owners and members can rediscover their own organisation's IDs and selection labels across sessions. The existing private detail route retains its membership check. The mobile donation selector uses the scoped list and synthetic creation supplies fixed fixture values. Checkpoint 2 reads the agreed pickup details through the scoped reservation detail route. [Owned location contract](API.md#owned-location-discovery)
+
+The authenticated stack separates donor, recipient and shared location routes. Screens confirm membership on focus and foregrounding, then load scoped pages or current detail. A backgrounded screen discards pending read results. New writes require current access, and eligible edits send only intended changes. Pending operations remain in signed-in memory through navigation. An ambiguous PATCH or location creation requires a scoped read and explicit review. A validated keyed receipt triggers a current detail read. [Mobile acceptance runbook](P2_4_MOBILE_ACCEPTANCE.md)
 
 The session controller keeps access tokens in memory and stores only the refresh token plus its API URL scope in Expo SecureStore. On launch it rotates a stored token and validates `/users/me` before opening authenticated routes. During an active session, the shared refresh validates that the replacement access token resolves to the same account and updates the account profile. Concurrent 401s wait for profile validation and the SecureStore write before using the replacement token. A 401 with that replacement ends the session when the token is still current and no newer rotation is in progress. The old refresh token is removed from storage before transmission, which prevents replay after an ambiguous timeout or interruption. If profile validation or the storage write fails after rotation, the app signs out locally and attempts to revoke the returned token family. Logout drops local access immediately and attempts server revocation. A session generation and a serialized storage queue prevent late operations from restoring a previous login. When secure storage is inaccessible, the app reports the failure. If removal and overwrite both fail, clearing app data may be necessary before reopening.
 
 For P0.8, prefer USB `adb reverse` with Uvicorn and Metro bound to loopback. On trusted private Wi-Fi, bind Uvicorn to the laptop's specific Wi-Fi IPv4 address and use existing scoped access. Keep MySQL port 3306 local. The phone needs only the API URL. Read the [Windows launch and device checks](../README.md#test-the-phone-to-backend-connection). Use HTTPS for deployed builds.
 
 ## Domain flow and transactions
-1. Verified donor creates listing and verified recipient creates active request. Server checks input and deadlines.
-2. Matching service loads candidates and calls pure eligibility/scoring engine. Proposed offers are advisory until transaction locks rows and rechecks all conditions.
-3. Persist `OFFERED` allocations and reserve both quantities in the same transaction. Expire offers promptly. Under the same lock order, acceptance checks the existing supply and demand reservation and current eligibility, then changes the allocation state without changing quantity counters. Zero unreserved servings are valid for an already reserved offer.
-4. Direct flow: `OFFERED -> ACCEPTED -> COMPLETED` with donor-issued OTP entered by recipient. Collector flow (later): `ACCEPTED -> PICKUP_ASSIGNED -> IN_TRANSIT -> COMPLETED` with two separate confirmations. Rejection/cancellation/expiry only before pickup release balances; after pickup set `EXCEPTION` for manual review and retain reservation.
-5. Completion atomically moves quantities from reserved to completed and appends status and audit records. In P4.6, the FastAPI/MySQL inbox persists deduplicated offer, acceptance, cancellation, expiry and completion notifications in the same transaction as the corresponding allocation change. FastAPI serves each user's inbox and read/unread updates. In Phase 6, optional Expo Push dispatch runs only after commit.
-6. Overall donation and request status derived from quantities and open/closed/deadline state, not a single allocation status. Partial completion is normal.
+
+1. **Checkpoint 1, implemented.** A verified donor owner posts a synthetic listing under explicit demo configuration with an owned pickup location and a future deadline. Browse returns open synthetic listings with a future pickup deadline and positive available servings. The donor can edit and cancel eligible listings with existing scoped protections and mutation recovery.
+2. **Checkpoint 2, accepted 2026-12-09.** A verified recipient owner reserves part of a synthetic donation directly. Mutations check live access and availability under ordered locks. The reservation transition, serving delta, audit event and applicable idempotency receipt commit together. The first reservation permanently freezes the five donation fields and captures the existing fictional pickup label and address for later reservations on that listing. Cancellation or expiry releases the reserved servings once. Recipient pickup detail checks ownership, both organisations' current verification, active status and the deadline before disclosing the snapshot. [Reservation semantics](DATABASE.md#checkpoint-2-direct-reservation-transactions)
+3. **Checkpoint 3, accepted 2026-12-11.** A verified donor owner issues a short-lived OTP and a verified recipient owner confirms a reservation. OTP consumption, the move from reserved to completed servings, the audit event and the applicable receipt commit in one transaction. The donor list filters actionable and historical donations server-side before paging. Fully reserved donations stay active while awaiting pickup. The mobile app retains donor OTPs only in account-isolated process memory and requires fresh matching server status before redisplay. [Checkpoint 3 acceptance](SHOWCASE_CHECKPOINT_3.md)
+4. **Checkpoint 4, approved scope.** Extend the existing discovery design with server-authoritative city and distance eligibility, a shared map/list result set, coarse markers and manual location selection. Exact directions remain behind authorised pickup access and use an immutable destination. Leave legacy unmapped locations unmapped until assignment. The starting design uses an explicit city, same-city mode and a 10 km default with 5, 10, 25 and 50 km presets. The geographical data model, migration, exact dependency versions and provider configuration require approval before implementation. [Preliminary geography design](FOODBRIDGE_VISION_PROPOSAL.md#checkpoint-4-geography-proposal)
+5. **Checkpoint 5, approved scope.** Add backend-derived organisation dashboards and use Home as the default authenticated root. Keep the accepted three-tab layout during Checkpoints 3 and 4. Checkpoint 5 uses Home, Donations, History and Profile for donors, and Home, Browse, Pickups and Profile for recipients. [Finished screen inventory](FOODBRIDGE_VISION_PROPOSAL.md#finished-screen-inventory)
 
 ## Failure handling
 - Validation: 422 for malformed data; 409 for business conflicts; 401/403/404 as defined in API.md. Never expose stack traces.
 - Deadlocks/conflicts: retry bounded transactions or return retryable conflict; use consistent lock order. Idempotency handles ambiguous mobile retries.
 - Offline: read-only cache, no pending offline writes for reservation/OTP. Clearly show stale data.
-- Routes/maps/push: timeout, cache, fall back to list and approximate distance. No invented road ETA. The core flow remains available.
-- Expiry: request-time validation plus periodic sweep with safe idempotency. Local dev can run one worker/process; avoid duplicate jobs if scaled. Use UTC and injected clock for tests.
-- Privacy: structured logs with IDs, no OTP, tokens, passwords or precise coordinates. Offer details reveal pickup information only after acceptance or assignment to authorized participants. Inbox and push payloads exclude OTPs and precise pickup details.
+- Expiry uses the donation deadline in server UTC. Pickup reads apply the deadline immediately. A successful pickup list read then processes one bounded batch, including suspended organisations.
+- Privacy relies on a dedicated, non-cacheable pickup detail response. The mobile screen clears precise details on blur, loss of access or session change and hides them at the deadline and while a mutation is unresolved.
+- OTP visibility is scoped to the issuing account, organisation, reservation and issuance. Backgrounding, switching accounts and uncertain connectivity hide a retained code. The same code can return after fresh authorisation and issuance validation, within the original expiry and without another issuance. Expiry, completion, supersession, confirmed access loss and process termination clear the cached copy.
 
 ## Test and release design
-Unit: eligibility/score/allocation/state machine/OTP. Integration: real separate MySQL DB migrations, transactions, concurrent accept/offer and idempotency. API: auth/role/ownership/validation. Mobile: typecheck, form and navigation tests plus manual physical phone smoke. External APIs mocked in CI. Benchmarks isolated, seed and runtime environment recorded. GitHub Actions and optional deployment containers later; no local virtualization prerequisite. APK and README after complete demo. Never claim real deployment readiness without independent safety/privacy/operational review.
+Test authorisation and validation at the API, and use disposable MySQL for migrations, transaction and idempotency coverage. Checkpoint 3 accepted OTP completion races, donor list filtering and final retention on Android 13. Use focused mobile tests during development, followed by consolidated regression and physical Android acceptance for the showcase release. Checkpoint plans and final release acceptance reference the approved requirements matrix. [Checkpoint 2 evidence](SHOWCASE_CHECKPOINT_2.md) · [Checkpoint 3 evidence](SHOWCASE_CHECKPOINT_3.md) · [Requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
