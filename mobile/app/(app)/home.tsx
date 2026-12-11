@@ -1,8 +1,9 @@
-import { Redirect, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
 import { Busy, Button, Card, Copy, Field, Heading, Message, Screen } from '../../components/form';
+import { PrimaryLocation } from '../../components/primary-location';
 import { colors } from '../../constants/theme';
 import { isOrganisationRole } from '../../services/auth-api';
 import type { Account, Membership, OrganisationType } from '../../services/auth-api';
@@ -16,6 +17,7 @@ type OrganisationState =
 
 function OrganisationPanel({ account, role, manage }: { account: Account; role: OrganisationType; manage: boolean }) {
   const { api, session } = useSession();
+  const router = useRouter();
   const [data, setData] = useState<OrganisationState>({ kind: 'loading' });
   const [name, setName] = useState('');
   const [error, setError] = useState('');
@@ -72,7 +74,7 @@ function OrganisationPanel({ account, role, manage }: { account: Account; role: 
         ? api.renameOrganisation(access, membership.organisation.id, name.trim())
         : api.createOrganisation(access, name.trim(), role));
       if (ticket.current === request) {
-        setData({ kind: 'ready', membership: { organisation, membership_role: 'OWNER' } });
+        setData({ kind: 'ready', membership: membership ? { ...membership, organisation } : { organisation, membership_role: 'OWNER' } });
         setName(organisation.name);
         setSubmitted(false);
       }
@@ -105,9 +107,12 @@ function OrganisationPanel({ account, role, manage }: { account: Account; role: 
     {verified ? <Text accessibilityLabel="Organisation verified" accessibilityLiveRegion="polite" style={styles.verified}>
       {'\u2713'} {status.title}
     </Text> : <>
-      <Message>{status.title}</Message>
-      <Copy>{status.detail}</Copy>
+      <Message>{verification === 'PENDING' && (!membership.location_review || membership.location_review.review_state === 'NOT_SUBMITTED')
+        ? 'Verification setup required' : status.title}</Message>
+      {(verification !== 'PENDING' || membership.location_review?.review_state === 'SUBMITTED') && <Copy>{status.detail}</Copy>}
     </>}
+    <PrimaryLocation key={membership.organisation.id} membership={membership} refreshed={load} />
+    {manage && role === 'DONOR' && <Button label="Manage pickup locations" secondary onPress={() => router.push('/locations')} />}
     {mode === 'owner' && <>
       <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={160}
         error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />

@@ -91,16 +91,31 @@ def create_synthetic_donation(
 
 @router.get("/discovery")
 def discover_donations(
-    filters: Annotated[DiscoveryFilters, Query()], user: CurrentUser, service: Donations
+    filters: Annotated[DiscoveryFilters, Query()],
+    user: CurrentUser,
+    service: Donations,
+    request: Request,
 ) -> DiscoveryPage:
+    if any(
+        len(request.query_params.getlist(name)) > 1 for name in request.query_params
+    ):
+        raise invalid_input()
     return service.discover(user.id, filters)
 
 
 @router.get("/discovery/{donation_id}")
 def discover_one_donation(
-    donation_id: UUID, user: CurrentUser, service: Donations
+    donation_id: UUID,
+    filters: Annotated[DiscoveryFilters, Query()],
+    user: CurrentUser,
+    service: Donations,
+    request: Request,
 ) -> DiscoveryListing:
-    return service.discover_one(user.id, donation_id)
+    if any(
+        len(request.query_params.getlist(name)) > 1 for name in request.query_params
+    ):
+        raise invalid_input()
+    return service.discover_one(user.id, donation_id, filters)
 
 
 @router.get("/{donation_id}")

@@ -187,14 +187,19 @@ test('showcase posts exactly five fields and discovers only the safe listing pro
   const row = {
     id, food_name: input.food_name, category: input.category, donor_display_name: 'Fictional donor',
     available_servings: input.total_servings, collection_deadline: input.collection_deadline,
+    geography: { city_id: 'lake-city', area_id: 'lake-west', area_label: 'West Landing',
+      marker: { latitude: 23.25, longitude: 77.35 }, distance_band: '0–5 km' },
   };
+  const geographic = { city_id: 'lake-city', mode: 'nearby', origin: 'area', origin_area_id: 'lake-west', radius_km: 5 };
   f.respond(page([{ ...row, address_private: 'Fictional address', latitude: 0, safety: {} }], 1));
-  assert.deepEqual((await f.donations.discover(scope, { limit: 1, category: row.category })).items, [row]);
+  assert.deepEqual((await f.donations.discover(scope, { ...geographic, limit: 1, category: row.category })).items, [row]);
   assert.equal(new URL(f.calls[1].url).searchParams.get('category'), row.category);
+  assert.equal(new URL(f.calls[1].url).searchParams.get('origin_area_id'), 'lake-west');
   f.respond({ ...row, available_servings: 0 });
-  await assert.rejects(f.donations.discoverOne(scope, id), malformed);
+  await assert.rejects(f.donations.discoverOne(scope, id, geographic), malformed);
   f.respond({ ...row, id: other });
-  await assert.rejects(f.donations.discoverOne(scope, id), malformed);
+  await assert.rejects(f.donations.discoverOne(scope, id, geographic), malformed);
+  assert.equal(new URL(f.calls.at(-1).url).searchParams.get('radius_km'), '5');
 });
 
 test('owner reads represent absent synthetic metadata and reject missing declared metadata', async () => {

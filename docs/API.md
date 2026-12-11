@@ -4,7 +4,27 @@ Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, 
 
 The active showcase uses authentication, organisation verification, owned locations, synthetic donation management, scoped recipient discovery and direct reservations. Declared donations and recipient requests retain their APIs for compatibility. Planned request-driven endpoint contracts belong to the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
 
-Checkpoint 3 accepted reservation-based OTP handover and the donor Donations and History views on 2026-12-11. Checkpoint 4 owns geographically scoped discovery. The allocation OTP, matching, collector and inbox examples below describe historical plans. [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+Checkpoint 3 accepted reservation-based OTP handover and the donor Donations and History views on 2026-12-11. Checkpoint 4 accepted geographically scoped discovery for both roles on 2026-12-12. The allocation OTP, matching, collector and inbox examples below describe historical plans. [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
+## Checkpoint 4 geography
+
+The showcase uses the explicit loopback demo configuration. Both geographic feeds require a verified organisation in the appropriate role and a valid `city_id` on list and detail requests. `mode=nearby` defaults to a 10 km radius with 5, 10, 25 and 50 km presets. `mode=same_city` rejects a radius. `origin=auto` uses the approved primary area in the selected city or the city centre. `origin=city_center` selects the centre. `origin=area` requires an `origin_area_id` within the same city. Distance uses Haversine between coarse anchors, rounded to six decimal places in kilometres. The server includes the radius boundary and counts eligible rows before pagination.
+
+| Method and path | Contract |
+| --- | --- |
+| `GET /geography/catalog` | Signed-in donor or recipient in the demo. Returns catalog version, synthetic cities, centres and coarse areas. |
+| `GET /geography/catalog/{city_id}/areas/{area_id}/fixture-sites` | Returns approved synthetic points and fictional addresses for selection. The response has no ownership associations. |
+| `GET /users/me/organisation` | Includes `location_review` with derived review state, current verification version and approved coarse primary context when present. |
+| `GET /organisations/{id}/verification-submission` | Scoped organisation member or admin. Returns review state and the submitted coarse area, including before approval. |
+| `POST /organisations/{id}/verification-submissions` | Owner, one `Idempotency-Key`, current `expected_verification_version`, a `fixture` with `city_id`, `area_id` and `site_id`, and exactly one of `location_id` or `label`. The server resolves the canonical place. `publish_coarse_area` is a recipient opt-in. A material change with active pickups returns `409 PRIMARY_LOCATION_ACTIVE_PICKUPS`. Exact replays return the original safe receipt and replay header. |
+| `POST /organisations/{id}/verify` | New approval checks the submitted owned location and version. Missing submission returns `409 VERIFICATION_SUBMISSION_REQUIRED`. Existing authorised decision replays retain their recorded results. |
+| `GET /locations/{id}/geography` | Owned-location reader. Returns fixture assignment, publication and primary flags. The location collection retains its existing ID and label projection. |
+| `POST /locations`, `PATCH /locations/{id}` | An optional `fixture` sets canonical geography. Explicit private data must match the fixture when supplied. Primary geography changes require the submission path. Moving a published place to another area clears publication unless the owner opts in for that area. Existing unmapped writes remain supported. |
+| `GET /discovery/recipient-organisations` and `/{id}` | Verified donor. Returns verified recipients with an approved primary and an opted-in qualifying area. The server ranks qualifying places by distance, area ID and location ID and returns one row per organisation. Nearby sorts by distance and organisation ID. Same city sorts by display name and organisation ID. |
+| `GET /donations/discovery` and `/{id}` | Verified recipient. Applies city, distance and existing listing eligibility with optional `category` and positive integer `min_available_servings`, default one. Nearby sorts by distance, deadline and donation ID. Same city sorts by deadline and donation ID. Existing reservation indicators remain scoped on detail. |
+| `GET /reservations/{id}/directions` | Assigned recipient with an active unexpired pickup on an open listing and both parties verified. Returns frozen synthetic guidance and a destination only for an explicitly eligible handoff. Legacy pickups keep text guidance. The response uses `Cache-Control: no-store`. |
+
+Map and list show the same loaded rows. Discovery projects city, area, marker anchors and distance bands. Private addresses, exact coordinates, saved location IDs and route destinations stay out of discovery. Existing reservation, history, OTP, declared donation and food request APIs retain their scope and lifecycle rules.
 
 ## Checkpoint 3 direct handover
 

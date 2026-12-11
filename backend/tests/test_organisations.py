@@ -83,7 +83,7 @@ def test_cli_password_prompt_and_sanitized_output(monkeypatch, capsys, case):
     if case == "duplicate":
         provision.side_effect = AuthError(409, "EMAIL_CONFLICT", "Duplicate details.")
     if case == "no-tty":
-        prompt.side_effect = lambda _message: warn(
+        prompt.side_effect = lambda _message, *, echo_char: warn(
             "No private prompt", GetPassWarning, stacklevel=2
         )
     monkeypatch.setattr(create_admin, "getpass", prompt)
@@ -94,6 +94,8 @@ def test_cli_password_prompt_and_sanitized_output(monkeypatch, capsys, case):
     )
     stdout, stderr = capsys.readouterr()
     assert password not in stdout + stderr
+    assert prompt.call_count == (1 if case == "no-tty" else 2)
+    assert all(call.kwargs == {"echo_char": "*"} for call in prompt.call_args_list)
     assert status == (0 if case == "success" else 1)
     if case in {"success", "duplicate"}:
         assert provision.call_args.args[1].email == "fixture.admin@example.invalid"

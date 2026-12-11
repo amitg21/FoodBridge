@@ -41,6 +41,7 @@ function organisationScreen(role, membershipRole = 'OWNER', manage = true) {
       Redirect: 'Redirect',
       useFocusEffect: (effect) => { focusEffect = effect; },
       useLocalSearchParams: () => ({ manage: manage ? '1' : undefined }),
+      useRouter: () => ({ push() {} }),
     },
     react: {
       useState(initial) {
@@ -57,6 +58,7 @@ function organisationScreen(role, membershipRole = 'OWNER', manage = true) {
     'react-native': { StyleSheet: { create: (styles) => styles }, Text: 'Text' },
     '../../components/form': { Busy: 'Busy', Button: 'Button', Card: 'Card', Copy: 'Copy', Field: 'Field',
       Heading: 'Heading', Message: 'Message', Screen: 'Screen' },
+    '../../components/primary-location': { PrimaryLocation: 'PrimaryLocation' },
     '../../constants/theme': { colors },
     '../../services/auth-api': { isOrganisationRole },
     '../../services/form-policy': { authMessage, organisationMode, verificationLabels },
@@ -75,12 +77,13 @@ function organisationScreen(role, membershipRole = 'OWNER', manage = true) {
     render,
     requests,
     focus: () => focusEffect(),
-    async resolve(status, index = requests.length - 1) {
+    async resolve(status, index = requests.length - 1, reviewState = 'SUBMITTED') {
       const request = requests[index];
       request.resolve({
         membership_role: membershipRole,
         organisation: { id: 'test-organisation', type: role, name: 'Synthetic Test Organisation',
           verification_status: status, verification_version: index + 1 },
+        location_review: { review_state: reviewState, verification_version: index + 1, primary: null },
       });
       await request.promise;
     },
@@ -90,6 +93,15 @@ function organisationScreen(role, membershipRole = 'OWNER', manage = true) {
 const refresh = 'Refresh verification status';
 const findButton = (nodes, label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label);
 const findBadge = (nodes) => nodes.find(({ props }) => props.accessibilityLabel === 'Organisation verified');
+
+test('unsubmitted organisations see setup instructions ahead of administrator review', async () => {
+  const screen = organisationScreen('RECIPIENT');
+  screen.focus();
+  await screen.resolve('PENDING', 0, 'NOT_SUBMITTED');
+  const nodes = screen.render();
+  assert.ok(nodes.some(({ type, props }) => type === 'Message' && props.children === 'Verification setup required'));
+  assert.equal(nodes.find(({ type }) => type === 'PrimaryLocation').props.membership.location_review.review_state, 'NOT_SUBMITTED');
+});
 
 for (const [role, membership] of [['DONOR', 'OWNER'], ['RECIPIENT', 'MEMBER']]) {
   test(role + ' sees the accessible green Verified checkmark without a manual status refresh', async () => {

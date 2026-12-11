@@ -198,6 +198,7 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
     }
     path = f"{PATH}/synthetic"
     feed = f"{PATH}/discovery"
+    context = "city_id=lake-city&origin=area&origin_area_id=lake-west"
     headers = world.headers(key="showcase")
     assert_error(
         world.client.post(path, headers=headers, json=synthetic), 404, "NOT_FOUND"
@@ -247,9 +248,16 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
         ).status_code
         == 200
     )
-    assert_error(world.client.get(feed, headers=headers), 403, "FORBIDDEN")
+    assert_error(world.client.get(feed, headers=headers), 422, "INVALID_INPUT")
+    assert_error(
+        world.client.get(f"{feed}?{context}", headers=headers), 403, "FORBIDDEN"
+    )
     recipient_headers = world.headers("recipient")
-    assert_error(world.client.get(feed, headers=recipient_headers), 403, "FORBIDDEN")
+    assert_error(
+        world.client.get(f"{feed}?{context}", headers=recipient_headers),
+        403,
+        "FORBIDDEN",
+    )
     with world.db.sessions.begin() as session:
         org = Organisation(
             name="Synthetic recipient", type="RECIPIENT", verification_status="VERIFIED"
@@ -265,8 +273,22 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
             )
         )
     try:
+        assert (
+            world.client.get(f"{feed}?{context}", headers=recipient_headers).json()[
+                "total"
+            ]
+            == 0
+        )
+        with world.db.sessions.begin() as session:
+            from app.models import GeoFixtureSite
+            from app.services.geography_places import assign_fixture
+
+            assign_fixture(
+                session.get(Location, world.loc),
+                session.get(GeoFixtureSite, "lake-west-a"),
+            )
         listing = world.client.get(
-            f"{feed}?limit=1&category=COOKED_VEG", headers=recipient_headers
+            f"{feed}?{context}&limit=1&category=COOKED_VEG", headers=recipient_headers
         ).json()
         assert listing["total"] == 1
         assert listing["items"][0] == {
@@ -276,20 +298,30 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
             "donor_display_name": "Synthetic donor 1",
             "available_servings": 10,
             "collection_deadline": "2035-01-01T14:00:00.123456Z",
+            "geography": {
+                "city_id": "lake-city",
+                "area_id": "lake-west",
+                "area_label": "West Landing",
+                "marker": {"latitude": 23.25, "longitude": 77.35},
+                "distance_band": "0–5 km",
+            },
         }
         assert (
-            world.client.get(f"{feed}/{donation_id}", headers=recipient_headers).json()
+            world.client.get(
+                f"{feed}/{donation_id}?{context}", headers=recipient_headers
+            ).json()
             == listing["items"][0]
         )
         assert (
             world.client.get(
-                f"{feed}?category=PACKAGED_FOOD", headers=recipient_headers
+                f"{feed}?{context}&category=PACKAGED_FOOD", headers=recipient_headers
             ).json()["total"]
             == 0
         )
         assert_error(
             world.client.get(
-                f"{feed}/{legacy.rsplit('/', 1)[-1]}", headers=recipient_headers
+                f"{feed}/{legacy.rsplit('/', 1)[-1]}?{context}",
+                headers=recipient_headers,
             ),
             404,
             "NOT_FOUND",
@@ -301,26 +333,37 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
             row = session.get(Donation, donation_id)
             assert row.safety_record is None
             row.reserved_servings = row.total_servings
-        assert world.client.get(feed, headers=recipient_headers).json()["total"] == 0
+        assert (
+            world.client.get(f"{feed}?{context}", headers=recipient_headers).json()[
+                "total"
+            ]
+            == 0
+        )
         with world.db.sessions.begin() as session:
             row = session.get(Donation, donation_id)
             row.reserved_servings = 0
             row.lifecycle = "CLOSED"
         assert_error(
-            world.client.get(f"{feed}/{donation_id}", headers=recipient_headers),
+            world.client.get(
+                f"{feed}/{donation_id}?{context}", headers=recipient_headers
+            ),
             404,
             "NOT_FOUND",
         )
         with world.db.sessions.begin() as session:
             session.get(Donation, donation_id).lifecycle = "OPEN"
         world.time[0] += timedelta(hours=2)
-        assert world.client.get(feed, headers=recipient_headers).json()["total"] == 0
+        expired_feed = world.client.get(f"{feed}?{context}", headers=recipient_headers)
+        assert expired_feed.status_code == 200, expired_feed.text
+        assert expired_feed.json()["total"] == 0
         world.time[0] = NOW + timedelta(minutes=1)
         cancelled = cancel(world, target)
         assert cancelled.status_code == 200
         assert cancel(world, target).content == cancelled.content
         assert_error(
-            world.client.get(f"{feed}/{donation_id}", headers=recipient_headers),
+            world.client.get(
+                f"{feed}/{donation_id}?{context}", headers=recipient_headers
+            ),
             404,
             "NOT_FOUND",
         )

@@ -136,6 +136,8 @@ function RecordList({ view, workflow, history }: { view: ScopedView; workflow: W
         <RecordRecovery view={view} workflow={workflow} history={history} completed={(id) => router.push(`${base}/${id}`)} />
         {canWrite(view, workflow) && !history && <Button label={workflow === 'donations' ? 'Post food' : 'New request'}
           disabled={!fresh || mutationPending(state)} onPress={() => router.push(`${base}/new`)} />}
+        {workflow === 'donations' && !history && view.supplyDemand.scope.membership().value?.organisation.verification_status === 'VERIFIED' &&
+          <Button label="Find recipient organisations" secondary onPress={() => router.push('/recipient-discovery')} />}
         {!canWrite(view, workflow) && <Copy>A verified organisation owner can publish and manage {noun}.</Copy>}
         {history && workflow === 'requests' && <Dropdown label="Status" value={lifecycle} onChange={setLifecycle} options={[
           { value: 'ALL', label: 'All lifecycles' }, ...choices(lifecycles),

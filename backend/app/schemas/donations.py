@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BeforeValidator, Field, StrictBool, model_validator
 
+from app.schemas.geography import DiscoveryGeography, GeographicPageFilters
 from app.schemas.supply_demand import (
     AllergenCode,
     Allergens,
@@ -92,10 +93,11 @@ class SyntheticDonationCreate(SupplyDemandContract):
     collection_deadline: Timestamp
 
 
-class DiscoveryFilters(SupplyDemandContract):
+class DiscoveryFilters(GeographicPageFilters):
     limit: QueryInteger = Field(default=20, ge=1, le=100)
     offset: QueryInteger = Field(default=0, ge=0, le=10_000)
     category: FoodCategory | None = None
+    min_available_servings: QueryInteger = Field(default=1, ge=1, le=2**31 - 1)
 
 
 class DiscoveryListing(SupplyDemandContract):
@@ -105,6 +107,7 @@ class DiscoveryListing(SupplyDemandContract):
     donor_display_name: str
     available_servings: int
     collection_deadline: AwareDatetime
+    geography: DiscoveryGeography
     has_active_reservation: bool = Field(
         default=False, exclude_if=lambda value: not value
     )

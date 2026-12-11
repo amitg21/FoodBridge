@@ -19,6 +19,8 @@ export default function AuthenticatedLayout() {
     <Stack.Screen name="home" />
     <Stack.Screen name="(showcase)" />
     <Stack.Protected guard={role === 'DONOR'}>
+      <Stack.Screen name="recipient-discovery/index" options={donationHeader} />
+      <Stack.Screen name="recipient-discovery/[id]" options={donationHeader} />
       <Stack.Screen name="donations/new" options={donationHeader} />
       <Stack.Screen name="donations/[id]/index" options={donationHeader} />
       <Stack.Screen name="donations/[id]/edit" options={donationHeader} />

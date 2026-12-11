@@ -1,4 +1,11 @@
 from app.models.base import Base
+from app.models.geography import (
+    GeoArea,
+    GeoCity,
+    GeoFixtureSite,
+    OrganisationPrimaryLocation,
+    PickupGeoSnapshot,
+)
 from app.models.idempotency import IdempotencyKey
 from app.models.identity import (
     AuditLog,
@@ -18,10 +25,15 @@ __all__ = [
     "Donation",
     "FoodRequest",
     "FoodSafetyRecord",
+    "GeoArea",
+    "GeoCity",
+    "GeoFixtureSite",
     "IdempotencyKey",
     "Location",
     "Organisation",
     "OrganisationMember",
+    "OrganisationPrimaryLocation",
+    "PickupGeoSnapshot",
     "RefreshSession",
     "Reservation",
     "ReservationOtpAttempt",

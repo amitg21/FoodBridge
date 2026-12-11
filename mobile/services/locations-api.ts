@@ -1,8 +1,10 @@
 import { mutationIntent } from './mutation-controller.ts';
+import { fixtureAssignment, geoPoint } from './geography-contracts.ts';
+import type { FixtureSelection } from './geography-contracts.ts';
 import { identity, queryPath, requireStatus } from './supply-demand-api.ts';
 import type { SupplyDemandTransport } from './supply-demand-api.ts';
 import {
-  contractText, decodePage, invalidContract, locationChoice, object, pagination, uuid,
+  bool, contractText, decodePage, invalidContract, locationChoice, object, pagination, uuid,
 } from './supply-demand-contracts.ts';
 import type { Pagination } from './supply-demand-contracts.ts';
 import type { OrganisationScope } from './supply-demand-session.ts';
@@ -25,10 +27,19 @@ export function createLocationsApi(request: SupplyDemandTransport) {
         return decodePage(value, locationChoice, page);
       });
     },
-    createSynthetic(scope: OrganisationScope, label: string) {
-      const payload: SyntheticLocationCreate = {
+    geography(scope: OrganisationScope, id: string) {
+      return request(scope, `${base}/${uuid(id)}/geography`, (value, meta) => {
+        requireStatus(meta);
+        const row = object(value);
+        return { fixture: row.fixture === null ? null : fixtureAssignment(row.fixture),
+          is_primary: bool(row.is_primary), publish_coarse_area: bool(row.publish_coarse_area) };
+      });
+    },
+    createSynthetic(scope: OrganisationScope, label: string, selection?: FixtureSelection) {
+      const payload = {
         organisation_id: uuid(scope.organisationId), label: contractText(label, 120, false),
-        address_private: 'Fictional location fixture', latitude: 0, longitude: 0,
+        address_private: selection ? contractText(selection.address_private, 255) : 'Fictional location fixture',
+        ...(selection ? { ...geoPoint(selection.point), fixture: fixtureAssignment(selection.fixture) } : { latitude: 0, longitude: 0 }),
       };
       return mutationIntent(scope, 'locations', 'location', base, JSON.stringify(payload), (body, key, check) =>
         request(scope, base, (value, meta) => {
@@ -40,6 +51,16 @@ export function createLocationsApi(request: SupplyDemandTransport) {
               result.latitude !== payload.latitude || result.longitude !== payload.longitude) return invalidContract();
           return choice;
         }, 'POST', body, key, check));
+    },
+    mapExisting(scope: OrganisationScope, id: string, choice: FixtureSelection) {
+      const path = `${base}/${uuid(id)}` as const;
+      return request(scope, path, (value, meta) => {
+        requireStatus(meta);
+        const row = object(value);
+        identity(uuid(row.organisation_id), scope.organisationId);
+        identity(uuid(row.id), id);
+        return locationChoice(row);
+      }, 'PATCH', JSON.stringify({ fixture: fixtureAssignment(choice.fixture) }));
     },
   };
 }

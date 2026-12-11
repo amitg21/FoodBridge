@@ -27,7 +27,7 @@ In Checkpoint 5, Home becomes the default authenticated root. Donor tabs are **H
 
 Use fictional accounts, organisations and locations. The showcase excludes real collection, public deployment, real-world food safety or impact claims, continuous tracking, public home addresses, payments, event surplus prediction, QR or SMS handover, and mandatory external datasets or paid services. Request-driven demand forms, offers, automatic allocation and rematching were superseded by direct pickup. Collector logistics, advanced simulations, notification inbox and push, and a full administrator dashboard stay deferred beyond the showcase.
 
-Final release acceptance must trace the relevant matrix rows to evidence. Demonstrate both geographic views on Android 13, reserve a split donation without over-allocation, recover from unavailable map or routing services with the list, confirm a pickup exactly once and reconcile both organisation dashboards with committed MySQL results. Retain the native Windows PowerShell 5.1 and USB ADB workflow. Checkpoints 1 through 3 remain accepted and frozen. [Approved traceability matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+Final release acceptance must trace the relevant matrix rows to evidence. Demonstrate both geographic views on Android 13, reserve a split donation without over-allocation, recover from unavailable map or routing services with the list, confirm a pickup exactly once and reconcile both organisation dashboards with committed MySQL results. Retain the native Windows PowerShell 5.1 and USB ADB workflow. Checkpoints 1 through 4 are accepted and frozen. [Approved traceability matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 ## Historical product specification
 

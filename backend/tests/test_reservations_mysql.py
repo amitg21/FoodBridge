@@ -24,13 +24,19 @@ from app.models import (
     Location,
     Organisation,
     OrganisationMember,
+    OrganisationPrimaryLocation,
+    PickupGeoSnapshot,
     Reservation,
     ReservationOtpAttempt,
     ReservationOtpIssuance,
     User,
 )
 from app.schemas.donations import DonationPatch, SyntheticDonationCreate
-from app.schemas.organisations import LocationPatch, VerificationRequest
+from app.schemas.organisations import (
+    LocationPatch,
+    VerificationRequest,
+    VerificationSubmission,
+)
 from app.schemas.reservation_otp import ReservationOtpIssued
 from app.services.auth import AuthService
 from app.services.donations import DonationService
@@ -189,9 +195,25 @@ def world(auth_database, configured_auth_secret):
                 delete(Reservation).where(Reservation.donation_id.in_(listings))
             )
             session.execute(
+                delete(PickupGeoSnapshot).where(
+                    PickupGeoSnapshot.donation_id.in_(listings)
+                )
+            )
+            session.execute(
                 delete(Donation).where(Donation.donor_org_id == organisations["donor"])
             )
-            session.execute(delete(Location).where(Location.id == location_id))
+            session.execute(
+                delete(OrganisationPrimaryLocation).where(
+                    OrganisationPrimaryLocation.organisation_id.in_(
+                        organisations.values()
+                    )
+                )
+            )
+            session.execute(
+                delete(Location).where(
+                    Location.organisation_id.in_(organisations.values())
+                )
+            )
             session.execute(
                 delete(OrganisationMember).where(
                     OrganisationMember.user_id.in_(actors.values())
@@ -673,6 +695,17 @@ def test_handover_rolls_back_counter_audit_and_attempt_if_receipt_write_fails(
 
 
 def test_reserve_partial_cancel_replay_and_freeze(world):
+    world.orgs.update_location(
+        world.actors["donor"],
+        UUID(world.location),
+        LocationPatch(
+            fixture={
+                "city_id": "lake-city",
+                "area_id": "lake-west",
+                "site_id": "lake-west-a",
+            }
+        ),
+    )
     donation = world.publish()
     assert post(world, donation, True).status_code == 422
     first = post(world, donation, 3)
@@ -688,12 +721,19 @@ def test_reserve_partial_cancel_replay_and_freeze(world):
         == "ACTIVE_RESERVATION_CONFLICT"
     )
     assert world.client.get(
-        f"/api/v1/donations/discovery/{donation}", headers=world.headers()
+        f"/api/v1/donations/discovery/{donation}?city_id=lake-city",
+        headers=world.headers(),
     ).json()["has_active_reservation"]
     world.orgs.update_location(
         world.actors["donor"],
         UUID(world.location),
-        LocationPatch(address_private="Different entrance"),
+        LocationPatch(
+            fixture={
+                "city_id": "river-city",
+                "area_id": "river-north",
+                "site_id": "river-north-a",
+            }
+        ),
     )
     other = post(world, donation, 7, actor="other_recipient")
     assert other.status_code == 201, other.text
@@ -704,8 +744,22 @@ def test_reserve_partial_cancel_replay_and_freeze(world):
         ).json()
         assert detail["pickup"] == {
             "label": "Fictional library",
-            "address": "Private fictional entrance",
+            "address": "Fictional landing A, West Landing",
         }
+        directions = world.client.get(
+            f"{PATH}/{item}/directions", headers=world.headers(reader)
+        )
+        assert directions.headers["Cache-Control"] == "no-store"
+        assert directions.json()["destination"] == {
+            "latitude": 23.24753,
+            "longitude": 77.33859,
+        }
+    assert (
+        world.client.get(
+            f"{PATH}/{pickup}/directions", headers=world.headers("other_recipient")
+        ).status_code
+        == 404
+    )
     assert (
         world.client.get(
             f"{PATH}/{pickup}", headers=world.headers("other_recipient")
@@ -808,6 +862,46 @@ def suspend(world, role):
             expected_version=0,
             reason="POLICY_CONCERN",
         ),
+    )
+
+
+@pytest.mark.parametrize("role", ["donor", "recipient"])
+def test_active_pickups_block_material_primary_changes(world, role):
+    donation = world.publish()
+    pickup = post(world, donation, 4).json()["id"]
+    legacy = world.client.get(
+        f"{PATH}/{pickup}/directions", headers=world.headers()
+    ).json()
+    assert legacy["destination"] is None
+    target = UUID(world.organisations[role])
+    data = VerificationSubmission(
+        fixture={
+            "city_id": "lake-city",
+            "area_id": "lake-west",
+            "site_id": "lake-west-a",
+        },
+        label="Synthetic primary",
+        expected_verification_version=0,
+    )
+    with pytest.raises(AuthError) as blocked:
+        world.orgs.submit_verification(
+            world.actors[role], target, "change-primary", data
+        )
+    assert blocked.value.code == "PRIMARY_LOCATION_ACTIVE_PICKUPS"
+    assert cancel(world, pickup).status_code == 200
+    decision, replay = world.orgs.submit_verification(
+        world.actors[role], target, "change-primary", data
+    )
+    assert not replay
+    assert (decision.verification_status, decision.verification_version) == (
+        "PENDING",
+        1,
+    )
+    assert (
+        world.client.get(
+            f"{PATH}/{pickup}/directions", headers=world.headers()
+        ).status_code
+        == 404
     )
 
 
