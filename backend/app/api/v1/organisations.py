@@ -1,10 +1,15 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
 from app.core.auth_security import AuthError
+from app.schemas.geography import (
+    OwnedLocationGeography,
+    VerificationSubmissionResult,
+    VerificationSubmissionView,
+)
 from app.schemas.organisations import (
     LocationCreate,
     LocationFilters,
@@ -17,6 +22,7 @@ from app.schemas.organisations import (
     OwnOrganisationView,
     VerificationRequest,
     VerificationResult,
+    VerificationSubmission,
 )
 from app.services.organisations import OrganisationService
 
@@ -86,6 +92,32 @@ def verify_organisation(
     return service.verify(user.id, organisation_id, key, body)
 
 
+@router.get("/organisations/{organisation_id}/verification-submission")
+def get_verification_submission(
+    organisation_id: UUID,
+    user: CurrentUser,
+    service: Organisations,
+) -> VerificationSubmissionView:
+    return service.get_verification_submission(user.id, organisation_id)
+
+
+@router.post("/organisations/{organisation_id}/verification-submissions")
+def submit_verification(
+    organisation_id: UUID,
+    body: VerificationSubmission,
+    key: IdempotencyHeader,
+    user: CurrentUser,
+    service: Organisations,
+    request: Request,
+    response: Response,
+) -> VerificationSubmissionResult:
+    if len(request.headers.getlist("Idempotency-Key")) != 1:
+        raise AuthError(422, "INVALID_INPUT", "Invalid request input.")
+    receipt, replay = service.submit_verification(user.id, organisation_id, key, body)
+    response.headers["Idempotency-Replayed"] = "true" if replay else "false"
+    return receipt
+
+
 @router.get("/locations")
 def list_locations(
     user: CurrentUser,
@@ -112,6 +144,15 @@ def get_location(
     location_id: UUID, user: CurrentUser, service: Organisations
 ) -> LocationView:
     return service.get_location(user.id, location_id)
+
+
+@router.get("/locations/{location_id}/geography")
+def get_location_geography(
+    location_id: UUID,
+    user: CurrentUser,
+    service: Organisations,
+) -> OwnedLocationGeography:
+    return service.get_location_geography(user.id, location_id)
 
 
 @router.patch("/locations/{location_id}")

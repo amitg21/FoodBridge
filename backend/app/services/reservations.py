@@ -13,11 +13,14 @@ from app.models import (
     AuditLog,
     Donation,
     FoodSafetyRecord,
+    GeoFixtureSite,
     IdempotencyKey,
     Location,
     Organisation,
+    PickupGeoSnapshot,
     Reservation,
 )
+from app.schemas.geography import GeoPoint, PickupDirections
 from app.schemas.reservations import (
     PickupPlace,
     ReservationCancelled,
@@ -29,6 +32,7 @@ from app.schemas.reservations import (
     ReserveFood,
 )
 from app.services.donations import membership_for
+from app.services.geography_places import matches_fixture
 from app.services.organisations import active_actor, forbidden, not_found
 from app.services.reservation_expiry import (
     invalidate_issuance,
@@ -325,6 +329,19 @@ class ReservationService:
                 donation.pickup_snapshot = PickupPlace(
                     label=location.label, address=location.address_private
                 ).model_dump()
+                if location.geo_fixture_site_id is not None:
+                    site = session.get(GeoFixtureSite, location.geo_fixture_site_id)
+                    if site is not None and matches_fixture(location, site):
+                        session.add(
+                            PickupGeoSnapshot(
+                                donation_id=target,
+                                area_id=site.area_id,
+                                latitude=site.latitude,
+                                longitude=site.longitude,
+                                guidance=site.guidance,
+                                allow_handoff=site.allow_handoff,
+                            )
+                        )
             row = Reservation(
                 donation_id=target,
                 recipient_org_id=org_id,
@@ -424,6 +441,40 @@ class ReservationService:
             )
             return ReservationDetail(
                 **item.model_dump(), pickup=donation.pickup_snapshot if reveal else None
+            )
+
+    def directions(self, actor_id: str, pickup_id: UUID) -> PickupDirections:
+        self._require_demo()
+        with self.database.sessions.begin() as session:
+            session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+            org_id = require_scope(session, actor_id, "RECIPIENT", lock=True)
+            target = str(pickup_id)
+            donation_id = scoped_pickup_donation(session, org_id, target)
+            donation, recipient, donor, _ = lock_target(session, donation_id, org_id)
+            row = pickup_row(session, target, org_id, donation_id)
+            if not (
+                row.status == "ACTIVE"
+                and row.expires_at > self._now()
+                and donation.lifecycle == "OPEN"
+                and donation.pickup_snapshot is not None
+                and recipient.verification_status
+                == donor.verification_status
+                == "VERIFIED"
+            ):
+                raise not_found()
+            snapshot = session.get(PickupGeoSnapshot, donation_id)
+            if snapshot is None:
+                return PickupDirections(
+                    guidance="Use the address in your confirmed pickup details."
+                )
+            return PickupDirections(
+                guidance=snapshot.guidance,
+                destination=GeoPoint(
+                    latitude=float(snapshot.latitude),
+                    longitude=float(snapshot.longitude),
+                )
+                if snapshot.allow_handoff
+                else None,
             )
 
     def list(

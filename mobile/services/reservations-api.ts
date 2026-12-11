@@ -1,4 +1,5 @@
 import { mutationIntent } from './mutation-controller.ts';
+import { geoPoint } from './geography-contracts.ts';
 import { cancellation, identity, queryPath, replayed, requireStatus } from './supply-demand-api.ts';
 import type { SupplyDemandTransport } from './supply-demand-api.ts';
 import { code, contractText, decodePage, integer, invalidContract, object, pagination, utc, uuid } from './supply-demand-contracts.ts';
@@ -71,6 +72,14 @@ export function createReservationsApi(request: SupplyDemandTransport) {
   // the in-memory organisation identity and never carry submitted code values.
   const recovery = new WeakMap<OrganisationScope, Map<string, PickupOtpRecovery>>();
   return {
+    directions(scope: OrganisationScope, id: string) {
+      return request(scope, `${base}/${uuid(id)}/directions`, (value, meta) => {
+        requireStatus(meta);
+        if (meta.headers.get('Cache-Control') !== 'no-store') return invalidContract();
+        const row = object(value);
+        return { guidance: contractText(row.guidance, 255), destination: row.destination === null ? null : geoPoint(row.destination) };
+      });
+    },
     list(scope: OrganisationScope, view: PickupView, filters: Pagination = {}, donationId?: string) {
       const page = pagination(filters);
       const target = donationId === undefined ? undefined : uuid(donationId);

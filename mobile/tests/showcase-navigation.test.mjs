@@ -189,7 +189,7 @@ test('outer workflow screens preserve donor and recipient deep-link guards', () 
     const recipient = protectedGroups.find(({ props }) => props.children.props?.name === 'browse/[id]');
     const pickup = protectedGroups.find(({ props }) => props.children.props?.name === 'pickups/[id]');
     assert.deepEqual(donor.props.children.map(({ props }) => props.name),
-      ['donations/new', 'donations/[id]/index', 'donations/[id]/edit', 'donations/[id]/reservations/[pickup]']);
+      ['recipient-discovery/index', 'recipient-discovery/[id]', 'donations/new', 'donations/[id]/index', 'donations/[id]/edit', 'donations/[id]/reservations/[pickup]']);
     assert.equal(donor.props.guard, role === 'DONOR');
     assert.equal(recipient.props.guard, role === 'RECIPIENT');
     assert.equal(pickup.props.guard, role === 'RECIPIENT');

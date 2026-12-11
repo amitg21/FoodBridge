@@ -7,6 +7,7 @@ from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
 from app.api.v1.donations import DonationKey, local_demo
 from app.core.auth_security import AuthError
 from app.schemas.donations import CancelDonation
+from app.schemas.geography import PickupDirections
 from app.schemas.reservation_otp import (
     IssueReservationOtp,
     ReservationCompleted,
@@ -81,6 +82,13 @@ def get_pickup(
     pickup_id: UUID, user: CurrentUser, service: Reservations
 ) -> ReservationDetail:
     return service.get(user.id, pickup_id)
+
+
+@router.get("/reservations/{pickup_id}/directions")
+def get_directions(
+    pickup_id: UUID, user: CurrentUser, service: Reservations
+) -> PickupDirections:
+    return service.directions(user.id, pickup_id)
 
 
 @router.post("/reservations/{pickup_id}/cancel")

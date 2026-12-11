@@ -1,4 +1,6 @@
 import { ApiError, createApiClient } from './api.ts';
+import { catalog, fixtureChoices, geoId, review } from './geography-contracts.ts';
+import type { FixtureAssignment, LocationReview } from './geography-contracts.ts';
 
 export type OrganisationType = 'DONOR' | 'RECIPIENT';
 export type Role = OrganisationType | 'ADMIN' | 'COLLECTOR';
@@ -16,7 +18,11 @@ export type Organisation = {
   verification_version?: number;
   verified_at: string | null;
 };
-export type Membership = { organisation: Organisation; membership_role: 'OWNER' | 'MEMBER' };
+export type Membership = { organisation: Organisation; membership_role: 'OWNER' | 'MEMBER'; location_review?: LocationReview };
+export type VerificationSubmission = {
+  fixture: FixtureAssignment; expected_verification_version: number;
+  label?: string; location_id?: string; publish_coarse_area: boolean;
+};
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const refreshPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -76,9 +82,10 @@ function decodeOrganisation(payload: unknown): Organisation {
 
 function decodeMembership(payload: unknown): Membership | null {
   if (payload === null) return null;
-  const { organisation, membership_role } = record(payload);
+  const { organisation, membership_role, location_review } = record(payload);
   if (membership_role !== 'OWNER' && membership_role !== 'MEMBER') return malformed();
-  return { organisation: decodeOrganisation(organisation), membership_role };
+  return { organisation: decodeOrganisation(organisation), membership_role,
+    ...(location_review === undefined ? {} : { location_review: review(location_review) }) };
 }
 
 function json(method: 'POST' | 'PATCH', value: object, accessToken?: string): RequestInit {
@@ -109,6 +116,20 @@ export function createAuthApi(
     }, json('POST', { refresh_token }, access)),
     currentUser: (access: string) => client().request('/users/me', decodeAccount, bearer(access)),
     ownOrganisation: (access: string) => client().request('/users/me/organisation', decodeMembership, bearer(access)),
+    geographyCatalog: (access: string) => client().request('/geography/catalog', catalog, bearer(access)),
+    geographyFixtures: (access: string, city: string, area: string) =>
+      client().request(`/geography/catalog/${geoId(city)}/areas/${geoId(area)}/fixture-sites`, fixtureChoices, bearer(access)),
+    submitOrganisationLocation: (access: string, id: string, body: VerificationSubmission, key: string) => {
+      if (!isId(id) || !/^[A-Za-z0-9._~-]{1,128}$/.test(key)) return malformed();
+      const request = json('POST', body, access);
+      const headers = new Headers(request.headers);
+      headers.set('Idempotency-Key', key);
+      return client().request(`/organisations/${id}/verification-submissions`, (payload) => {
+        const result = record(payload);
+        if (result.id !== id) return malformed();
+        return review({ ...result, primary: null });
+      }, { ...request, headers });
+    },
     createOrganisation: (access: string, name: string, type: OrganisationType) =>
       client().request('/organisations', decodeOrganisation, json('POST', { name, type }, access)),
     renameOrganisation: (access: string, id: string, name: string) => {

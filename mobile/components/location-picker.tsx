@@ -3,8 +3,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { colors } from '../constants/theme';
+import { ApiError } from '../services/api';
 import { locationOptions, needsLocationPage } from '../services/location-picker-policy';
+import { supplyDemandError } from '../services/supply-demand-errors';
 import { Busy, Button, Card, Copy, Field, Heading, Message, Screen } from './form';
+import { FixturePicker } from './geography-fields';
+import type { FixtureSelection } from '../services/geography-contracts';
 import { useWorkflowAccess, useWorkflowPages } from './use-workflow';
 import type { ScopedView } from './use-workflow';
 import { mutationPending, useMutationState, WorkflowMutation } from './workflow-mutation';
@@ -20,6 +24,7 @@ export function LocationPicker({ view, selected, onSelect, onReady, disabled, ke
   const [visible, setVisible] = useState(false);
   const [search, setSearch] = useState('');
   const [previous, setPrevious] = useState<LocationChoice>();
+  const [mapping, setMapping] = useState<{ id: string; mapped: boolean; primary: boolean }>();
   const { snapshot, more, reload } = useLocations(view);
   const { lookup } = view;
   const items = snapshot?.items ?? [];
@@ -36,6 +41,14 @@ export function LocationPicker({ view, selected, onSelect, onReady, disabled, ke
   const locked = disabled || !lookup.fresh || adding;
 
   useEffect(() => { onReady(valid); }, [onReady, valid]);
+  useEffect(() => {
+    if (!selected || !lookup.fresh) return;
+    let live = true;
+    void view.supplyDemand.locations.geography(view.scope, selected).then((place) => {
+      if (live) setMapping({ id: selected, mapped: !!place.fixture, primary: place.is_primary });
+    }, () => { if (live) setMapping(undefined); });
+    return () => { live = false; };
+  }, [selected, lookup.fresh, lookup.version, view.supplyDemand, view.scope]);
   useEffect(() => {
     if (findMore) void more();
   }, [findMore, more, nextPage]);
@@ -61,6 +74,8 @@ export function LocationPicker({ view, selected, onSelect, onReady, disabled, ke
         <Text accessible={false} style={styles.accent}>{'\u2304'}</Text>
       </Pressable>
       {!visible && snapshot?.error && <Message tone="error">{snapshot.error.message}</Message>}
+      {mapping?.id === selected && lookup.fresh && <Copy>{mapping.primary ? 'Primary location' :
+        mapping.mapped ? 'Mapped pickup location' : 'Unmapped. Listings at this pickup location won’t appear in geographic discovery.'}</Copy>}
     </View>
     <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
       <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -127,10 +142,28 @@ function useLocations(view: ScopedView) {
 }
 
 function LocationList({ view }: { view: ScopedView }) {
-  const { lookup, refresh } = view;
+  const { lookup, refresh, scope, supplyDemand } = view;
   const { snapshot, more } = useLocations(view);
+  const [edit, setEdit] = useState<LocationChoice>();
+  const [selection, setSelection] = useState<FixtureSelection | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   const items = snapshot?.items ?? [];
   const fresh = lookup.fresh && snapshot?.readOnly === false;
+  async function mapLocation() {
+    if (!edit || !selection || saving) return;
+    const current = view.ticket();
+    if (!current()) return;
+    setSaving(true);
+    setError('');
+    try {
+      await supplyDemand.locations.mapExisting(scope, edit.id, selection);
+      if (current()) { setEdit(undefined); setSelection(null); }
+    } catch (failure) {
+      if (current()) setError(failure instanceof ApiError && failure.code === 'PRIMARY_LOCATION_REVIEW_REQUIRED' ?
+        'Use Manage organisation to change the primary location.' : supplyDemandError(failure).message);
+    } finally { setSaving(false); }
+  }
   return <>
     {(!snapshot || snapshot.status === 'loading') && !lookup.error && <Busy label="Loading owned locations." />}
     {snapshot?.status === 'refreshing' && <Busy label="Refreshing locations." />}
@@ -138,8 +171,19 @@ function LocationList({ view }: { view: ScopedView }) {
     {items.length > 0 && !fresh && <Copy>Previously loaded locations are read-only.</Copy>}
     {snapshot?.status === 'empty' && <Copy>No owned locations yet. An eligible owner can add a synthetic one.</Copy>}
     {snapshot?.total != null && snapshot.total > items.length && <Copy>{items.length} of {snapshot.total} locations loaded</Copy>}
-    {locationOptions(items).map(({ id, label, disambiguator }) =>
-      <Copy key={id}>{disambiguator ? label + ' (' + disambiguator + ')' : label}</Copy>)}
+    {locationOptions(items).map(({ id, label, disambiguator }) => <View key={id}>
+      <Copy>{disambiguator ? label + ' (' + disambiguator + ')' : label}</Copy>
+      {fresh && view.access.canCreateLocation && <TextAction label={`Assign map location for ${label}`} disabled={saving} onPress={() => {
+        setEdit({ id, label }); setSelection(null); setError('');
+      }} />}
+    </View>)}
+    {edit && fresh && <Card>
+      <Heading>Map {edit.label}</Heading>
+      <FixturePicker key={edit.id} value={selection} onChange={setSelection} disabled={saving} />
+      {error && <Message tone="error">{error}</Message>}
+      <Button label="Save map assignment" busy={saving} disabled={!selection} onPress={() => void mapLocation()} />
+      <Button label="Cancel map assignment" secondary disabled={saving} onPress={() => { setEdit(undefined); setSelection(null); }} />
+    </Card>}
     {(snapshot?.nextOffset != null || snapshot?.status === 'loading-more') &&
       <Button label="Load more locations" secondary disabled={!fresh} busy={snapshot.status === 'loading-more'} onPress={() => void more()} />}
     <Button label="Refresh locations" secondary onPress={() => void refresh()} />
@@ -158,6 +202,7 @@ function LocationMutation({ view, completed, showForm, disabled }: {
   const state = useMutationState(view, 'locations');
   const [label, setLabel] = useState('');
   const [error, setError] = useState('');
+  const [selection, setSelection] = useState<FixtureSelection | null>(null);
   const canCreate = view.access.canCreateLocation && !disabled;
   const ready = canCreate && !mutationPending(state);
   async function readSuccess(result: unknown) {
@@ -173,19 +218,19 @@ function LocationMutation({ view, completed, showForm, disabled }: {
           lines: page.items.length ? page.items.map((item) => locationLabel(item, page.items)) : ['There are no locations in the current list.'],
           more: page.total > page.items.length,
         };
-      }} completed={(id) => { setLabel(''); setError(''); completed(id); }} />
+      }} completed={(id) => { setLabel(''); setError(''); setSelection(null); completed(id); }} />
     {showForm && <Card>
       <Heading>Synthetic location</Heading>
-      <Copy>Use a fictional selection label. This form uses a fixed fixture address and coordinates.</Copy>
       <Field label="Fictional location label" value={label} maxLength={120} onChangeText={setLabel}
         editable={ready} error={error || undefined} />
+      <FixturePicker value={selection} onChange={setSelection} disabled={!ready} />
       {!canCreate && <Copy>Location creation requires an owner of a pending or verified organisation.</Copy>}
-      <Button label="Save synthetic location" disabled={!ready} onPress={() => {
-        if (!view.ticket()()) return;
+      <Button label="Save synthetic location" disabled={!ready || !selection} onPress={() => {
+        if (!view.ticket()() || !selection) return;
         try {
           const valid = contractText(label, 120, false);
           setError('');
-          void supplyDemand.mutations.submit(supplyDemand.locations.createSynthetic(scope, valid));
+          void supplyDemand.mutations.submit(supplyDemand.locations.createSynthetic(scope, valid, selection));
         } catch {
           setError('Enter a fictional label with 1–120 characters.');
         }

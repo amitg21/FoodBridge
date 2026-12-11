@@ -1,20 +1,23 @@
 import { mutationIntent } from './mutation-controller.ts';
+import { discoveryArea, geographyParams } from './geography-contracts.ts';
+import type { Geography } from './geography-contracts.ts';
 import { cancellation, creation, identity, queryPath, requireStatus } from './supply-demand-api.ts';
 import type { SupplyDemandTransport } from './supply-demand-api.ts';
 import {
   categories, code, decodePage, donationCreate, donationDetail, donationPatch, donationSummary, donationViews,
   lifecycles, pagination, uuid, readFields, object, partialFields, syntheticDonationFields,
-  bool, contractText, integer, utc,
+  bool, contractText, integer, maxServings, utc,
 } from './supply-demand-contracts.ts';
 import type { Category, DonationCreate, DonationFilters, DonationPatch, Pagination, SyntheticDonation } from './supply-demand-contracts.ts';
 import type { OrganisationScope } from './supply-demand-session.ts';
 
-function discoveryListing(value: unknown) {
+function discoveryListing(value: unknown, cityId: string) {
   const row = object(value);
   return {
     id: uuid(row.id), food_name: contractText(row.food_name, 160),
     category: code(row.category, categories), donor_display_name: contractText(row.donor_display_name, 160),
     available_servings: integer(row.available_servings, 1), collection_deadline: utc(row.collection_deadline),
+    geography: discoveryArea(row.geography, cityId),
     ...(row.has_active_reservation === undefined ? {} : { has_active_reservation: bool(row.has_active_reservation) }),
   };
 }
@@ -30,19 +33,24 @@ export function createDonationsApi(request: SupplyDemandTransport) {
     return detail;
   }
   return {
-    discover(scope: OrganisationScope, filters: Pagination & { category?: Category } = {}) {
+    discover(scope: OrganisationScope, filters: Geography & Pagination & { category?: Category; min_available_servings?: number }) {
       const page = pagination(filters);
-      const params = { ...page, ...(filters.category === undefined ? {} : { category: code(filters.category, categories) }) };
+      const params = { ...page, ...geographyParams(filters),
+        ...(filters.category === undefined ? {} : { category: code(filters.category, categories) }),
+        ...(filters.min_available_servings === undefined ? {} : { min_available_servings: integer(filters.min_available_servings, 1, maxServings) }) };
       return request(scope, queryPath('/donations/discovery', params), (value, meta) => {
         requireStatus(meta);
-        return decodePage(value, discoveryListing, page);
+        return decodePage(value, (item) => discoveryListing(item, filters.city_id), page);
       });
     },
-    discoverOne(scope: OrganisationScope, id: string) {
+    discoverOne(scope: OrganisationScope, id: string, filters: Geography & { category?: Category; min_available_servings?: number }) {
       const target = uuid(id);
-      return request(scope, `/donations/discovery/${target}`, (value, meta) => {
+      const params = { ...geographyParams(filters),
+        ...(filters.category === undefined ? {} : { category: code(filters.category, categories) }),
+        ...(filters.min_available_servings === undefined ? {} : { min_available_servings: integer(filters.min_available_servings, 1, maxServings) }) };
+      return request(scope, queryPath(`/donations/discovery/${target}`, params), (value, meta) => {
         requireStatus(meta);
-        const listing = discoveryListing(value);
+        const listing = discoveryListing(value, filters.city_id);
         identity(listing.id, target);
         return listing;
       });

@@ -15,6 +15,8 @@ from pydantic import (
     model_validator,
 )
 
+from app.schemas.geography import FixtureAssignment, VerificationSubmissionView
+
 OrganisationType = Literal["DONOR", "RECIPIENT"]
 VerificationState = Literal["PENDING", "VERIFIED", "REJECTED", "SUSPENDED"]
 VerificationVersion = Annotated[int, Field(strict=True, ge=0, le=2**32 - 1)]
@@ -74,6 +76,23 @@ class OrganisationView(BaseModel):
 class OwnOrganisationView(BaseModel):
     organisation: OrganisationView
     membership_role: Literal["OWNER", "MEMBER"]
+    location_review: VerificationSubmissionView
+
+
+class VerificationSubmission(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fixture: FixtureAssignment
+    expected_verification_version: VerificationVersion
+    location_id: UUID | None = None
+    label: LocationLabel | None = None
+    publish_coarse_area: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def require_location_or_label(self) -> Self:
+        if (self.location_id is None) == (self.label is None):
+            raise ValueError("Choose an owned location or name a new location")
+        return self
 
 
 class VerificationRequest(BaseModel):
@@ -111,6 +130,8 @@ class LocationCreate(BaseModel):
     address_private: Address
     latitude: Latitude
     longitude: Longitude
+    fixture: FixtureAssignment | None = None
+    publish_coarse_area: bool = Field(default=False, strict=True)
 
 
 class LocationPatch(BaseModel):
@@ -120,6 +141,8 @@ class LocationPatch(BaseModel):
     address_private: Address | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None
+    fixture: FixtureAssignment | None = None
+    publish_coarse_area: bool | None = Field(default=None, strict=True)
 
     @model_validator(mode="after")
     def require_changes(self) -> Self:

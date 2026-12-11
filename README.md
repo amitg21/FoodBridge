@@ -1,9 +1,11 @@
 # FoodBridge
 **Bridging surplus and need.** FoodBridge is an Android portfolio showcase connecting verified food donors with nearby verified recipient organisations for simulated direct pickup of fictional surplus food.
 
+**Checkpoint 4 accepted on 2026-12-12.** Both roles configure a validated primary location, discover eligible organisations or donations in map and list views, and use authorised directions tied to the original pickup. The Android walkthrough passed and both MySQL schemas reached `0010`. The development migration preserved 417 rows across 13 original tables. [Checkpoint 4 acceptance](docs/SHOWCASE_CHECKPOINT_4.md)
+
 **Checkpoint 3 accepted and frozen on 2026-12-11.** Verified donor owners issue OTPs and verified recipient owners confirm simulated pickup exactly once. Donors manage actionable listings in Donations and view completed, expired, cancelled and closed listings in History. A valid donor OTP can return after backgrounding or switching back to the issuing account once the server confirms it is current. Both MySQL schemas reached `0009`, the latest mobile regression passed 124 tests, and all ten final Android retention checks passed. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Checkpoint 3 acceptance](docs/SHOWCASE_CHECKPOINT_3.md) · [Checkpoint 2 acceptance](docs/SHOWCASE_CHECKPOINT_2.md)
 
-Checkpoint 4 requires a primary organisation location before verification submission for both roles and adds interactive map and manual selection, server-side city and radius filtering, privacy-safe discovery and authorised pickup directions. Checkpoint 5 adds role-specific Home dashboards, backend-derived synthetic statistics, final UI redesign and portfolio preparation. Home becomes the default authenticated root in Checkpoint 5. [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+Checkpoint 5 adds role-specific Home dashboards, backend-derived synthetic statistics, final UI redesign and portfolio preparation. Home becomes the default authenticated root in Checkpoint 5. [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 ## Run the mobile app on Windows
 

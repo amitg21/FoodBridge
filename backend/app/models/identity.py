@@ -146,6 +146,15 @@ class Location(UpdatedRecord, Base):
             "longitude BETWEEN -180 AND 180", name="ck_locations_longitude"
         ),
         Index("ix_locations_organisation_id", "organisation_id"),
+        UniqueConstraint("organisation_id", "id", name="uq_locations_org_id"),
+        Index("ix_locations_geo_site", "geo_fixture_site_id", "id"),
+        CheckConstraint(
+            "publish_coarse_area IN (0, 1)", name="ck_locations_publish_coarse"
+        ),
+        CheckConstraint(
+            "publish_coarse_area = 0 OR geo_fixture_site_id IS NOT NULL",
+            name="ck_locations_publish_mapped",
+        ),
         TABLE_OPTIONS,
     )
 
@@ -157,6 +166,15 @@ class Location(UpdatedRecord, Base):
     address_private: Mapped[str] = mapped_column(String(255))
     latitude: Mapped[Decimal] = mapped_column(DECIMAL(9, 6))
     longitude: Mapped[Decimal] = mapped_column(DECIMAL(9, 6))
+    geo_fixture_site_id: Mapped[str | None] = mapped_column(
+        String(40, collation=EXACT_COLLATION),
+        ForeignKey(
+            "geo_fixture_sites.id", name="fk_locations_geo_site", ondelete="RESTRICT"
+        ),
+    )
+    publish_coarse_area: Mapped[bool] = mapped_column(
+        TINYINT(1), server_default=text("0")
+    )
 
     organisation: Mapped[Organisation] = relationship(back_populates="locations")
 

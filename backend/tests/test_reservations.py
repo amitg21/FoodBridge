@@ -54,6 +54,7 @@ def test_direct_reservation_routes_are_wired_to_the_application():
         path: {"get", "post"},
         f"{path}/{{pickup_id}}": {"get"},
         f"{path}/{{pickup_id}}/cancel": {"post"},
+        f"{path}/{{pickup_id}}/directions": {"get"},
         f"{path}/{{pickup_id}}/otp": {"get"},
         f"{path}/{{pickup_id}}/otp/issue": {"post"},
         f"{path}/{{pickup_id}}/otp/verify": {"post"},

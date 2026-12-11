@@ -65,8 +65,10 @@ def read_password() -> str:
     with warnings.catch_warnings():
         # Abort rather than using the getpass fallback that can echo input.
         warnings.simplefilter("error", GetPassWarning)
-        password = getpass("Synthetic administrator password: ")
-        confirmation = getpass("Confirm synthetic administrator password: ")
+        password = getpass("Synthetic administrator password: ", echo_char="*")
+        confirmation = getpass(
+            "Confirm synthetic administrator password: ", echo_char="*"
+        )
     if password != confirmation:
         raise AuthError(422, "INVALID_INPUT", "Passwords do not match.")
     return password

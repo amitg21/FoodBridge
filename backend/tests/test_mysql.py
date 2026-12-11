@@ -8,7 +8,9 @@ from re import sub
 from uuid import uuid4
 
 import pytest
+from alembic.autogenerate import compare_metadata
 from alembic.config import Config
+from alembic.migration import MigrationContext
 from fastapi.testclient import TestClient
 from sqlalchemy import (
     CheckConstraint,
@@ -27,6 +29,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from alembic import command
+from app.cli.recover_test_geography import require_test_grants
 from app.core.config import DatabaseSettings, load_test_database_settings
 from app.core.database import Database
 from app.main import app
@@ -52,6 +55,11 @@ IDENTITY_TABLES_0002 = {
 IDENTITY_TABLES = IDENTITY_TABLES_0002 | {"idempotency_keys"}
 SUPPLY_DEMAND_TABLES = {"donations", "food_safety_records", "food_requests"}
 OTP_TABLES = {"reservation_otp_issuances", "reservation_otp_attempts"}
+CATALOG_ROWS = {"geo_cities": 2, "geo_areas": 5, "geo_fixture_sites": 10}
+GEO_TABLES = set(CATALOG_ROWS) | {
+    "organisation_primary_locations",
+    "pickup_geo_snapshots",
+}
 TABLES_BY_REVISION = {
     "0001": set(),
     "0002": IDENTITY_TABLES_0002,
@@ -62,6 +70,11 @@ TABLES_BY_REVISION = {
     "0007": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES,
     "0008": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES | {"reservations"},
     "0009": IDENTITY_TABLES | SUPPLY_DEMAND_TABLES | {"reservations"} | OTP_TABLES,
+    "0010": IDENTITY_TABLES
+    | SUPPLY_DEMAND_TABLES
+    | {"reservations"}
+    | OTP_TABLES
+    | GEO_TABLES,
 }
 VERSION_TABLE = "alembic_version"
 EXPIRES = datetime(2035, 1, 1)
@@ -197,11 +210,12 @@ def migrated_database():
     config = migration_config("target=test", "disposable=yes")
     try:
         with database.engine.connect() as connection:
-            assert connection.exec_driver_sql(
-                "SELECT DATABASE(), CURRENT_USER()"
-            ).one() == ("foodbridge_test", "foodbridge_test@127.0.0.1")
+            try:
+                require_test_grants(connection)
+            except SystemExit as error:
+                raise pytest.fail.Exception(str(error), pytrace=False) from None
             present = set(inspect(connection).get_table_names())
-            assert present <= TABLES_BY_REVISION["0009"] | {VERSION_TABLE}
+            assert present <= TABLES_BY_REVISION["0010"] | {VERSION_TABLE}
             versions = (
                 connection.exec_driver_sql("SELECT version_num FROM alembic_version")
                 .scalars()
@@ -219,9 +233,9 @@ def migrated_database():
             for table in reflect_revision(
                 connection, present - {VERSION_TABLE}
             ).values():
-                assert (
-                    connection.scalar(select(func.count()).select_from(table)) == 0
-                ), (
+                assert connection.scalar(
+                    select(func.count()).select_from(table)
+                ) == CATALOG_ROWS.get(table.name, 0), (
                     f"Disposable table {table.name} contains rows. Inspect fixture residue before running migration cycles."
                 )
 
@@ -246,11 +260,12 @@ def migrated_database():
 
         check_supply_demand_migration(database, config)
         check_otp_migration(database, config)
+        check_geography_migration(database, config)
 
         command.downgrade(config, "0002")
         assert_schema(database, "0002")
         command.upgrade(config, "head")
-        assert_schema(database, "0009")
+        assert_schema(database, "0010")
 
         command.downgrade(config, "base")
         with database.engine.begin() as connection:
@@ -264,9 +279,9 @@ def migrated_database():
             assert not inspect(connection).get_table_names()
 
         command.upgrade(config, "head")
-        assert_schema(database, "0009")
+        assert_schema(database, "0010")
         command.upgrade(config, "head")
-        assert_schema(database, "0009")
+        assert_schema(database, "0010")
         command.check(config)
         yield database
     finally:
@@ -731,12 +746,90 @@ def check_otp_migration(database: Database, config: Config) -> None:
                 == 0
                 for name in OTP_TABLES
             )
-        command.check(config)
+        with database.engine.connect() as connection:
+            context = MigrationContext.configure(
+                connection, opts={"include_object": include_revision_0009_object}
+            )
+            assert compare_metadata(context, Base.metadata) == []
         with pytest.raises(SystemExit, match="disposable=yes"):
             command.downgrade(migration_config("target=test"), "0008")
         command.downgrade(config, "0008")
         assert_schema(database, "0008")
         assert snapshot_rows(database, tables) == preserved
+
+
+def include_revision_0009_object(obj, name, kind, reflected, compare_to) -> bool:
+    # Compare the OTP-era schema without asking Alembic to treat it as the current head.
+    if reflected:
+        return True
+    if kind == "table":
+        return name not in GEO_TABLES
+    if obj.table.name == "locations":
+        return name not in {
+            "geo_fixture_site_id",
+            "publish_coarse_area",
+            "uq_locations_org_id",
+            "ix_locations_geo_site",
+            "fk_locations_geo_site",
+            "ck_locations_publish_coarse",
+            "ck_locations_publish_mapped",
+        }
+    return True
+
+
+def check_geography_migration(database: Database, config: Config) -> None:
+    command.upgrade(config, "0009")
+    with database.engine.begin() as connection:
+        original = reflect_revision(connection, TABLES_BY_REVISION["0009"])
+        org = str(uuid4())
+        place = str(uuid4())
+        connection.execute(
+            original["organisations"]
+            .insert()
+            .values(
+                id=org,
+                name="Synthetic legacy donor",
+                type="DONOR",
+                verification_status="VERIFIED",
+                verification_version=3,
+            )
+        )
+        connection.execute(
+            original["locations"]
+            .insert()
+            .values(
+                id=place,
+                organisation_id=org,
+                label="Legacy fictional place",
+                address_private="Legacy fictional address",
+                latitude=0,
+                longitude=0,
+            )
+        )
+    with cleanup_migration_fixture(
+        database,
+        original["locations"].delete().where(original["locations"].c.id == place),
+        original["organisations"].delete().where(original["organisations"].c.id == org),
+    ):
+        before = snapshot_rows(database, original)
+        command.upgrade(config, "0010")
+        assert_schema(database, "0010")
+        assert snapshot_rows(database, original) == before
+        with database.engine.connect() as connection:
+            location = Base.metadata.tables["locations"]
+            assert connection.execute(
+                select(
+                    location.c.geo_fixture_site_id, location.c.publish_coarse_area
+                ).where(location.c.id == place)
+            ).one() == (None, 0)
+            for name in GEO_TABLES:
+                table = Base.metadata.tables[name]
+                assert connection.scalar(
+                    select(func.count()).select_from(table)
+                ) == CATALOG_ROWS.get(name, 0)
+        command.check(config)
+        command.downgrade(config, "0009")
+        assert snapshot_rows(database, original) == before
 
 
 def assert_schema(database: Database, revision: str) -> None:
@@ -776,6 +869,8 @@ def assert_schema(database: Database, revision: str) -> None:
                 columns.remove("listing_kind")
             if name == "donations" and revision < "0008":
                 columns.remove("pickup_snapshot")
+            if name == "locations" and revision < "0010":
+                columns -= {"geo_fixture_site_id", "publish_coarse_area"}
             assert set(reflected) == columns
             for column_name in columns:
                 column = table.columns[column_name]
@@ -800,7 +895,9 @@ def assert_schema(database: Database, revision: str) -> None:
                         "(utc_timestamp(6))",
                     }
             # MySQL exposes every primary key under its reserved name PRIMARY.
-            assert inspector.get_pk_constraint(name)["constrained_columns"] == ["id"]
+            assert inspector.get_pk_constraint(name)["constrained_columns"] == list(
+                table.primary_key.columns.keys()
+            )
             assert {
                 check["name"] for check in inspector.get_check_constraints(name)
             } == {
@@ -817,6 +914,10 @@ def assert_schema(database: Database, revision: str) -> None:
                 and (
                     revision >= "0009" or constraint.name != "ck_reservations_lifecycle"
                 )
+                and (
+                    revision >= "0010"
+                    or not constraint.name.startswith("ck_locations_publish")
+                )
             } | (
                 {"ck_reservations_status"}
                 if name == "reservations" and revision == "0008"
@@ -825,7 +926,11 @@ def assert_schema(database: Database, revision: str) -> None:
             assert {
                 fk["name"]: fk.get("options", {}).get("ondelete", "RESTRICT")
                 for fk in inspector.get_foreign_keys(name)
-            } == {fk.name: fk.ondelete for fk in table.foreign_key_constraints}
+            } == {
+                fk.name: fk.ondelete
+                for fk in table.foreign_key_constraints
+                if revision >= "0010" or fk.name != "fk_locations_geo_site"
+            }
             if name in SUPPLY_DEMAND_TABLES | {"reservations"}:
                 for column in table.columns:
                     if column.name not in columns:
@@ -890,7 +995,7 @@ def assert_schema(database: Database, revision: str) -> None:
 
 
 def test_alembic_upgrade_on_isolated_mysql(migrated_database) -> None:
-    assert_schema(migrated_database, "0009")
+    assert_schema(migrated_database, "0010")
 
 
 @pytest.fixture

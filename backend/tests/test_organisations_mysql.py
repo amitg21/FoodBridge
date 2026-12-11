@@ -17,15 +17,20 @@ from app.core.auth_security import AuthError, sign_access, utc_now
 from app.core.config import AuthSettings
 from app.models import (
     AuditLog,
+    GeoFixtureSite,
     IdempotencyKey,
     Location,
     Organisation,
     OrganisationMember,
+    OrganisationPrimaryLocation,
     User,
 )
 from app.schemas.auth import NewAccount
+from app.schemas.geography import GeographicPageFilters
 from app.schemas.organisations import OrganisationCreate, VerificationRequest
 from app.services.auth import AuthService
+from app.services.geography_discovery import RecipientDiscovery
+from app.services.geography_places import assign_fixture
 from app.services.organisations import OrganisationService
 
 ORG_PATH = "/api/v1/organisations"
@@ -83,6 +88,11 @@ def world(auth_database, configured_auth_secret):
             )
             session.execute(delete(AuditLog).where(AuditLog.actor_user_id.in_(ids)))
             session.execute(
+                delete(OrganisationPrimaryLocation).where(
+                    OrganisationPrimaryLocation.organisation_id.in_(org_ids)
+                )
+            )
+            session.execute(
                 delete(Location).where(Location.organisation_id.in_(org_ids))
             )
             session.execute(
@@ -100,6 +110,181 @@ def onboard(client, headers, role="DONOR", **extra):
         headers=headers,
         json={"name": "  Synthetic Board  ", "type": role} | extra,
     )
+
+
+def seed_submitted_location(database, org_id):
+    org_id = str(org_id)
+    with database.sessions.begin() as session:
+        organisation = session.get(Organisation, org_id)
+        site = session.get(GeoFixtureSite, "lake-west-a")
+        location = Location(organisation_id=org_id, label="Synthetic review fixture")
+        assign_fixture(location, site)
+        session.add(location)
+        session.flush()
+        session.add(
+            OrganisationPrimaryLocation(
+                organisation_id=org_id,
+                location_id=location.id,
+                submitted_at=utc_now(),
+                review_state="SUBMITTED",
+                review_version=organisation.verification_version,
+            )
+        )
+
+
+@pytest.mark.parametrize("role", ["DONOR", "RECIPIENT"])
+def test_primary_submission_gates_approval_and_replays_exactly(
+    world, auth_database, role
+):
+    client, actor, headers, _, _ = world
+    owner, admin = actor(role), actor("ADMIN")
+    org_id = onboard(client, headers(owner), role).json()["id"]
+    path = f"{ORG_PATH}/{org_id}/verification-submissions"
+    fixture = {"city_id": "lake-city", "area_id": "lake-west", "site_id": "lake-west-a"}
+    body = {
+        "fixture": fixture,
+        "label": "Synthetic primary",
+        "expected_verification_version": 0,
+        "publish_coarse_area": role == "RECIPIENT",
+    }
+    assert decide(client, org_id, headers(admin, "unsubmitted")).status_code == 409
+    assert (
+        client.post(
+            path,
+            headers=headers(owner, "key"),
+            json=body | {"fixture": fixture | {"city_id": "river-city"}},
+        ).status_code
+        == 422
+    )
+    submitted = client.post(path, headers=headers(owner, "key"), json=body)
+    assert submitted.status_code == 200
+    assert submitted.json() == {
+        "id": org_id,
+        "review_state": "SUBMITTED",
+        "verification_status": "PENDING",
+        "verification_version": 1,
+    }
+    repeat = client.post(path, headers=headers(owner, "key"), json=body)
+    assert repeat.json() == submitted.json()
+    assert repeat.headers["Idempotency-Replayed"] == "true"
+    assert decide(client, org_id, headers(admin, "stale"), version=0).status_code == 409
+    assert (
+        decide(client, org_id, headers(admin, "approved"), version=1).status_code == 200
+    )
+    refreshed = client.get(OWN_ORG_PATH, headers=headers(owner)).json()[
+        "location_review"
+    ]
+    assert refreshed == {
+        "review_state": "APPROVED",
+        "verification_version": 2,
+        "primary": {
+            "city_id": "lake-city",
+            "area_id": "lake-west",
+            "area_label": "West Landing",
+        },
+    }
+    with auth_database.sessions() as session:
+        primary = session.get(OrganisationPrimaryLocation, org_id)
+        location_id = primary.location_id
+        assert session.get(Location, location_id).publish_coarse_area == int(
+            role == "RECIPIENT"
+        )
+    edits = client.patch(
+        f"{LOC_PATH}/{location_id}", headers=headers(owner), json={"latitude": 0}
+    )
+    assert edits.status_code == 422
+    assert (
+        decide(
+            client, org_id, headers(admin, "suspend"), "SUSPEND", "VERIFIED", version=2
+        ).status_code
+        == 200
+    )
+    corrected = client.post(
+        path,
+        headers=headers(owner, "correction"),
+        json=body
+        | {
+            "fixture": fixture | {"site_id": "lake-west-b"},
+            "expected_verification_version": 3,
+        },
+    )
+    assert corrected.status_code == 200
+    assert corrected.json()["verification_status"] == "SUSPENDED"
+    assert corrected.json()["verification_version"] == 4
+
+
+def test_donor_discovery_uses_opt_in_deduplicates_and_uses_shared_detail_scope(
+    world, auth_database
+):
+    client, actor, headers, _, _ = world
+    donor, recipient, unmapped, admin = (
+        actor("DONOR"),
+        actor("RECIPIENT"),
+        actor("RECIPIENT"),
+        actor("ADMIN"),
+    )
+    donor_org = onboard(client, headers(donor)).json()["id"]
+    recipient_org = onboard(client, headers(recipient), "RECIPIENT").json()["id"]
+    unmapped_org = onboard(client, headers(unmapped), "RECIPIENT").json()["id"]
+    seed_submitted_location(auth_database, recipient_org)
+    assert (
+        decide(client, recipient_org, headers(admin, "approve-recipient")).status_code
+        == 200
+    )
+    with auth_database.sessions.begin() as session:
+        for target in (donor_org, unmapped_org):
+            session.get(Organisation, target).verification_status = "VERIFIED"
+        primary = session.get(OrganisationPrimaryLocation, recipient_org)
+        session.get(Location, primary.location_id).publish_coarse_area = True
+        for target in (recipient_org, unmapped_org):
+            site = session.get(GeoFixtureSite, "lake-east-a")
+            place = Location(
+                organisation_id=target,
+                label="Fictional published area",
+                publish_coarse_area=True,
+            )
+            assign_fixture(place, site)
+            session.add(place)
+            if target == recipient_org:
+                session.flush()
+                published_location_id = place.id
+    service = RecipientDiscovery(auth_database, demo_mode=True)
+    filters = GeographicPageFilters(
+        city_id="lake-city",
+        origin="area",
+        origin_area_id="lake-west",
+        mode="same_city",
+        limit=1,
+    )
+    view = service.read(donor, filters)
+    assert view.total == 1
+    assert str(view.items[0].id) == recipient_org
+    assert view.items[0].geography.area_id == "lake-west"
+    assert view.items == service.read(donor, filters, UUID(recipient_org)).items
+    assert service.read(donor, filters.model_copy(update={"offset": 1})).items == []
+    river = GeographicPageFilters(city_id="river-city")
+    assert service.read(donor, river).items == []
+
+    moved = client.patch(
+        f"{LOC_PATH}/{published_location_id}",
+        headers=headers(recipient),
+        json={
+            "fixture": {
+                "city_id": "river-city",
+                "area_id": "river-north",
+                "site_id": "river-north-a",
+            }
+        },
+    )
+    assert moved.status_code == 200
+    assert service.read(donor, river).items == []
+    consented = client.patch(
+        f"{LOC_PATH}/{published_location_id}",
+        headers=headers(recipient),
+        json={"publish_coarse_area": True},
+    )
+    assert consented.status_code == 200
+    assert str(service.read(donor, river).items[0].id) == recipient_org
 
 
 def decide(
@@ -152,6 +337,11 @@ def test_onboarding_and_atomic_owner_membership(world, auth_database, role):
     assert client.get(OWN_ORG_PATH, headers=headers(owner)).json() == {
         "organisation": result,
         "membership_role": "OWNER",
+        "location_review": {
+            "review_state": "NOT_SUBMITTED",
+            "verification_version": 0,
+            "primary": None,
+        },
     }
 
 
@@ -184,6 +374,11 @@ def test_own_organisation_lookup_requires_auth_and_matching_membership(
     assert response.json() == {
         "organisation": organisation,
         "membership_role": "MEMBER",
+        "location_review": {
+            "review_state": "NOT_SUBMITTED",
+            "verification_version": 0,
+            "primary": None,
+        },
     }
 
 
@@ -274,6 +469,11 @@ def test_verification_roles_and_state_transitions(world, auth_database):
     )
     assert missing_version.status_code == 422
     assert missing_version.json()["error"]["code"] == "INVALID_INPUT"
+    assert (
+        decide(client, org_id, headers(admin, "no-submission")).json()["error"]["code"]
+        == "VERIFICATION_SUBMISSION_REQUIRED"
+    )
+    seed_submitted_location(auth_database, org_id)
     for index, (action, expected, state) in enumerate(
         [
             ("REJECT", "PENDING", "REJECTED"),
@@ -345,6 +545,7 @@ def test_idempotency_replays_original_result_and_isolates_scope(world, auth_data
     client, actor, headers, _, _ = world
     first, second = actor("ADMIN"), actor("ADMIN")
     org_id = onboard(client, headers(actor("DONOR"))).json()["id"]
+    seed_submitted_location(auth_database, org_id)
     key = "synthetic-retry"
     with auth_database.sessions.begin() as session:
         session.add(
@@ -497,6 +698,7 @@ def test_verification_rechecks_current_admin_authority_before_idempotent_replay(
     client, actor, headers, _, _ = world
     admin = actor("ADMIN")
     org_id = onboard(client, headers(actor("DONOR"))).json()["id"]
+    seed_submitted_location(auth_database, org_id)
     approval = headers(admin, "original-approval")
     suspension = {**approval, "Idempotency-Key": "new-suspension"}
     assert decide(client, org_id, approval).status_code == 200
@@ -566,6 +768,7 @@ def test_concurrent_verification_commits_one_decision(world, auth_database, dupl
     admin = actor("ADMIN")
     other = admin if duplicate else actor("ADMIN")
     org_id = UUID(onboard(client, headers(actor("DONOR"))).json()["id"])
+    seed_submitted_location(auth_database, org_id)
     service = OrganisationService(auth_database)
     results = parallel_call(
         ((admin, "APPROVE"), (other, "APPROVE" if duplicate else "REJECT")),
@@ -626,6 +829,7 @@ def test_verification_rolls_back_state_audit_and_key_together(world, auth_databa
     client, actor, headers, _, _ = world
     admin = actor("ADMIN")
     org_id = onboard(client, headers(actor("DONOR"))).json()["id"]
+    seed_submitted_location(auth_database, org_id)
     auth = headers(admin, "rollback-key")
 
     def reject(session, _context):
@@ -730,6 +934,7 @@ def test_location_creation_validation_and_privacy(world, auth_database):
         ).status_code
         == 422
     )
+    seed_submitted_location(auth_database, org_id)
     assert decide(client, org_id, headers(admin, "approve")).status_code == 200
     assert (
         decide(

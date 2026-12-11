@@ -1,19 +1,31 @@
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from json import dumps
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.auth_security import AuthError, invalid_auth, utc_now
 from app.core.database import Database
 from app.models import (
     AuditLog,
+    Donation,
+    GeoArea,
+    GeoFixtureSite,
     IdempotencyKey,
     Location,
     Organisation,
     OrganisationMember,
+    OrganisationPrimaryLocation,
+    Reservation,
     User,
+)
+from app.schemas.geography import (
+    FixtureAssignment,
+    OwnedLocationGeography,
+    VerificationSubmissionResult,
+    VerificationSubmissionView,
 )
 from app.schemas.organisations import (
     LocationCreate,
@@ -28,7 +40,17 @@ from app.schemas.organisations import (
     OwnOrganisationView,
     VerificationRequest,
     VerificationResult,
+    VerificationSubmission,
 )
+from app.services.geography_places import (
+    assign_fixture,
+    fixture_for,
+    invalid_geography,
+    matches_fixture,
+    primary_area,
+    verification_submission_view,
+)
+from app.services.supply_demand import key_conflict, remember, saved_key
 
 VERIFICATION_OPERATION = "organisation.verify"
 VERIFICATION_TRANSITIONS = {
@@ -39,6 +61,8 @@ VERIFICATION_TRANSITIONS = {
     ("SUSPENDED", "APPROVE"): "VERIFIED",
 }
 VERIFICATION_EVENT = "ORGANISATION_VERIFICATION"
+SUBMIT_VERIFICATION = "organisation.verification.submit"
+SUBMISSION_EVENT = "ORGANISATION_VERIFICATION_SUBMITTED"
 
 
 def forbidden() -> AuthError:
@@ -138,6 +162,37 @@ def require_location_writable(organisation: Organisation) -> None:
         )
 
 
+def submission_result(event: AuditLog) -> VerificationSubmissionResult:
+    return VerificationSubmissionResult(id=event.entity_id, **event.sanitized_metadata)
+
+
+def primary_has_active_pickups(
+    session: Session, organisation_id: str, now: datetime
+) -> bool:
+    return (
+        session.scalar(
+            select(Reservation.id)
+            .join(Donation, Donation.id == Reservation.donation_id)
+            .where(
+                or_(
+                    Reservation.recipient_org_id == organisation_id,
+                    Donation.donor_org_id == organisation_id,
+                ),
+                Reservation.status == "ACTIVE",
+                Reservation.expires_at > now,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def set_area_publication(row: Location, role: str, enabled: bool) -> None:
+    if enabled and (role != "RECIPIENT" or row.geo_fixture_site_id is None):
+        raise invalid_geography()
+    row.publish_coarse_area = enabled
+
+
 class OrganisationService:
     def __init__(self, database: Database) -> None:
         self.database = database
@@ -164,6 +219,7 @@ class OrganisationService:
             return OwnOrganisationView(
                 organisation=organisation_view(organisation),
                 membership_role=membership_role,
+                location_review=verification_submission_view(session, organisation),
             )
 
     def create(self, actor_id: str, data: OrganisationCreate) -> OrganisationView:
@@ -274,11 +330,36 @@ class OrganisationService:
                     "The verification decision conflicts with the current state.",
                 )
 
+            primary = session.get(
+                OrganisationPrimaryLocation, row.id, with_for_update=True
+            )
+            if data.action == "APPROVE" and (
+                primary is None
+                or primary.review_version != row.verification_version
+                or not (
+                    primary.review_state == "SUBMITTED"
+                    or (previous == "SUSPENDED" and primary.review_state == "APPROVED")
+                    or (previous == "REJECTED" and primary.review_state == "REJECTED")
+                )
+                or primary_area(session, primary) is None
+            ):
+                raise AuthError(
+                    409,
+                    "VERIFICATION_SUBMISSION_REQUIRED",
+                    "Submit a valid primary location for review first.",
+                )
+
             now = utc_now()
             row.verification_status = target
             row.verification_version += 1
             row.verified_by = actor.id
             row.verified_at = now
+            if primary is not None:
+                primary.review_version = row.verification_version
+                if data.action in {"APPROVE", "REJECT"}:
+                    primary.review_state = (
+                        "APPROVED" if data.action == "APPROVE" else "REJECTED"
+                    )
             event = AuditLog(
                 actor_user_id=actor.id,
                 action=VERIFICATION_EVENT,
@@ -303,6 +384,143 @@ class OrganisationService:
             saved.safe_result_reference = event.id
             saved.expires_at = now + timedelta(hours=24)
             return verification_result(event)
+
+    def get_verification_submission(
+        self, actor_id: str, organisation_id: UUID
+    ) -> VerificationSubmissionView:
+        with self.database.sessions() as session:
+            actor = active_actor(session, actor_id)
+            row = scoped_organisation(
+                session, actor, str(organisation_id), admin_read=True
+            )
+            return verification_submission_view(
+                session, row, include_submitted_area=True
+            )
+
+    def submit_verification(
+        self,
+        actor_id: str,
+        organisation_id: UUID,
+        key: str,
+        data: VerificationSubmission,
+    ) -> tuple[VerificationSubmissionResult, bool]:
+        key_digest = sha256(key.encode("ascii")).digest()
+        digest = sha256(
+            dumps(
+                [str(organisation_id), data.model_dump(mode="json")], sort_keys=True
+            ).encode()
+        ).digest()
+        with self.database.sessions.begin() as session:
+            session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+            actor = active_actor(session, actor_id, lock=True)
+            row = scoped_organisation(session, actor, str(organisation_id), write=True)
+            now = utc_now()
+            saved = saved_key(session, actor_id, SUBMIT_VERIFICATION, key_digest)
+            if saved is not None and saved.expires_at > now:
+                if saved.request_digest != digest:
+                    raise key_conflict()
+                event = session.get(AuditLog, saved.safe_result_reference)
+                if (
+                    event is None
+                    or event.actor_user_id != actor_id
+                    or event.entity_id != row.id
+                    or event.entity_type != "organisation"
+                    or event.action != SUBMISSION_EVENT
+                ):
+                    raise AuthError(
+                        503,
+                        "DEPENDENCY_UNAVAILABLE",
+                        "Verification submission result is unavailable.",
+                    )
+                return submission_result(event), True
+
+            if row.verification_version != data.expected_verification_version:
+                raise AuthError(
+                    409,
+                    "VERIFICATION_STATE_CONFLICT",
+                    "Refresh the organisation before submitting.",
+                )
+            site = fixture_for(session, data.fixture)
+            primary = session.get(
+                OrganisationPrimaryLocation, row.id, with_for_update=True
+            )
+            previous = session.get(Location, primary.location_id) if primary else None
+            location = (
+                previous
+                if data.location_id is None
+                and previous
+                and matches_fixture(previous, site)
+                else None
+            )
+            if data.location_id is not None:
+                location = session.get(
+                    Location, str(data.location_id), with_for_update=True
+                )
+                if location is None or location.organisation_id != row.id:
+                    raise not_found()
+
+            material = previous is None or not matches_fixture(previous, site)
+            if (
+                location is not None
+                and (previous is None or location.id != previous.id)
+                and not matches_fixture(location, site)
+            ):
+                material = True
+            if material and primary_has_active_pickups(session, row.id, now):
+                raise AuthError(
+                    409,
+                    "PRIMARY_LOCATION_ACTIVE_PICKUPS",
+                    "Resolve existing pickups before changing the primary location.",
+                )
+            if location is None:
+                location = Location(organisation_id=row.id, label=data.label)
+                session.add(location)
+            elif data.label is not None:
+                location.label = data.label
+            assign_fixture(location, site)
+            set_area_publication(location, actor.role, data.publish_coarse_area)
+            session.flush()
+
+            needs_review = (
+                material or primary is None or primary.review_state == "REJECTED"
+            )
+            if needs_review:
+                row.verification_version += 1
+                if row.verification_status != "SUSPENDED":
+                    row.verification_status = "PENDING"
+                    row.verified_at = None
+                    row.verified_by = None
+                if primary is None:
+                    primary = OrganisationPrimaryLocation(organisation_id=row.id)
+                    session.add(primary)
+                primary.review_state = "SUBMITTED"
+                primary.review_version = row.verification_version
+                primary.submitted_at = now
+            primary.location_id = location.id
+            event = AuditLog(
+                actor_user_id=actor_id,
+                action=SUBMISSION_EVENT,
+                entity_type="organisation",
+                entity_id=row.id,
+                created_at=now,
+                sanitized_metadata={
+                    "review_state": primary.review_state,
+                    "verification_status": row.verification_status,
+                    "verification_version": row.verification_version,
+                },
+            )
+            session.add(event)
+            remember(
+                session,
+                saved,
+                actor_id,
+                SUBMIT_VERIFICATION,
+                key_digest,
+                digest,
+                event,
+                now,
+            )
+            return submission_result(event), False
 
     def list_locations(self, actor_id: str, filters: LocationFilters) -> LocationPage:
         with self.database.sessions() as session:
@@ -360,8 +578,20 @@ class OrganisationService:
             require_location_writable(organisation)
             row = Location(
                 organisation_id=organisation.id,
-                **data.model_dump(exclude={"organisation_id"}),
+                **data.model_dump(
+                    exclude={"organisation_id", "fixture", "publish_coarse_area"}
+                ),
             )
+            if data.fixture is not None:
+                site = fixture_for(session, data.fixture)
+                if (row.address_private, row.latitude, row.longitude) != (
+                    site.address_private,
+                    site.latitude,
+                    site.longitude,
+                ):
+                    raise invalid_geography()
+                assign_fixture(row, site)
+            set_area_publication(row, actor.role, data.publish_coarse_area)
             session.add(row)
             session.flush()
             return location_view(row)
@@ -372,13 +602,70 @@ class OrganisationService:
             row = self._scoped_location(session, actor, location_id)
             return location_view(row)
 
+    def get_location_geography(
+        self, actor_id: str, location_id: UUID
+    ) -> OwnedLocationGeography:
+        with self.database.sessions() as session:
+            row = self._scoped_location(
+                session, active_actor(session, actor_id), location_id
+            )
+            primary = session.get(OrganisationPrimaryLocation, row.organisation_id)
+            site = (
+                session.get(GeoFixtureSite, row.geo_fixture_site_id)
+                if row.geo_fixture_site_id
+                else None
+            )
+            area = session.get(GeoArea, site.area_id) if site else None
+            return OwnedLocationGeography(
+                fixture=FixtureAssignment(
+                    city_id=area.city_id, area_id=area.id, site_id=site.id
+                )
+                if area and site
+                else None,
+                publish_coarse_area=row.publish_coarse_area,
+                is_primary=primary is not None and primary.location_id == row.id,
+            )
+
     def update_location(
         self, actor_id: str, location_id: UUID, data: LocationPatch
     ) -> LocationView:
         with self.database.sessions.begin() as session:
             actor = active_actor(session, actor_id, lock=True)
             row = self._scoped_location(session, actor, location_id, write=True)
-            for field, value in data.model_dump(exclude_unset=True).items():
+            edits = data.model_dump(
+                exclude_unset=True, exclude={"fixture", "publish_coarse_area"}
+            )
+            canonical_fields = {"address_private", "latitude", "longitude"}
+            if data.fixture is not None:
+                site = fixture_for(session, data.fixture)
+                primary = session.get(OrganisationPrimaryLocation, row.organisation_id)
+                if (
+                    primary is not None
+                    and primary.location_id == row.id
+                    and not matches_fixture(row, site)
+                ):
+                    raise AuthError(
+                        409,
+                        "PRIMARY_LOCATION_REVIEW_REQUIRED",
+                        "Submit the primary location for verification to change it.",
+                    )
+                if any(
+                    edits[field] != getattr(site, field)
+                    for field in edits.keys() & canonical_fields
+                ):
+                    raise invalid_geography()
+                if row.publish_coarse_area and row.geo_fixture_site_id != site.id:
+                    previous_site = session.get(GeoFixtureSite, row.geo_fixture_site_id)
+                    if previous_site is None or previous_site.area_id != site.area_id:
+                        row.publish_coarse_area = False
+                assign_fixture(row, site)
+            elif (
+                row.geo_fixture_site_id is not None and edits.keys() & canonical_fields
+            ):
+                raise invalid_geography()
+            if data.publish_coarse_area is not None:
+                set_area_publication(row, actor.role, data.publish_coarse_area)
+            for field, value in edits.items():
                 setattr(row, field, value)
             return location_view(row)
 

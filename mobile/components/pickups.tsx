@@ -8,6 +8,7 @@ import { canShowPickupDetails } from '../services/pickup-policy';
 import { displayLocalTime, routeRecordId } from '../services/workflow-screen-policy';
 import { Busy, Button, Copy, Heading, Message, Screen } from './form';
 import { PickupOtp } from './pickup-otp';
+import { PickupDirections } from './pickup-directions';
 import { DemoHeading, Dropdown, ListingRow, ShowcaseList } from './showcase';
 import { useWorkflowAccess, useWorkflowDetail, useWorkflowPages } from './use-workflow';
 import type { ScopedView } from './use-workflow';
@@ -143,6 +144,7 @@ function PickupDetail({ view, id }: { view: ScopedView; id: string }) {
       {visible && row.pickup ? <>
         <Heading>Pickup location</Heading>
         <Copy>{row.pickup.label}{'\n'}{row.pickup.address}</Copy>
+        <PickupDirections key={`${id}/${lookup.version}`} view={view} id={id} expiresAt={row.expires_at} />
       </> : active && <Copy>Pickup details are currently unavailable. Refresh to check access.</Copy>}
       {canCancel && <Button label="Cancel pickup" onPress={confirmCancel} secondary />}
       {canCancel && visible && <PickupOtp view={view} id={id} donor={false} reconcile={refresh} />}

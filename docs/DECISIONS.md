@@ -1,5 +1,11 @@
 # FoodBridge — architectural decision log
 
+## Checkpoint 4 map and geography implementation, 2026-12-11
+
+The physical Android 13 spike passed all six reported checks in Expo Go `58.0.5`. Use `react-native-maps@1.29.11` with Google Maps in Expo Go for both discovery and synthetic fixture selection. Keep visible attribution, the interactive schematic, the manual picker, and the discovery list available. Defer device location permission and paid routing. Offer an external Maps URL only for explicitly allowlisted synthetic destinations following a fresh scoped pickup check. The integrated Android flow was accepted on 2026-12-12. [Spike and acceptance evidence](SHOWCASE_CHECKPOINT_4.md)
+
+Lock the owner and organisation when submitting a primary place. Record review state and version locally with the owned primary association. The administrator checks the same version and valid submitted location under the organisation lock. Active pickups block material location changes. Existing verified organisations without a primary can choose a city manually and retain scoped pickup access. Revision `0010` leaves legacy places and pickup geography unmapped. [Database and development migration](DATABASE.md#checkpoint-4-geography)
+
 ## Checkpoint 3 acceptance, 2026-12-11
 
 Keep the accepted direct handover, transaction and retry contracts in revision `0009`. The donor client retains a valid OTP in account-isolated process memory across navigation, backgrounding and account switching. Redisplay requires fresh authorised server status for the original issuer and the same current issuance and expiry. Uncertain connectivity hides the code until revalidation. The earlier background and account-switch clearing policy is historical. Expiry, completion, supersession, confirmed access loss and process termination clear the cached copy.
@@ -10,7 +16,7 @@ Separate actionable Donations from terminal or expired listings in History by ap
 
 The approved five-checkpoint roadmap retains direct pickup and freezes Checkpoints 1 and 2. Checkpoint 3 owns OTP handover. Geographical discovery is core scope in Checkpoint 4. Final dashboards, UI polish and verification belong to Checkpoint 5. Request-driven workflows were superseded. Inbox and push notifications, collector logistics, advanced simulations and the full administrator dashboard remain deferred. [Approved roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
-Checkpoint 4 starts from explicit city scope, same-city mode, a 10 km nearby default and 5, 10, 25 and 50 km presets. Coarse markers and server-authoritative filters keep map and list eligibility the same. Manual location selection, privacy-safe responses and authorised immutable destinations are required. Existing unmapped locations remain unmapped until assigned. `react-native-maps` is the first Expo Go compatibility candidate. Geographical data model, migration, exact dependency versions and provider configuration remain for formal approval before implementation. [Design and compatibility review](FOODBRIDGE_VISION_PROPOSAL.md#checkpoint-4-geography-proposal)
+Checkpoint 4 starts from explicit city scope, same-city mode, a 10 km nearby default and 5, 10, 25 and 50 km presets. Coarse markers and server-authoritative filters keep map and list eligibility the same. Manual location selection, privacy-safe responses and authorised immutable destinations are required. Existing unmapped locations remain unmapped until assigned. The map compatibility, schema and provider decisions were resolved in the Checkpoint 4 implementation entry. [Design and compatibility review](FOODBRIDGE_VISION_PROPOSAL.md#checkpoint-4-geography-proposal)
 
 Checkpoint 5 adds Home as the default authenticated root. Donor tabs become Home, Donations, History and Profile. Recipient tabs become Home, Browse, Pickups and Profile. Keep the accepted navigation during Checkpoints 3 and 4. [Approved screen inventory](FOODBRIDGE_VISION_PROPOSAL.md#finished-screen-inventory)
 

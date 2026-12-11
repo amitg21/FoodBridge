@@ -5,7 +5,7 @@ from json import dumps
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.auth_security import AuthError, utc_now
@@ -14,10 +14,13 @@ from app.models import (
     AuditLog,
     Donation,
     FoodSafetyRecord,
+    GeoArea,
+    GeoFixtureSite,
     IdempotencyKey,
     Location,
     Organisation,
     OrganisationMember,
+    PickupGeoSnapshot,
     Reservation,
 )
 from app.schemas.donations import (
@@ -36,6 +39,13 @@ from app.schemas.donations import (
     SyntheticDonationCreate,
 )
 from app.schemas.supply_demand import SUPPLY_DEMAND_AUDIT, DonationCreate
+from app.services.geography_discovery import (
+    discovery_organisation,
+    discovery_origin,
+    distance_km,
+    geography_columns,
+    geography_view,
+)
 from app.services.organisations import active_actor, forbidden, not_found
 from app.services.supply_demand import (
     as_utc,
@@ -397,26 +407,26 @@ class DonationService:
             raise not_found()
 
     def discovery_query(
-        self, session: Session, actor_id: str, *, include_reservation: bool = False
+        self,
+        session: Session,
+        actor_id: str,
+        filters: DiscoveryFilters,
+        *,
+        include_reservation: bool = False,
     ):
         self.require_demo()
-        actor = active_actor(session, actor_id)
-        membership = membership_for(session, actor_id)
-        if actor.role != "RECIPIENT" or membership is None:
-            raise forbidden()
-        organisation = session.get(Organisation, membership.organisation_id)
-        if (
-            organisation is None
-            or organisation.type != "RECIPIENT"
-            or organisation.verification_status != "VERIFIED"
-        ):
-            raise forbidden()
+        organisation = discovery_organisation(session, actor_id, "RECIPIENT")
+        distance = distance_km(discovery_origin(session, organisation, filters))
         available = (
             Donation.total_servings
             - Donation.reserved_servings
             - Donation.completed_servings
         )
         now = self._now()
+        effective_area = case(
+            (Donation.pickup_snapshot.is_(None), GeoFixtureSite.area_id),
+            else_=PickupGeoSnapshot.area_id,
+        )
         query = (
             select(
                 Donation.id,
@@ -425,6 +435,7 @@ class DonationService:
                 Organisation.name.label("donor_display_name"),
                 available.label("available_servings"),
                 Donation.collection_deadline,
+                *geography_columns(distance),
             )
             .join(Organisation, Organisation.id == Donation.donor_org_id)
             .join(
@@ -432,17 +443,29 @@ class DonationService:
                 (Location.id == Donation.location_id)
                 & (Location.organisation_id == Donation.donor_org_id),
             )
+            .outerjoin(PickupGeoSnapshot, PickupGeoSnapshot.donation_id == Donation.id)
+            .outerjoin(
+                GeoFixtureSite, GeoFixtureSite.id == Location.geo_fixture_site_id
+            )
+            .join(GeoArea, GeoArea.id == effective_area)
             .where(
                 Donation.listing_kind == "SYNTHETIC",
                 Donation.lifecycle == "OPEN",
                 Donation.collection_deadline > now,
-                available > 0,
+                available >= filters.min_available_servings,
                 Donation.preparation_at.is_(None),
                 ~Donation.safety_record.has(),
                 Organisation.type == "DONOR",
                 Organisation.verification_status == "VERIFIED",
+                GeoArea.city_id == filters.city_id,
             )
         )
+        if filters.category is not None:
+            query = query.where(Donation.category == filters.category)
+        if filters.mode == "nearby":
+            query = query.where(distance <= (filters.radius_km or 10)).order_by(
+                distance
+            )
         if include_reservation:
             query = query.add_columns(
                 select(Reservation.id)
@@ -460,16 +483,23 @@ class DonationService:
     @staticmethod
     def discovery_listing(row) -> DiscoveryListing:
         return DiscoveryListing(
-            **(dict(row) | {"collection_deadline": as_utc(row["collection_deadline"])})
+            id=row["id"],
+            food_name=row["food_name"],
+            category=row["category"],
+            donor_display_name=row["donor_display_name"],
+            available_servings=row["available_servings"],
+            collection_deadline=as_utc(row["collection_deadline"]),
+            geography=geography_view(row),
+            has_active_reservation=row.get("has_active_reservation", False),
         )
 
     def discover(self, actor_id: str, filters: DiscoveryFilters) -> DiscoveryPage:
         with self.database.sessions() as session:
             session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-            query = self.discovery_query(session, actor_id)
-            if filters.category is not None:
-                query = query.where(Donation.category == filters.category)
-            total = session.scalar(select(func.count()).select_from(query.subquery()))
+            query = self.discovery_query(session, actor_id, filters)
+            total = session.scalar(
+                select(func.count()).select_from(query.order_by(None).subquery())
+            )
             rows = session.execute(
                 query.order_by(Donation.collection_deadline, Donation.id)
                 .limit(filters.limit)
@@ -482,12 +512,15 @@ class DonationService:
                 offset=filters.offset,
             )
 
-    def discover_one(self, actor_id: str, donation_id: UUID) -> DiscoveryListing:
+    def discover_one(
+        self, actor_id: str, donation_id: UUID, filters: DiscoveryFilters
+    ) -> DiscoveryListing:
         with self.database.sessions() as session:
+            session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
             row = (
                 session.execute(
                     self.discovery_query(
-                        session, actor_id, include_reservation=True
+                        session, actor_id, filters, include_reservation=True
                     ).where(Donation.id == str(donation_id))
                 )
                 .mappings()
