@@ -67,9 +67,11 @@ def test_organisation_and_verification_validation():
     )
 
 
-@pytest.mark.parametrize("case", ["success", "duplicate", "mismatch", "no-tty"])
+@pytest.mark.parametrize(
+    "case", ["success", "too-short", "duplicate", "mismatch", "no-tty"]
+)
 def test_cli_password_prompt_and_sanitized_output(monkeypatch, capsys, case):
-    password = "synthetic CLI password fixture"
+    password = "seven77" if case == "too-short" else "Demo123!"
     database = SimpleNamespace(engine=SimpleNamespace(dispose=Mock()))
     target = Mock(return_value=database)
     response = SimpleNamespace(id=uuid4())

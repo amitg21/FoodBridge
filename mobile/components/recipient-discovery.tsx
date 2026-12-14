@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react';
 import { geographyFromRoute, groupMarkers } from '../services/geography-contracts';
 import type { Geography } from '../services/geography-contracts';
 import { routeRecordId } from '../services/workflow-screen-policy';
-import { Busy, Button, Choice, Copy, Message, Screen } from './form';
+import { Busy, Button, Copy, Message, Screen } from './form';
 import { DiscoveryFilters, useDiscoveryFilters } from './geography-fields';
 import { GeographyMap } from './geography-map';
 import { DemoHeading, ListingRow, ShowcaseList } from './showcase';
@@ -36,12 +36,11 @@ function RecipientList({ view }: { view: ScopedView }) {
   const router = useRouter();
   const settings = useDiscoveryFilters(supplyDemand.scope.membership().value?.location_review?.primary);
   const filters = settings.filters;
-  const [mode, setMode] = useState<'list' | 'map'>('map');
   const [areaId, setArea] = useState('');
   const read = useCallback((limit: number, offset: number) => filters ?
     supplyDemand.geography.recipients(scope, { ...filters, limit, offset }) : Promise.resolve({ items: [], limit, offset, total: 0 }),
   [scope, supplyDemand, filters]);
-  const { snapshot, more } = useWorkflowPages(view, JSON.stringify(filters), read);
+  const { snapshot, more } = useWorkflowPages(view, JSON.stringify([settings.area, filters]), read);
   const items = snapshot?.items ?? [];
   const groups = groupMarkers(items);
   const selected = groups.find((group) => group.id === areaId);
@@ -50,9 +49,9 @@ function RecipientList({ view }: { view: ScopedView }) {
     header={<>
       <DemoHeading title="Find recipient organisations" />
       <DiscoveryFilters settings={settings} disabled={!lookup.fresh} />
-      <Choice label="Discovery view" value={mode} options={[{ value: 'list', label: 'List' }, { value: 'map', label: 'Map' }]} onChange={setMode} />
-      {mode === 'map' && settings.centre && filters && <>
-        <GeographyMap key={`${filters.city_id}/${filters.origin}/${filters.origin_area_id ?? ''}`} centre={settings.centre}
+      {settings.centre && filters && <>
+        <GeographyMap key={`${settings.centre.latitude}/${settings.centre.longitude}/${filters.radius_km}`} centre={settings.centre}
+          zoomSpan={(filters.radius_km ?? 10) / 38}
           pins={groups.map((group) => ({ ...group, label: `${group.label} · ${group.items.length} organisations` }))}
           selected={areaId} onSelect={setArea} />
         {selected && <Copy>{selected.label} · {selected.items.map((item) => item.display_name).join(', ')}</Copy>}

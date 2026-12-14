@@ -27,6 +27,9 @@ class Reservation(UpdatedRecord, Base):
             "active_slot",
             name="uq_reservations_active_slot",
         ),
+        UniqueConstraint(
+            "donation_id", "whole_slot", name="uq_reservations_whole_slot"
+        ),
         Index(
             "ix_reservations_recipient_created", "recipient_org_id", "created_at", "id"
         ),
@@ -61,11 +64,19 @@ class Reservation(UpdatedRecord, Base):
             "organisations.id", name="fk_reservations_recipient", ondelete="RESTRICT"
         ),
     )
-    servings: Mapped[int] = mapped_column(INTEGER())
+    # Populated only for reservations made under the historical split model.
+    servings: Mapped[int | None] = mapped_column(INTEGER())
     status: Mapped[str] = mapped_column(String(9, collation=EXACT_COLLATION))
     expires_at: Mapped[datetime] = mapped_column(DATETIME(fsp=6))
     ended_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=6))
     active_slot: Mapped[int | None] = mapped_column(
         TINYINT(),
         Computed("CASE WHEN status = 'ACTIVE' THEN 1 ELSE NULL END", persisted=False),
+    )
+    whole_slot: Mapped[int | None] = mapped_column(
+        TINYINT(),
+        Computed(
+            "CASE WHEN servings IS NULL AND status IN ('ACTIVE', 'COMPLETED') THEN 1 ELSE NULL END",
+            persisted=False,
+        ),
     )

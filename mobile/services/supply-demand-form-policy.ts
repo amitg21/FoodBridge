@@ -2,7 +2,7 @@ import {
   donationCreate, foodRequestCreate, invalidContract, maxDistanceThousandths, maxServings,
 } from './supply-demand-contracts.ts';
 import type {
-  DeclarationInput, DonationCreate, DonationDetail, DonationFields, DonationPatch, FoodRequestCreate,
+  DeclarationInput, DeclaredDonationDetail, DonationCreate, DonationDetail, DonationFields, DonationPatch, FoodRequestCreate,
   FoodRequestDetail, FoodRequestPatch,
 } from './supply-demand-contracts.ts';
 import { canonicalTimestamp, compareTimestamps } from './supply-demand-time.ts';
@@ -101,7 +101,7 @@ export type DonationEditDraft = Partial<Omit<DonationDraft, 'safety'>> & {
   safety?: Partial<DeclarationInput> & { attested?: boolean };
 };
 
-export function buildDonationPatch(current: DonationDetail, draft: DonationEditDraft, now = new Date()): DonationPatch | null {
+export function buildDonationPatch(current: DeclaredDonationDetail, draft: DonationEditDraft, now = new Date()): DonationPatch | null {
   if (!current.safety) return invalidContract();
   const { handling_declaration } = current.safety;
   if (handling_declaration === null) return invalidContract();
@@ -145,13 +145,15 @@ export function buildFoodRequestPatch(current: FoodRequestDetail, draft: Partial
 }
 
 // Compare only the submitted fields with the latest detail. Matching values do not identify a writer.
-export function comparePatchFields(patch: DonationPatch | FoodRequestPatch, latest: DonationDetail | FoodRequestDetail) {
+export function comparePatchFields(patch: object, latest: DonationDetail | FoodRequestDetail) {
   function compare(pending: object, current: object, prefix = ''): { field: string; matches: boolean }[] {
     return Object.entries(pending).flatMap(([field, value]) => {
       if (field === 'attested') return [];
       const persisted = current[field as keyof typeof current] as unknown;
       if (field === 'safety' && typeof persisted === 'object' && persisted !== null) return compare(value, persisted, 'safety.');
-      const matches = typeof value === 'string' && typeof persisted === 'string' &&
+      const matches = field === 'items'
+        ? JSON.stringify(value) === JSON.stringify(persisted)
+        : typeof value === 'string' && typeof persisted === 'string' &&
         ['preparation_at', 'collection_deadline', 'availability_start', 'availability_end'].includes(field)
         ? compareTimestamps(value, persisted) === 0 : equivalent(value, persisted);
       return [{ field: prefix + field, matches }];

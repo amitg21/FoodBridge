@@ -139,6 +139,10 @@ def test_primary_submission_gates_approval_and_replays_exactly(
     client, actor, headers, _, _ = world
     owner, admin = actor(role), actor("ADMIN")
     org_id = onboard(client, headers(owner), role).json()["id"]
+    queue_path = f"{ORG_PATH}/verification-queue"
+    assert client.get(queue_path).status_code == 401
+    assert client.get(queue_path, headers=headers(owner)).status_code == 403
+    assert client.get(queue_path, headers=headers(admin)).json()["items"] == []
     path = f"{ORG_PATH}/{org_id}/verification-submissions"
     fixture = {"city_id": "lake-city", "area_id": "lake-west", "site_id": "lake-west-a"}
     body = {
@@ -167,10 +171,27 @@ def test_primary_submission_gates_approval_and_replays_exactly(
     repeat = client.post(path, headers=headers(owner, "key"), json=body)
     assert repeat.json() == submitted.json()
     assert repeat.headers["Idempotency-Replayed"] == "true"
+    queue = client.get(queue_path, headers=headers(admin))
+    assert queue.headers["Cache-Control"] == "no-store"
+    (item,) = queue.json()["items"]
+    assert item == {
+        "id": org_id,
+        "name": "Synthetic Board",
+        "type": role,
+        "verification_status": "PENDING",
+        "verification_version": 1,
+        "submitted_at": item["submitted_at"],
+        "primary": {
+            "city_id": "lake-city",
+            "area_id": "lake-west",
+            "area_label": "West Landing",
+        },
+    }
     assert decide(client, org_id, headers(admin, "stale"), version=0).status_code == 409
     assert (
         decide(client, org_id, headers(admin, "approved"), version=1).status_code == 200
     )
+    assert client.get(queue_path, headers=headers(admin)).json()["items"] == []
     refreshed = client.get(OWN_ORG_PATH, headers=headers(owner)).json()[
         "location_review"
     ]
@@ -193,9 +214,36 @@ def test_primary_submission_gates_approval_and_replays_exactly(
         f"{LOC_PATH}/{location_id}", headers=headers(owner), json={"latitude": 0}
     )
     assert edits.status_code == 422
+    moved_body = body | {
+        "fixture": fixture | {"area_id": "lake-east", "site_id": "lake-east-a"},
+        "expected_verification_version": 2,
+    }
+    moved = client.post(path, headers=headers(owner, "move"), json=moved_body)
+    assert moved.status_code == 200
+    assert moved.json() == {
+        "id": org_id,
+        "review_state": "APPROVED",
+        "verification_status": "VERIFIED",
+        "verification_version": 3,
+    }
+    replayed = client.post(path, headers=headers(owner, "move"), json=moved_body)
+    assert replayed.headers["Idempotency-Replayed"] == "true"
+    assert replayed.json() == moved.json()
+    assert client.get(queue_path, headers=headers(admin)).json()["items"] == []
     assert (
         decide(
-            client, org_id, headers(admin, "suspend"), "SUSPEND", "VERIFIED", version=2
+            client,
+            org_id,
+            headers(admin, "stale-suspend"),
+            "SUSPEND",
+            "VERIFIED",
+            version=2,
+        ).status_code
+        == 409
+    )
+    assert (
+        decide(
+            client, org_id, headers(admin, "suspend"), "SUSPEND", "VERIFIED", version=3
         ).status_code
         == 200
     )
@@ -205,12 +253,25 @@ def test_primary_submission_gates_approval_and_replays_exactly(
         json=body
         | {
             "fixture": fixture | {"site_id": "lake-west-b"},
-            "expected_verification_version": 3,
+            "expected_verification_version": 4,
         },
     )
     assert corrected.status_code == 200
     assert corrected.json()["verification_status"] == "SUSPENDED"
-    assert corrected.json()["verification_version"] == 4
+    assert corrected.json()["verification_version"] == 5
+    (suspended,) = client.get(queue_path, headers=headers(admin)).json()["items"]
+    assert (
+        suspended["id"],
+        suspended["verification_status"],
+        suspended["verification_version"],
+    ) == (org_id, "SUSPENDED", 5)
+    assert (
+        decide(
+            client, org_id, headers(admin, "corrected"), expected="SUSPENDED", version=5
+        ).status_code
+        == 200
+    )
+    assert client.get(queue_path, headers=headers(admin)).json()["items"] == []
 
 
 def test_donor_discovery_uses_opt_in_deduplicates_and_uses_shared_detail_scope(

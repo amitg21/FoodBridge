@@ -2,6 +2,8 @@
 
 **Accepted and frozen on 2026-12-12.** All five integrated physical Android checklist groups passed. The accepted development schema is `0010`.
 
+The accepted implementation commit is `e6a4c6cb168d4fffe9d0d57fd5e3c2b2b61143b8` on `develop`. The approved milestone merge is `2caee20c3f21571d1ff789a7ec0abc02721017ea` on `main`. The local and GitHub branches matched their respective commits after syncing, and both commits have the same tree. [Checkpoint 5 handoff](CHECKPOINT_5_HANDOFF.md)
+
 ## Consolidated acceptance evidence
 
 | Check | Result |

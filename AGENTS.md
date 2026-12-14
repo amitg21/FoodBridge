@@ -1,18 +1,20 @@
 # FoodBridge — instructions for Codex
 
 ## Mission and source of truth
-FoodBridge is an Android-first portfolio showcase for geographic discovery, fictional surplus food listings, direct serving reservations and secure pickup confirmation. Development and demonstrations use synthetic data exclusively.
+FoodBridge is an Android-first portfolio showcase for geographic discovery, fictional multi-item donations, exclusive whole-donation reservations and secure pickup confirmation. Development and demonstrations use synthetic data exclusively.
 
 Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before changing code. `PROJECT_SPEC.md` defines scope; `ARCHITECTURE.md` defines system boundaries; `DATABASE.md`, `API.md` and `MATCHING_ALGORITHM.md` define technical contracts; `DECISIONS.md` records rationale. If they conflict, identify the conflict before implementation and propose a documented resolution. Do not silently change the agreed scope.
 
 Reference the applicable rows of the [approved requirements traceability matrix](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix) in every checkpoint plan and in final release acceptance. Preserve accepted requirements, checkpoint evidence, and historical decisions.
+
+For Checkpoint 5, start with the [handoff](docs/CHECKPOINT_5_HANDOFF.md), verify the current Git baseline, and return the technical plan for approval before implementation.
 
 ## Environment and stack
 - Windows native development; PowerShell, Git, VS Code, Node 24, npm, Python launcher (`py`), JDK 17, Android SDK 36 (37 also installed), ADB, and native MySQL on localhost:3306. Physical Android 13 phone; no emulator, Docker, WSL or virtualization required locally.
 - Mobile: React Native, Expo, TypeScript, Expo Router; npm and committed lockfile. Start with Expo Go where supported; use a compatible development build when native modules require it.
 - Backend: Python, FastAPI, Pydantic, SQLAlchemy, Alembic, PyMySQL, pytest. Start with installed Python 3.14; verify dependencies; if incompatible, propose a supported side-by-side Python version. Do not change system installations without approval.
 - Database: existing MySQL Windows service; check actual server version and compatibility. Use a dedicated application account, never root at runtime.
-- Checkpoint 4 requires geographic map and list discovery with manual selection and service fallbacks. `react-native-maps` is the first Expo Go compatibility candidate. Approve the data model, migration, exact dependency versions and provider configuration before implementation. External map/routing providers, device location and custom builds are separate implementation decisions. No mandatory external datasets, APIs or cloud accounts for the core demo.
+- The accepted Checkpoint 4 map baseline uses `react-native-maps@1.29.11` in Expo Go `58.0.5` on physical Android 13, with map, list, schematic and manual selection available. Additional map or routing providers, device location and custom builds require separate decisions. The core demo requires no external dataset, developer-supplied map key or cloud account.
 
 ## npm commands on Windows
 - Use `npm` and `npx` in all new development instructions. Run `npm ci` for a clean locked install, `npm install` for an approved dependency change, and `npm run` to list or run project scripts.
@@ -21,9 +23,9 @@ Reference the applicable rows of the [approved requirements traceability matrix]
 
 ## Non-negotiable scope
 - Roles: donor, recipient, collector (later), administrator. Organization-based permissions and verification; self-registration never grants administrator or verified status.
-- Showcase: the five checkpoints in `ROADMAP.md` govern the synthetic donation form, geographically scoped discovery for both roles, direct serving reservations and release, secure in-app OTP pickup, history and final role-specific dashboards. Checkpoints 1 through 3 remain accepted and frozen.
+- Showcase: the five checkpoints in `ROADMAP.md` govern the synthetic donation form, geographically scoped discovery for both roles, whole-donation reservation and release, secure in-app OTP pickup, history and role-specific dashboards. Preserve the accepted Checkpoints 1 through 4 records as historical evidence. The approved Checkpoint 5 change replaces split reservations for new listings.
 - Geographic discovery is a core requirement. Apply city and distance filters on the server, share eligible map and list results, keep markers coarse, and allow manual location selection. Keep exact details and directions within authorised access to immutable pickup destinations. Leave existing unmapped locations unmapped until explicitly assigned.
-- Checkpoint 4 requires a server-validated synthetic primary location for both organisation roles before verification submission. Use it as the default discovery origin. Support a movable pin, manual fallback, organisation location management and additional donor pickup places. Follow the approved onboarding, reverification and legacy transition rules in the requirements matrix.
+- Both organisation roles confirm a server-validated primary pin before first-time verification. Checkpoint 5 lets verified owners change the pin while keeping their status. The pin is the discovery origin. Support place search, direct map placement, organisation location management and additional donor pickup places.
 - Superseded: recipient demand forms, request-driven matching and rematching, and automatic allocation. Preserve the existing request and declared-donation data and compatibility APIs.
 - Deferred beyond the showcase: collector logistics, inbox and push notifications, a full administrator dashboard, advanced simulations and benchmarks. Checkpoint 5 includes scoped donation and pickup statistics.
 - Excluded: event surplus prediction, event datasets, QR verification, SMS OTP, paid-service requirements, unnecessary ML, microservices, payments and public donor home addresses.
@@ -52,11 +54,11 @@ Reference the applicable rows of the [approved requirements traceability matrix]
 - Prepare a pull request summary covering implemented features, test results, known limitations and remaining work. Recommend a semantic version tag for each completed phase. Follow the approval requirements above when opening the pull request, merging or creating the tag.
 
 ## Engineering conventions
-- Use `/api/v1` routes, JSON, UTC ISO-8601 timestamps, integer servings and consistent errors as defined in API.md. Server time is authoritative.
+- Use `/api/v1`, JSON, UTC ISO-8601 timestamps and the errors in API.md. Use food items for showcase donations. Integer servings remain part of the older compatibility contracts. Server time is authoritative.
 - Keep `/api/v1/health` independent of DB credentials and JWT/OTP secrets. Readiness uses DB credentials and authentication requires its JWT secret. Checkpoint 3 handover verification requires a separate OTP secret. Optional integrations stay disabled unless explicitly enabled and configured.
 - Enforce access control on each resource/action, not only UI visibility. Passwords use Argon2id; tokens are short-lived with revocable refresh sessions. In-app OTP is for handover, not login; use secure random codes, keyed digest, expiry, attempt limit and atomic consumption.
 - Prevent overselling supply and demand with MySQL transactions, row locks in stable order, unique constraints and idempotency. Use migrations, not schema auto-creation in production. Test concurrency against MySQL, not solely SQLite.
-- Reuse the existing owned pickup locations. When reservations are introduced, lock the donation and persist the reservation and serving counter changes atomically. Completion consumes an existing reservation, including when the unreserved balance is zero.
+- Reuse owned pickup locations. Lock the donation when competing organisations reserve it and persist the exclusive hold atomically. OTP completion consumes the active reservation and closes the whole donation in the same transaction.
 - Use parameterized ORM queries, validated inputs, bounded pagination and request sizes. Avoid logging secrets or exact pickup coordinates. Only assigned participants may view precise pickup details.
 - Provide loading, empty, error and offline states; cached data is read-only. All acceptance, reservations and OTP operations require server connectivity. Accessibility: contrast, labels, readable sizes and touch targets.
 - Keep dependencies minimal; pin compatible versions and commit lockfiles. No real API keys in mobile source. Route API keys live on backend.

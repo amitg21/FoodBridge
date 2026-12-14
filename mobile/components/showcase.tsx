@@ -4,13 +4,12 @@ import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors } from '../constants/theme';
-import { Button, Copy, Heading } from './form';
+import { Brand, Button, Copy, Heading } from './form';
 
 export function DemoHeading({ title }: { title: string }) {
   return <View style={styles.header}>
-    <Text style={styles.brand}>FoodBridge</Text>
+    <Brand compact />
     <Heading>{title}</Heading>
-    <Text style={styles.demo}>Synthetic demo</Text>
   </View>;
 }
 
@@ -20,11 +19,16 @@ export function Dropdown<T extends string>({ label, value, options, disabled, on
 }) {
   const [visible, setVisible] = useState(false);
   const shown = options.find((option) => option.value === value)?.label;
+
   return <>
     <Pressable style={styles.select} disabled={disabled} accessibilityRole="button"
       accessibilityLabel={shown ? `${label}, ${shown}` : label}
       accessibilityState={{ expanded: visible && !disabled, disabled }} onPress={() => setVisible(true)}>
-      <Text style={styles.label}>{shown ?? label}</Text><Text style={styles.brand}>⌄</Text>
+      <View style={styles.selectText}>
+        <Text style={styles.filterLabel}>{label}</Text>
+        {shown && <Text style={styles.label}>{shown}</Text>}
+      </View>
+      <Text accessible={false} importantForAccessibility="no" style={styles.brand}>⌄</Text>
     </Pressable>
     <Modal visible={visible && !disabled} transparent animationType="fade" onRequestClose={() => setVisible(false)}>
       <View style={styles.overlay}>
@@ -43,7 +47,8 @@ export function Dropdown<T extends string>({ label, value, options, disabled, on
 }
 
 export function ListingRow({ title, children, onPress }: { title: string; children: ReactNode; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" onPress={onPress} style={styles.row}>
+  return <Pressable accessibilityRole="button" onPress={onPress}
+    style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
     <Text style={styles.title}>{title}</Text>
     <Copy>{children}</Copy>
   </Pressable>;
@@ -65,13 +70,17 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   header: { gap: 8, paddingBottom: 10 },
   brand: { color: colors.primaryDark, fontWeight: '700', fontSize: 15 },
-  demo: { color: colors.muted, fontSize: 13 },
+  filterLabel: { color: colors.muted, fontWeight: '600', fontSize: 14 },
   label: { color: colors.text, fontWeight: '600', fontSize: 15 },
   list: { width: '100%', maxWidth: 548, alignSelf: 'center', padding: 20 },
-  row: { paddingVertical: 12, gap: 3, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  row: { minHeight: 48, padding: 14, marginBottom: 8, gap: 3, borderWidth: 1,
+    borderRadius: 14, borderColor: colors.border, backgroundColor: colors.surface },
+  rowPressed: { backgroundColor: colors.soft, borderColor: colors.primary },
   title: { color: colors.text, fontSize: 18, fontWeight: '700' },
   footer: { paddingTop: 12 },
-  select: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, borderBottomWidth: 1, borderColor: colors.inputBorder, gap: 8 },
+  select: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48,
+    borderWidth: 1, borderRadius: 12, borderColor: colors.inputBorder, backgroundColor: colors.surface, gap: 8, padding: 10 },
+  selectText: { flex: 1, gap: 2 },
   overlay: { flex: 1, justifyContent: 'center', backgroundColor: '#0007', padding: 24 },
   sheet: { backgroundColor: colors.surface, borderRadius: 16, padding: 16, maxHeight: '85%', gap: 10 },
   option: { minHeight: 48, justifyContent: 'center', paddingVertical: 8 },

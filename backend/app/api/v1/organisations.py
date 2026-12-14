@@ -3,10 +3,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
+from app.api.v1 import local_demo
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
 from app.core.auth_security import AuthError
 from app.schemas.geography import (
     OwnedLocationGeography,
+    PinAssignment,
+    RealPinAssignment,
     VerificationSubmissionResult,
     VerificationSubmissionView,
 )
@@ -20,11 +23,12 @@ from app.schemas.organisations import (
     OrganisationPatch,
     OrganisationView,
     OwnOrganisationView,
+    VerificationQueue,
     VerificationRequest,
     VerificationResult,
     VerificationSubmission,
 )
-from app.services.organisations import OrganisationService
+from app.services.organisations import OrganisationService, not_found
 
 
 class OrganisationRoute(AuthRoute):
@@ -62,6 +66,16 @@ def create_organisation(
     body: OrganisationCreate, user: CurrentUser, service: Organisations
 ) -> OrganisationView:
     return service.create(user.id, body)
+
+
+@router.get("/organisations/verification-queue")
+def list_verification_queue(
+    user: CurrentUser,
+    service: Organisations,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+) -> VerificationQueue:
+    return service.verification_queue(user.id, limit, offset)
 
 
 @router.get("/organisations/{organisation_id}")
@@ -111,6 +125,10 @@ def submit_verification(
     request: Request,
     response: Response,
 ) -> VerificationSubmissionResult:
+    if isinstance(body.fixture, (PinAssignment, RealPinAssignment)) and not local_demo(
+        request
+    ):
+        raise not_found()
     if len(request.headers.getlist("Idempotency-Key")) != 1:
         raise AuthError(422, "INVALID_INPUT", "Invalid request input.")
     receipt, replay = service.submit_verification(user.id, organisation_id, key, body)
@@ -126,7 +144,8 @@ def list_locations(
     service: Organisations,
 ) -> LocationPage:
     if any(
-        len(request.query_params.getlist(field)) > 1 for field in ("limit", "offset")
+        len(request.query_params.getlist(field)) > 1
+        for field in ("limit", "offset", "real_only")
     ):
         raise AuthError(422, "INVALID_INPUT", "Invalid request input.")
     return service.list_locations(user.id, filters)
@@ -134,8 +153,12 @@ def list_locations(
 
 @router.post("/locations", status_code=201)
 def create_location(
-    body: LocationCreate, user: CurrentUser, service: Organisations
+    body: LocationCreate, user: CurrentUser, service: Organisations, request: Request
 ) -> LocationView:
+    if isinstance(body.fixture, (PinAssignment, RealPinAssignment)) and not local_demo(
+        request
+    ):
+        raise not_found()
     return service.create_location(user.id, body)
 
 
@@ -157,6 +180,14 @@ def get_location_geography(
 
 @router.patch("/locations/{location_id}")
 def update_location(
-    location_id: UUID, body: LocationPatch, user: CurrentUser, service: Organisations
+    location_id: UUID,
+    body: LocationPatch,
+    user: CurrentUser,
+    service: Organisations,
+    request: Request,
 ) -> LocationView:
+    if isinstance(body.fixture, (PinAssignment, RealPinAssignment)) and not local_demo(
+        request
+    ):
+        raise not_found()
     return service.update_location(user.id, location_id, body)

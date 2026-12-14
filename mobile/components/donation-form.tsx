@@ -6,14 +6,14 @@ import { LocationPicker } from './location-picker';
 import type { ScopedView } from './use-workflow';
 import { choices, DateTimeField, readable } from './workflow-fields';
 import { allergenCodes, categories, storageCodes } from '../services/supply-demand-contracts';
-import type { Allergen, Category, DonationCreate, DonationDetail, DonationPatch, Storage } from '../services/supply-demand-contracts';
+import type { Allergen, Category, DeclaredDonationDetail, DonationCreate, DonationPatch, Storage } from '../services/supply-demand-contracts';
 import { buildDonationCreate } from '../services/supply-demand-form-policy';
 import type { DonationDraft } from '../services/supply-demand-form-policy';
 import { rebaseDonationEdit, requireSelectedTime, resolvePreparation, samePreparationTime } from '../services/workflow-screen-policy';
 import type { LocalSelection } from '../services/workflow-screen-policy';
 
 export function DonationForm({ view, current, disabled, create, edit }: {
-  view: ScopedView; current?: DonationDetail; disabled: boolean;
+  view: ScopedView; current?: DeclaredDonationDetail; disabled: boolean;
   create: (input: DonationCreate) => void; edit: (input: DonationPatch) => void;
 }) {
   const [base] = useState(current);
@@ -121,7 +121,7 @@ export function DonationForm({ view, current, disabled, create, edit }: {
       {substantive && <Checks label="Attestation" values={attested ? ['attested'] : []} options={[
         { value: 'attested', label: 'I confirm these food details are accurate' },
       ] as const} disabled={disabled} onChange={(values) => setAttested(values.length > 0)} />}
-      <Copy>Use fictional details. A donor declaration does not certify food safety or guarantee allergen absence.</Copy>
+      <Copy>A donor declaration does not certify food safety or guarantee allergen absence.</Copy>
     </Card>
     <Button label={moreDetails ? 'Hide additional food details' : 'Additional food details'} secondary
       onPress={() => setMoreDetails(!moreDetails)} />

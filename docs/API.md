@@ -1,10 +1,27 @@
 # FoodBridge — REST API contract
 
-Base `/api/v1`. JSON, snake_case fields, UUID strings, UTC ISO-8601 timestamps, integer servings. Use bearer access tokens on protected endpoints. All request and response models are typed. List format `{ "items": [], "limit": 20, "offset": 0, "total": 0 }`; default 20, max 100, stable ordering. Scope lists to the authorized user, organization or assigned resource as applicable. P1.2 covers health, readiness and authentication. P1.3 covers the organisation and onboarding location routes.
+Base `/api/v1`. Use JSON, snake_case fields, UUIDs and UTC ISO-8601 timestamps. Use bearer access tokens on protected endpoints. All request and response models are typed. Lists use `{ "items": [], "limit": 20, "offset": 0, "total": 0 }` with a default of 20, a maximum of 100 and stable ordering. Scope lists to the authorised user, organisation or assigned resource.
 
 The active showcase uses authentication, organisation verification, owned locations, synthetic donation management, scoped recipient discovery and direct reservations. Declared donations and recipient requests retain their APIs for compatibility. Planned request-driven endpoint contracts belong to the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
 
 Checkpoint 3 accepted reservation-based OTP handover and the donor Donations and History views on 2026-12-11. Checkpoint 4 accepted geographically scoped discovery for both roles on 2026-12-12. The allocation OTP, matching, collector and inbox examples below describe historical plans. [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
+## Checkpoint 5 Home summary
+
+`GET /api/v1/users/me/home` returns an organisation-scoped snapshot for the local showcase. The route uses bearer authentication, the loopback demo gate and `Cache-Control: no-store`. It accepts no role or organisation selector. The active account and current matching membership determine the scope. Owners and members can read their own totals and activity in any verification state. The existing role, ownership and verification checks govern discovery, precise pickup data and writes.
+
+```json
+{
+  "role": "DONOR",
+  "confirmed_pickups": 1,
+  "activity": { "active_pickups": 1, "active_listings": 1 },
+  "server_time": "2035-01-01T12:00:00Z"
+}
+```
+
+`RECIPIENT` responses omit `activity.active_listings`. Confirmed pickups count distinct committed `COMPLETED` reservation IDs, including historical pickups. Donors are scoped by ownership of the donation. Recipients are scoped by reservation membership. Current activity uses the server deadline and includes active, unelapsed holds. An active donor listing is a future, open whole donation or an older listing with an outstanding pickup. Elapsed holds are excluded without an expiry sweep.
+
+`401 INVALID_CREDENTIALS` applies when authentication fails. `403 FORBIDDEN` applies to unsupported roles and accounts without matching membership. The client continues to use `GET /users/me/organisation` for onboarding. `404 NOT_FOUND` applies when local demo access is unavailable. Database errors use `503 DEPENDENCY_UNAVAILABLE`. Retrying the read is safe. Successful reads contain counts and a server timestamp. [Checkpoint 5 verification](SHOWCASE_CHECKPOINT_5.md)
 
 ## Checkpoint 4 geography
 
@@ -16,15 +33,25 @@ The showcase uses the explicit loopback demo configuration. Both geographic feed
 | `GET /geography/catalog/{city_id}/areas/{area_id}/fixture-sites` | Returns approved synthetic points and fictional addresses for selection. The response has no ownership associations. |
 | `GET /users/me/organisation` | Includes `location_review` with derived review state, current verification version and approved coarse primary context when present. |
 | `GET /organisations/{id}/verification-submission` | Scoped organisation member or admin. Returns review state and the submitted coarse area, including before approval. |
-| `POST /organisations/{id}/verification-submissions` | Owner, one `Idempotency-Key`, current `expected_verification_version`, a `fixture` with `city_id`, `area_id` and `site_id`, and exactly one of `location_id` or `label`. The server resolves the canonical place. `publish_coarse_area` is a recipient opt-in. A material change with active pickups returns `409 PRIMARY_LOCATION_ACTIVE_PICKUPS`. Exact replays return the original safe receipt and replay header. |
+| `POST /organisations/{id}/verification-submissions` | Owner, one `Idempotency-Key`, current `expected_verification_version`, a `fixture` and exactly one of `location_id` or `label`. The server resolves the canonical place. `publish_coarse_area` is a recipient opt-in. A verified organisation keeps its status and receives an approved primary location when it saves a new pin. For organisations awaiting an administrator decision, a material change with active pickups returns `409 PRIMARY_LOCATION_ACTIVE_PICKUPS`. Exact replays return the original safe receipt and replay header. |
 | `POST /organisations/{id}/verify` | New approval checks the submitted owned location and version. Missing submission returns `409 VERIFICATION_SUBMISSION_REQUIRED`. Existing authorised decision replays retain their recorded results. |
 | `GET /locations/{id}/geography` | Owned-location reader. Returns fixture assignment, publication and primary flags. The location collection retains its existing ID and label projection. |
 | `POST /locations`, `PATCH /locations/{id}` | An optional `fixture` sets canonical geography. Explicit private data must match the fixture when supplied. Primary geography changes require the submission path. Moving a published place to another area clears publication unless the owner opts in for that area. Existing unmapped writes remain supported. |
 | `GET /discovery/recipient-organisations` and `/{id}` | Verified donor. Returns verified recipients with an approved primary and an opted-in qualifying area. The server ranks qualifying places by distance, area ID and location ID and returns one row per organisation. Nearby sorts by distance and organisation ID. Same city sorts by display name and organisation ID. |
-| `GET /donations/discovery` and `/{id}` | Verified recipient. Applies city, distance and existing listing eligibility with optional `category` and positive integer `min_available_servings`, default one. Nearby sorts by distance, deadline and donation ID. Same city sorts by deadline and donation ID. Existing reservation indicators remain scoped on detail. |
-| `GET /reservations/{id}/directions` | Assigned recipient with an active unexpired pickup on an open listing and both parties verified. Returns frozen synthetic guidance and a destination only for an explicitly eligible handoff. Legacy pickups keep text guidance. The response uses `Cache-Control: no-store`. |
+| `GET /donations/discovery` and `/{id}` | Verified recipient. Applies geographic scope and lists only open, unexpired, unreserved whole donations. Optional `category` must match every item. Nearby sorts by distance, deadline and ID. The assigned organisation can read a reserved listing's scoped discovery detail. |
+| `GET /reservations/{id}/directions` | Assigned recipient with an active unexpired pickup on an open listing and both parties verified. Returns the immutable destination for a real map pin or an eligible historical location. Pickups without a routable snapshot can retain a saved address. The response uses `Cache-Control: no-store`. |
 
 Map and list show the same loaded rows. Discovery projects city, area, marker anchors and distance bands. Private addresses, exact coordinates, saved location IDs and route destinations stay out of discovery. Existing reservation, history, OTP, declared donation and food request APIs retain their scope and lifecycle rules.
+
+### Search and movable pickup pins
+
+`GET /geography/place-search?query=...` is a local demo endpoint for signed-in donor and recipient accounts. It accepts a city or area name and returns up to six public place labels and points from Photon (OpenStreetMap data). FoodBridge submits searches on request with a process-wide limit of one request per second. Search availability is independent of the demo catalog and map picker.
+
+The app centres the map on the first match and lets the user select another result marker or move the pin directly. Both discovery screens show the list below the map and retain the list when map tiles are unavailable.
+
+Location creation, editing and verification submission accept `{ "source": "real", "latitude": 23.256123, "longitude": 77.412345 }` in `fixture`. Coordinates allow up to six decimal places. Older `city_id` and `area_id` pin inputs and named `site_id` inputs remain supported for compatibility. The local demo gate applies to pin writes. `GET /locations?real_only=true` returns only the caller's saved real pins. For an active pickup, the authorised directions route returns the frozen real pin as `destination` for navigation and retains `private_pin` for compatibility.
+
+The current app queries `city_id=real&mode=nearby&origin=auto` on both discovery feeds and their detail routes. The server resolves the caller’s approved real primary pin and applies the requested radius using approximate grid centres of 0.02 degrees. Donor discovery considers verified recipient organisations that opted in to publish the coarse area of their approved primary pin. Recipient Browse considers eligible nearby donations at their real pickup pins, using the immutable snapshot once booked. Map markers, distance bands and nearby eligibility share the same coarse points. The owning organisation’s approved review can include its coarse `primary.marker` for map centring. Previously saved presets remain in owned-location management and history. Legacy discovery requests continue to use the original city and area rules.
 
 ## Checkpoint 3 direct handover
 
@@ -41,23 +68,25 @@ Both POSTs use one existing-format `Idempotency-Key`, scoped to actor and operat
 
 The donor client can redisplay a code already held in account-isolated process memory by calling the authorised status endpoint after navigation, foregrounding, returning to the original donor account or recovering connectivity. Display requires the same current issuance and original unexpired expiry. Status returns metadata only and consumes no issuance allowance. [Final retention acceptance](SHOWCASE_CHECKPOINT_3.md#final-otp-retention-android-acceptance)
 
-Both scoped history lists include `COMPLETED` rows with `ended_at` equal to the completion time. Recipient detail returns a null pickup place after completion. Available servings are still total minus reserved minus completed. A partial or full pickup completion does not change the donation's lifecycle. An open future listing appears in Browse only while it has positive available servings. The donor's own donation detail and history retain the listing, its serving totals and the per-reservation history, even when fully completed or past its deadline.
+Both histories include `COMPLETED` rows with `ended_at` equal to the completion time. Recipient detail clears the pickup place after completion. OTP consumption closes a whole donation and marks its reservation completed atomically. The donation then appears in the donor's History with its original items. Already-booked historical split pickups retain their original completion accounting.
 
-## Checkpoint 2 direct reservations
+## Whole donations and direct reservations
 
-Reservation routes require loopback demo mode. All reads return `Cache-Control: no-store`. List reads use the standard `items`, `limit`, `offset`, and `total` envelope, with `view=active` by default or `view=history`. Both views sort by creation time and ID, newest first. History includes cancelled and expired reservations. The server treats `expires_at` as an exclusive deadline, so an elapsed active row appears as `EXPIRED` immediately, including before the bounded sweep releases its stored servings.
+`POST /donations/synthetic` takes `{ "items": [{ "name": "Rice", "category": "COOKED_VEG" }, { "name": "Bread" }], "location_id": "<uuid>", "collection_deadline": "2035-01-01T14:00:00Z" }`. Item names are trimmed and limited to 160 characters. The list accepts 1–10 items in order. Category is optional. A verified donor owner must use an owned location and provide an idempotency key. `PATCH /donations/{id}` accepts the same fields individually until the first reservation. Donor list and detail return `items`, `status` and `legacy_listing` for synthetic donations. The status is `AVAILABLE`, `RESERVED`, `COMPLETED`, `CANCELLED`, `EXPIRED` or `ARCHIVED`. Legacy declared-donation list and detail payloads keep their original fields.
+
+Reservation routes require loopback demo mode. All reads return `Cache-Control: no-store`. List reads support `view=active` by default or `view=history` and sort by creation time and ID, newest first. History includes cancelled, expired and completed reservations. `expires_at` is exclusive. At that time a pickup reads as expired even before housekeeping persists the transition.
 
 | Method and path | Behaviour |
 | --- | --- |
-| `POST /reservations` | Verified recipient owner reserves `{ "donation_id": "<uuid>", "servings": 3 }` against an eligible synthetic donation from a verified donor. Requires `Idempotency-Key`. Returns `201`, `Location: /api/v1/reservations/{id}`, and a receipt with `id`, `lifecycle: ACTIVE`, and `created_at`. |
-| `GET /reservations` | Recipient owners and members list their own organisation's pickups. Each row includes the listing ID and meal name, donor display name, serving quantity, status, creation time, pickup deadline and end time. |
+| `POST /reservations` | A verified recipient owner sends `{ "donation_id": "<uuid>" }` to reserve every food item in the donation. Requires `Idempotency-Key`. Returns `201`, `Location: /api/v1/reservations/{id}` and the safe receipt. An active whole donation has one assigned organisation. |
+| `GET /reservations` | Recipient owners and members list their own pickups. Each row includes the donation ID, food items, donor display name, status, creation time, pickup deadline and end time. `legacy_pickup` marks an existing split reservation. |
 | `GET /reservations/{id}` | Same recipient scope. Returns `pickup` with the frozen label and fictional address only while the reservation is active, the deadline is in the future, the donation is open and both organisations are verified. Otherwise `pickup` is null. |
 | `POST /reservations/{id}/cancel` | Verified recipient owner cancels an active, unelapsed pickup with `{}` and `Idempotency-Key`. A donor suspension leaves cancellation available to a verified recipient. Returns `200` with `id`, `lifecycle: CANCELLED`, and `cancelled_at`. |
 | `GET /donations/{id}/reservations` | Donor owners and members list reservations only for their own synthetic donation. The organisation display name is the recipient's. |
 
-Pickup and donation reservation lists carry no precise pickup fields, including active list rows. Browse detail may return `has_active_reservation: true` for the caller's organisation. Donor donation detail may return `has_reservation_history: true` after the first booking. Each flag is omitted when false. All synthetic donation editing freezes after that first booking. A verified donor owner can still cancel an open, unelapsed donation with zero reserved and completed servings. Declared donations retain their existing rules.
+Pickup and reservation lists omit precise pickup fields. Browse detail may return `has_active_reservation: true` for the caller's organisation. Synthetic donation editing freezes after the first booking. A verified donor owner can cancel an open, unexpired whole donation while there is no active reservation. A recipient cancellation releases the whole donation for another booking before its deadline. Older synthetic listings remain readable for participants and are excluded from new discovery and reservation creation.
 
-`401` applies to invalid authentication, `403` to forbidden roles and membership actions, and `404` to inaccessible resources. `409 RESERVATION_STATE_CONFLICT` covers stale lifecycle, deadline or location, `ACTIVE_RESERVATION_CONFLICT` covers an existing active hold, and `RESERVATION_QUANTITY_CONFLICT` covers insufficient quantities. A recipient organisation that loses verification can still read its scoped history and pickup status. Its reservation mutations return `409 ORGANISATION_STATE_CONFLICT`. Expiry ignores verification status.
+`401` applies to invalid authentication, `403` to forbidden roles, and `404` to inaccessible resources or historical listings on the new reserve path. `409 RESERVATION_STATE_CONFLICT` covers stale lifecycle, deadline or location. `409 DONATION_ALREADY_RESERVED` covers an existing hold. A recipient organisation that loses verification can still read its scoped history and pickup status. Its reservation mutations return `409 ORGANISATION_STATE_CONFLICT`. Expiry ignores verification status.
 
 Reserve and cancel return `Idempotency-Replayed` on successful keyed responses. The same authorised actor, operation, key and payload receives the original receipt during the replay period. Creation receipts remain eligible through the pickup deadline plus 24 hours, subject to the maximum stored timestamp. Cancellation uses the standard 24-hour replay window. Altered payloads return `409 IDEMPOTENCY_CONFLICT`. The original creation receipt can replay after cancellation or expiry, so use current pickup detail for lifecycle and access. Receipts contain no private pickup details. [Accepted Checkpoint 2 evidence](SHOWCASE_CHECKPOINT_2.md)
 
@@ -132,13 +161,17 @@ Use 201 for creation, 200 for reads/actions with result, 204 where no body. Matc
 | Account response | `id`, `email`, `display_name`, `role` |
 | Token-pair response | `access_token`, `refresh_token`, `token_type` (`bearer`), `expires_in` in seconds |
 
-Use `Authorization: Bearer <access_token>` for protected requests. Send credentials and refresh tokens only in JSON bodies. Auth responses use `Cache-Control: no-store`. The accepted email format is an ASCII dot-atom local part and a dot-separated domain. The server trims and lowercases the address and preserves dots and plus suffixes. Display names are trimmed and have 1–120 characters. Registration requires 15–128 password characters, with control characters rejected and whitespace preserved. Auth POST bodies are limited to 8 KiB and reject unexpected fields.
+Use `Authorization: Bearer <access_token>` for protected requests. Send credentials and refresh tokens only in JSON bodies. Auth responses use `Cache-Control: no-store`. The accepted email format is an ASCII dot-atom local part and a dot-separated domain. The server trims and lowercases the address and preserves dots and plus suffixes. Display names are trimmed and have 1–120 characters. Donor and recipient registration and local administrator provisioning require 8–128 password characters, with control characters rejected and whitespace preserved. Auth POST bodies are limited to 8 KiB and reject unexpected fields.
 
 Access JWTs last up to 15 minutes. A login begins a refresh family with a fixed lifetime of up to seven days. A refresh replaces the previous token and preserves the deadline. Reuse of a rotated token revokes the active descendant in that family. Keep one refresh request in flight per family. If two requests use the same token, one can return a new pair before the other revokes its refresh token. The client must sign in again after a rejected refresh. Logout and replay leave already-issued access tokens usable until expiry unless the account is disabled or removed.
 
 Missing or invalid authentication returns a generic 401 `INVALID_CREDENTIALS` with a Bearer challenge. Duplicate registration returns 409 `EMAIL_CONFLICT`, which can reveal whether an address is registered. Invalid request bodies return 422 `INVALID_INPUT`, oversized bodies return 413 `REQUEST_TOO_LARGE`, and throttled requests return 429 `RATE_LIMITED` with `Retry-After`. Missing auth configuration or a database failure on an auth route returns 503 `DEPENDENCY_UNAVAILABLE`. Error bodies omit submitted credentials and tokens.
 
 ## Organisation onboarding and verification
+
+`GET /organisations/verification-queue` requires an active administrator. The queue shows submitted primary-location reviews with a matching current version and valid mapped location. It includes pending reviews and submitted corrections from suspended organisations. Each entry exposes the organisation ID, name, type, review time and version, verification status, and coarse primary area. Exact coordinates and private addresses are excluded. Use `limit` (default 20, maximum 100) and `offset` (default 0, maximum 10000). The response returns `items` and nullable `next_offset`. Results are ordered by newest submission and then organisation ID.
+
+Administrators can approve a queue item in the app. The app posts `APPROVE` with the item’s status and version, reason `REVIEW_COMPLETED`, and an `Idempotency-Key` to the existing `/organisations/{id}/verify` route. The backend revalidates the submitted location and version under the organisation lock and writes the same audit and idempotency records as a CLI-driven approval.
 
 | Request or response | Fields |
 |---|---|
@@ -208,7 +241,7 @@ Keep submitted values, free-text declarations, private location data, credential
 
 ## Donation management
 
-**Checkpoint 1 showcase.** `POST /donations/synthetic` accepts exactly `food_name`, `category`, `total_servings`, `location_id` and `collection_deadline`. It uses the existing verified-owner and owned-location checks, key namespace and receipt format. The endpoint requires explicit local demo mode. The original create route still requires a declaration. Owner reads include `listing_kind` (`DECLARED` or `SYNTHETIC`). Synthetic rows return `safety: null` and `preparation_at: null`. Synthetic edits accept only the five listing fields. Listing kind cannot be edited. Synthetic cancellation uses the existing endpoint and replay contract in demo mode.
+**Historical Checkpoint 1 showcase.** The original five-field synthetic form used a single food name and a serving count. Checkpoint 5 replaced that request and response shape with the [whole-donation contract](#whole-donations-and-direct-reservations). The declared donation create route still requires a declaration.
 
 Verified recipient members can use `GET /donations/discovery` with optional `category`, `limit` (1–100) and `offset` (0–10000), and `GET /donations/discovery/{id}`. Results contain only `id`, `food_name`, `category`, `donor_display_name`, `available_servings` and `collection_deadline`. The display name is the donor organisation name. The feed requires a verified donor, owned pickup location, future deadline, positive availability and an open synthetic listing. Pages sort by deadline then ID. Missing or filtered details return 404. Ineligible actors receive 403 while demo mode is enabled. Discovery and synthetic creation return 404 while demo mode is disabled. [Local acceptance procedure](SHOWCASE_CHECKPOINT_1.md)
 

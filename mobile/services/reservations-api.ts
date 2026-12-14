@@ -2,7 +2,7 @@ import { mutationIntent } from './mutation-controller.ts';
 import { geoPoint } from './geography-contracts.ts';
 import { cancellation, identity, queryPath, replayed, requireStatus } from './supply-demand-api.ts';
 import type { SupplyDemandTransport } from './supply-demand-api.ts';
-import { code, contractText, decodePage, integer, invalidContract, object, pagination, utc, uuid } from './supply-demand-contracts.ts';
+import { bool, code, contractText, decodePage, foodItems, invalidContract, object, pagination, utc, uuid } from './supply-demand-contracts.ts';
 import type { Pagination } from './supply-demand-contracts.ts';
 import type { OrganisationScope } from './supply-demand-session.ts';
 
@@ -19,8 +19,8 @@ function summary(value: unknown) {
   if ((status === 'ACTIVE') !== (ended_at === null)) return invalidContract();
   return {
     id: uuid(row.id), donation_id: uuid(row.donation_id),
-    food_name: contractText(row.food_name, 160), organisation_name: contractText(row.organisation_name, 160),
-    servings: integer(row.servings, 1), status, expires_at: utc(row.expires_at), created_at: utc(row.created_at), ended_at,
+    items: foodItems(row.items), organisation_name: contractText(row.organisation_name, 160),
+    legacy_pickup: bool(row.legacy_pickup), status, expires_at: utc(row.expires_at), created_at: utc(row.created_at), ended_at,
   };
 }
 
@@ -77,7 +77,8 @@ export function createReservationsApi(request: SupplyDemandTransport) {
         requireStatus(meta);
         if (meta.headers.get('Cache-Control') !== 'no-store') return invalidContract();
         const row = object(value);
-        return { guidance: contractText(row.guidance, 255), destination: row.destination === null ? null : geoPoint(row.destination) };
+        return { guidance: contractText(row.guidance, 255), destination: row.destination === null ? null : geoPoint(row.destination),
+          ...(row.private_pin === undefined ? {} : { private_pin: geoPoint(row.private_pin) }) };
       });
     },
     list(scope: OrganisationScope, view: PickupView, filters: Pagination = {}, donationId?: string) {
@@ -160,8 +161,8 @@ export function createReservationsApi(request: SupplyDemandTransport) {
       const pending = recovery.get(scope);
       if (key === undefined || pending?.get(id)?.key === key) pending?.delete(id);
     },
-    reserve(scope: OrganisationScope, donationId: string, servings: number) {
-      const payload = JSON.stringify({ donation_id: uuid(donationId), servings: integer(servings, 1) });
+    reserve(scope: OrganisationScope, donationId: string) {
+      const payload = JSON.stringify({ donation_id: uuid(donationId) });
       return mutationIntent(scope, 'reservations', 'create', base, payload, (body, key, check) =>
         request(scope, base, (value, meta) => {
           requireStatus(meta, 201);

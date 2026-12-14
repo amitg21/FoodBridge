@@ -66,6 +66,20 @@ const donations = 'donations/index';
 const history = 'donations/history';
 const browse = 'browse/index';
 const pickups = 'pickups/index';
+const homeTab = 'home';
+
+test('signed-in entry and restored sessions route to the Home tab', () => {
+  for (const [status, path] of [['signed-out', '/login'], ['signed-in', '/home'], ['restoring', undefined]]) {
+    const entry = readComponent('app/index.tsx', (name) => {
+      if (name === 'expo-router') return { Redirect: 'Redirect' };
+      if (name.endsWith('/session-provider')) return { useSession: () => ({ state: { status } }) };
+      if (name.endsWith('/form')) return { Brand: 'Brand', Busy: 'Busy', Copy: 'Copy', Screen: 'Screen' };
+      return require(name);
+    }).default();
+    assert.equal(entry.type, path ? 'Redirect' : 'Screen');
+    assert.equal(entry.props.href, path);
+  }
+});
 
 function createTabs(role) {
   const layout = readLayout(showcase + '_layout.tsx', role).default();
@@ -103,14 +117,14 @@ function androidBack(tabs) {
     count: () => listeners.size, remove: () => cleanup() };
 }
 
-for (const [role, home, visits] of [
-  ['DONOR', donations, [history, 'profile']],
-  ['DONOR', donations, ['profile', history]],
-  ['DONOR', donations, ['profile']],
-  ['DONOR', donations, [history]],
-  ['RECIPIENT', browse, ['profile']],
-  ['RECIPIENT', browse, [pickups, 'profile']],
-  ['RECIPIENT', browse, ['profile', pickups]],
+for (const [role, visits] of [
+  ['DONOR', [donations, history, 'profile']],
+  ['DONOR', ['profile', history, donations]],
+  ['DONOR', ['profile']],
+  ['DONOR', [history]],
+  ['RECIPIENT', ['profile']],
+  ['RECIPIENT', [browse, pickups, 'profile']],
+  ['RECIPIENT', ['profile', pickups, browse]],
 ]) {
   test(role + ' Back follows ' + visits.join(' → ') + ' in reverse, then exits from the role root', () => {
     const tabs = createTabs(role);
@@ -119,7 +133,7 @@ for (const [role, home, visits] of [
     assert.equal(hardware.press(), false);
     for (const name of visits) assert.equal(tabs.dispatch(navigate(name, 'JUMP_TO')), true);
     assert.equal(active(tabs.getState()).name, visits.at(-1));
-    for (const previous of [home, ...visits.slice(0, -1)].reverse()) {
+    for (const previous of [homeTab, ...visits.slice(0, -1)].reverse()) {
       assert.equal(hardware.press(), true);
       assert.equal(active(tabs.getState()).name, previous);
     }
@@ -135,25 +149,25 @@ test('revisits are deduplicated, and tapping the role home clears tab history', 
   assert.equal(tabs.getState().history.length, 3);
   assert.equal(tabs.dispatch(back), true);
   assert.equal(active(tabs.getState()).name, 'profile');
-  tabs.dispatch(navigate(donations));
+  tabs.dispatch(navigate(homeTab));
   assert.equal(tabs.getState().history.length, 1);
   assert.equal(tabs.dispatch(back), false);
   tabs.dispatch(navigate(history));
   assert.equal(tabs.dispatch(back), true);
-  assert.equal(active(tabs.getState()).name, donations);
+  assert.equal(active(tabs.getState()).name, homeTab);
 });
 
 test('a cold secondary entry or stale previous tab falls back to the current role home', () => {
   const donor = createTabs('DONOR');
   donor.seed({ ...begin('tab', donor.routes), routes: [{ key: 'direct', name: history }] });
   assert.equal(donor.dispatch(back), true);
-  assert.equal(active(donor.getState()).name, donations);
+  assert.equal(active(donor.getState()).name, homeTab);
   const recipient = createTabs('RECIPIENT');
   recipient.seed({ ...begin('tab', [...recipient.routes, history]), index: 1,
     routes: [{ key: 'old-donor', name: history }, { key: 'direct', name: 'profile' }],
     history: [{ type: 'route', key: 'old-donor' }, { type: 'route', key: 'direct' }] });
   assert.equal(recipient.dispatch(back), true);
-  assert.equal(active(recipient.getState()).name, browse);
+  assert.equal(active(recipient.getState()).name, homeTab);
 });
 
 test('the next account starts with independent tabs and cannot return to a donor route', () => {
@@ -165,12 +179,12 @@ test('the next account starts with independent tabs and cannot return to a donor
   assert.equal(donorHardware.press(), false);
   const recipient = createTabs('RECIPIENT');
   assert.notEqual(donor.layout.key, recipient.layout.key);
-  assert.deepEqual(donor.routes, [donations, history, 'profile']);
-  assert.deepEqual(recipient.routes, [browse, pickups, 'profile']);
+  assert.deepEqual(donor.routes, [homeTab, donations, history, 'profile']);
+  assert.deepEqual(recipient.routes, [homeTab, browse, pickups, 'profile']);
   assert.equal(recipient.dispatch(navigate(history)), false);
   assert.equal(recipient.dispatch(back), false);
   const administrator = createTabs('ADMIN');
-  administrator.seed(begin('tab', ['profile', donations, browse]));
+  assert.deepEqual(administrator.routes, [homeTab]);
   assert.equal(administrator.dispatch(back), false);
 
   const root = StackRouter({});
@@ -186,11 +200,13 @@ test('outer workflow screens preserve donor and recipient deep-link guards', () 
     const { children } = readLayout('app/(app)/_layout.tsx', role).default().props;
     const protectedGroups = children.filter(({ type }) => type === Navigator.Protected);
     const donor = protectedGroups.find(({ props }) => Array.isArray(props.children));
+    const manage = protectedGroups.find(({ props }) => props.children.props?.name === 'manage-organisation');
     const recipient = protectedGroups.find(({ props }) => props.children.props?.name === 'browse/[id]');
     const pickup = protectedGroups.find(({ props }) => props.children.props?.name === 'pickups/[id]');
     assert.deepEqual(donor.props.children.map(({ props }) => props.name),
-      ['recipient-discovery/index', 'recipient-discovery/[id]', 'donations/new', 'donations/[id]/index', 'donations/[id]/edit', 'donations/[id]/reservations/[pickup]']);
+      ['recipient-discovery/index', 'recipient-discovery/[id]', 'donations/new', 'donations/[id]/index', 'donations/[id]/edit']);
     assert.equal(donor.props.guard, role === 'DONOR');
+    assert.equal(manage.props.guard, true);
     assert.equal(recipient.props.guard, role === 'RECIPIENT');
     assert.equal(pickup.props.guard, role === 'RECIPIENT');
   }
@@ -200,11 +216,10 @@ test('donation history, details, edit and post retain the expected stack predece
   const { anchor } = readLayout('app/(app)/_layout.tsx').unstable_settings;
   const detail = 'donations/[id]/index';
   const edit = 'donations/[id]/edit';
-  const reservation = 'donations/[id]/reservations/[pickup]';
   const stack = StackRouter({ initialRouteName: anchor });
   const push = (state, name) => stack.getStateForAction(state, navigate(name, 'PUSH'), routerOptions).state;
   const pop = (state) => stack.getStateForAction(state, back, routerOptions).state;
-  const home = begin('stack', [anchor, detail, edit, reservation, 'donations/new', 'browse/[id]']);
+  const home = begin('stack', [anchor, detail, edit, 'donations/new', 'browse/[id]', 'manage-organisation']);
   assert.equal(active(pop(push(home, 'donations/new'))).name, anchor);
   for (const tab of [donations, history]) {
     const tabs = createTabs('DONOR');
@@ -212,10 +227,13 @@ test('donation history, details, edit and post retain the expected stack predece
     const list = { ...home, routes: [{ ...home.routes[0], state: tabs.getState() }] };
     const opened = push(list, detail);
     assert.equal(active(pop(push(opened, edit))).name, detail);
-    assert.equal(active(pop(push(opened, reservation))).name, detail);
     assert.equal(active(active(pop(opened)).state).name, tab);
   }
   assert.equal(active(pop(push(home, 'browse/[id]'))).name, anchor);
+  const fromProfile = createTabs('DONOR');
+  fromProfile.dispatch(navigate('profile'));
+  const profile = { ...home, routes: [{ ...home.routes[0], state: fromProfile.getState() }] };
+  assert.equal(active(active(pop(push(profile, 'manage-organisation'))).state).name, 'profile');
 });
 
 test('Expo resolves the same public paths, anchors donation deep links and emits no deprecated setting warning', (t) => {
@@ -233,6 +251,7 @@ test('Expo resolves the same public paths, anchors donation deep links and emits
   const config = getReactNavigationConfig(tree, false);
   const tabState = (path) => active(active(getStateFromPath(path, config)).state).state;
 
+  assert.equal(active(tabState('/home')).name, homeTab);
   assert.equal(active(tabState('/profile')).name, 'profile');
   assert.equal(active(tabState('/browse')).name, browse);
   assert.equal(active(tabState('/pickups')).name, pickups);
@@ -256,7 +275,7 @@ test('the shared bar follows the active route, declares accessible labels, and k
     if (name.endsWith('/theme')) return { colors };
     return require(name);
   });
-  const routes = [browse, donations, 'profile', history, pickups].map((name) => ({ key: name, name }));
+  const routes = [browse, donations, 'profile', history, pickups, homeTab].map((name) => ({ key: name, name }));
   const calls = [];
   const props = { state: { index: 2, routes }, descriptors: {}, insets: { bottom: 24, left: 2, right: 3 },
     emitter: { emit: (event) => { calls.push(event.type); return { defaultPrevented: false }; } },
@@ -265,14 +284,14 @@ test('the shared bar follows the active route, declares accessible labels, and k
   const children = donor.props.children;
   assert.equal(donor.props.accessibilityRole, 'tablist');
   assert.equal(donor.props.style.at(-1).paddingBottom, 29);
-  assert.deepEqual(children.map(({ props }) => props.accessibilityLabel), ['Donations', 'History', 'Profile']);
-  assert.deepEqual(children.map(({ props }) => props.accessibilityState.selected), [false, false, true]);
-  assert.equal(children[2].props.children[0].props.style[1].backgroundColor, colors.soft);
-  assert.equal(children[2].props.children[1].props.style[1].fontWeight, '700');
+  assert.deepEqual(children.map(({ props }) => props.accessibilityLabel), ['Home', 'Donations', 'History', 'Profile']);
+  assert.deepEqual(children.map(({ props }) => props.accessibilityState.selected), [false, false, false, true]);
+  assert.equal(children[3].props.children[0].props.style[1].backgroundColor, colors.soft);
+  assert.equal(children[3].props.children[1].props.style[1].fontWeight, '700');
+  children[3].props.onPress();
   children[2].props.onPress();
-  children[1].props.onPress();
   assert.deepEqual(calls, ['tabPress', 'tabPress', history]);
   const recipient = RoleBottomBar({ ...props, state: { index: 0, routes }, visibleTabs: navigationPolicy.roleTabs('RECIPIENT') });
   assert.deepEqual(recipient.props.children.map(({ props }) => [props.accessibilityLabel, props.accessibilityState.selected]),
-    [['Browse', true], ['Pickups', false], ['Profile', false]]);
+    [['Home', false], ['Browse', true], ['Pickups', false], ['Profile', false]]);
 });

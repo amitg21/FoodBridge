@@ -15,7 +15,11 @@ from pydantic import (
     model_validator,
 )
 
-from app.schemas.geography import FixtureAssignment, VerificationSubmissionView
+from app.schemas.geography import (
+    LocationAssignment,
+    PrimaryGeography,
+    VerificationSubmissionView,
+)
 
 OrganisationType = Literal["DONOR", "RECIPIENT"]
 VerificationState = Literal["PENDING", "VERIFIED", "REJECTED", "SUSPENDED"]
@@ -82,7 +86,7 @@ class OwnOrganisationView(BaseModel):
 class VerificationSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    fixture: FixtureAssignment
+    fixture: LocationAssignment
     expected_verification_version: VerificationVersion
     location_id: UUID | None = None
     label: LocationLabel | None = None
@@ -122,6 +126,21 @@ class VerificationResult(BaseModel):
     verified_at: AwareDatetime
 
 
+class VerificationQueueItem(BaseModel):
+    id: UUID
+    name: OrganisationName
+    type: OrganisationType
+    verification_status: Literal["PENDING", "SUSPENDED"]
+    verification_version: VerificationVersion
+    submitted_at: AwareDatetime
+    primary: PrimaryGeography
+
+
+class VerificationQueue(BaseModel):
+    items: list[VerificationQueueItem]
+    next_offset: int | None
+
+
 class LocationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -130,7 +149,7 @@ class LocationCreate(BaseModel):
     address_private: Address
     latitude: Latitude
     longitude: Longitude
-    fixture: FixtureAssignment | None = None
+    fixture: LocationAssignment | None = None
     publish_coarse_area: bool = Field(default=False, strict=True)
 
 
@@ -141,7 +160,7 @@ class LocationPatch(BaseModel):
     address_private: Address | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None
-    fixture: FixtureAssignment | None = None
+    fixture: LocationAssignment | None = None
     publish_coarse_area: bool | None = Field(default=None, strict=True)
 
     @model_validator(mode="after")
@@ -182,6 +201,7 @@ class LocationFilters(BaseModel):
 
     limit: LocationPageInteger = Field(default=20, ge=1, le=100)
     offset: LocationPageInteger = Field(default=0, ge=0, le=10_000)
+    real_only: bool = False
 
 
 class LocationSummary(BaseModel):

@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../constants/theme';
 
 const tabs = {
+  home: 'Home',
   'donations/index': 'Donations',
   'donations/history': 'History',
   'browse/index': 'Browse',
@@ -53,6 +54,10 @@ function TabIcon({ label, color }: { label: TabLabel; color: string }) {
   const outline = { borderColor: color, borderWidth: 1.7 };
   const line = { backgroundColor: color };
   return <View style={styles.icon}>
+    {label === 'Home' && <>
+      <View style={[styles.roof, outline]} />
+      <View style={[styles.house, outline]} />
+    </>}
     {label === 'Donations' && <>
       <View style={[styles.bagHandle, outline]} />
       <View style={[styles.bag, outline]} />
@@ -88,6 +93,8 @@ const styles = StyleSheet.create({
   label: { color: colors.muted, fontSize: 11, fontWeight: '500', textAlign: 'center' },
   selectedLabel: { color: colors.primaryDark, fontWeight: '700' },
   icon: { width: 20, height: 20 },
+  roof: { position: 'absolute', top: 2, left: 4, width: 12, height: 12, transform: [{ rotate: '45deg' }], borderRightWidth: 0, borderBottomWidth: 0 },
+  house: { position: 'absolute', top: 8, left: 3, width: 14, height: 10, borderTopWidth: 0, borderBottomLeftRadius: 2, borderBottomRightRadius: 2 },
   bagHandle: { position: 'absolute', top: 1, left: 6, width: 8, height: 8, borderRadius: 4 },
   bag: { position: 'absolute', top: 6, left: 2, width: 16, height: 13, borderRadius: 3 },
   clock: { position: 'absolute', top: 1, left: 1, width: 18, height: 18, borderRadius: 9 },

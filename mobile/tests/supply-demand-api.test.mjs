@@ -6,6 +6,7 @@ import { createDonationsApi } from '../services/donations-api.ts';
 import { donationStatus } from '../services/donation-display.ts';
 import { createDonorOtpMemory } from '../services/donor-otp-memory.ts';
 import { createFoodRequestsApi } from '../services/food-requests-api.ts';
+import { createHomeApi } from '../services/home-api.ts';
 import { createLocationsApi } from '../services/locations-api.ts';
 import { canPresentPickupCode, createReservationsApi, validPickupCode } from '../services/reservations-api.ts';
 import { createMutationController } from '../services/mutation-controller.ts';
@@ -14,6 +15,12 @@ import { supplyDemandError } from '../services/supply-demand-errors.ts';
 import { donation, donationInput, end, foodRequest, id, org, other, prepared, requestInput, scope, site } from './supply-demand-fixtures.mjs';
 
 const key = 'synthetic-key';
+const bundleItems = [{ name: 'Fictional lunch', category: 'COOKED_VEG' }, { name: 'Bread', category: null }];
+const bundle = {
+  id, donor_org_id: org, location_id: site, items: bundleItems, listing_kind: 'SYNTHETIC',
+  lifecycle: 'OPEN', status: 'AVAILABLE', legacy_listing: false,
+  deadline_elapsed: false, collection_deadline: end, created_at: prepared, updated_at: prepared,
+};
 const malformed = { name: 'ApiError', kind: 'invalid-response' };
 const page = (items, limit = 20, offset = 0, total = items.length) => ({ items, limit, offset, total });
 const createHeaders = (resource) => ({ Location: `/api/v1/${resource}/${id}`, 'Idempotency-Replayed': 'false' });
@@ -49,23 +56,45 @@ function fixture() {
     calls,
     respond(body, status = 200, headers) { response = Response.json(body, { status, headers }); },
     donations: createDonationsApi(transport),
+    home: createHomeApi(transport),
     requests: createFoodRequestsApi(transport),
     locations: createLocationsApi(transport),
     reservations: createReservationsApi(transport),
   };
 }
 
+test('Home reads the current organisation through a typed private GET', async () => {
+  const f = fixture();
+  const body = { role: 'DONOR', confirmed_pickups: 2,
+    activity: { active_pickups: 0, active_listings: 0 }, server_time: prepared };
+  const noStore = { 'Cache-Control': 'no-store' };
+  f.respond({ ...body, private_address: 'Fixture only' }, 200, noStore);
+  assert.deepEqual(await f.home(scope, 'DONOR'), body);
+  assert.deepEqual(f.calls.map(({ url, method, headers }) => [url, method, headers.get('Authorization')]),
+    [[`${scope.apiScope}/users/me/home`, 'GET', 'Bearer synthetic-token']]);
+  const recipient = { ...body, role: 'RECIPIENT',
+    confirmed_pickups: 0, activity: { active_pickups: 0 } };
+  f.respond(recipient, 200, noStore);
+  assert.deepEqual(await f.home(scope, 'RECIPIENT'), recipient);
+  f.respond(recipient, 200, noStore);
+  await assert.rejects(f.home(scope, 'DONOR'), malformed);
+  f.respond({ ...body, confirmed_pickups: -1 }, 200, noStore);
+  await assert.rejects(f.home(scope, 'DONOR'), malformed);
+  f.respond(body);
+  await assert.rejects(f.home(scope, 'DONOR'), malformed);
+});
+
 test('pickup clients submit keyed mutations and only decode precise details from an active detail', async () => {
   const f = fixture();
-  const row = { id, donation_id: other, food_name: 'Fictional lunch', organisation_name: 'Synthetic organisation',
-    servings: 3, status: 'ACTIVE', expires_at: end, created_at: prepared, ended_at: null };
+  const row = { id, donation_id: other, items: bundleItems, organisation_name: 'Synthetic organisation',
+    legacy_pickup: false, status: 'ACTIVE', expires_at: end, created_at: prepared, ended_at: null };
   const pickup = { label: 'Fictional library', address: 'Fictional entrance' };
   f.respond({ id, lifecycle: 'ACTIVE', created_at: prepared, pickup }, 201, createHeaders('reservations'));
-  const { receipt, replayed } = await execute(f.reservations.reserve(scope, other, 3));
+  const { receipt, replayed } = await execute(f.reservations.reserve(scope, other));
   assert.deepEqual(receipt, { id, lifecycle: 'ACTIVE', created_at: prepared });
   assert.equal(replayed, false);
   assert.equal(f.calls[0].headers.get('Idempotency-Key'), key);
-  assert.deepEqual(JSON.parse(f.calls[0].body), { donation_id: other, servings: 3 });
+  assert.deepEqual(JSON.parse(f.calls[0].body), { donation_id: other });
   f.respond(page([{ ...row, pickup }]));
   assert.deepEqual((await f.reservations.list(scope, 'active', {}, other)).items, [row]);
   f.respond(page([{ ...row, pickup }]));
@@ -130,11 +159,11 @@ test('foreground reopening confirms cached OTP with a status read and uses no is
 
 test('donor list supplies view filtering to the server for every page', async () => {
   const f = fixture();
-  const reserved = { ...donation, reserved_servings: 20, available_servings: 0 };
-  const collected = { ...donation, id: other, completed_servings: 20, available_servings: 0 };
+  const reserved = { ...bundle, status: 'RESERVED' };
+  const collected = { ...bundle, id: other, lifecycle: 'CLOSED', status: 'COMPLETED' };
   f.respond(page([reserved], 1, 0, 2));
   const active = await f.donations.list(scope, { view: 'active', limit: 1, offset: 0 });
-  f.respond(page([{ ...reserved, id: site, reserved_servings: 13, completed_servings: 7 }], 1, 1, 2));
+  f.respond(page([{ ...reserved, id: site }], 1, 1, 2));
   const next = await f.donations.list(scope, { view: 'active', limit: 1, offset: 1 });
   f.respond(page([collected], 1, 0, 1));
   const history = await f.donations.list(scope, { view: 'history', limit: 1, offset: 0 });
@@ -145,7 +174,7 @@ test('donor list supplies view filtering to the server for every page', async ()
   assert.equal(donationStatus(active.items[0]), 'Awaiting pickup');
   assert.equal(donationStatus(next.items[0]), 'Awaiting pickup');
   assert.equal(donationStatus(history.items[0]), 'Completed');
-  assert.equal(history.items[0].lifecycle, 'OPEN');
+  assert.equal(history.items[0].lifecycle, 'CLOSED');
 });
 
 test('donation display derives states from authoritative counters, lifecycle and expiry', () => {
@@ -168,48 +197,49 @@ test('verification retains only scoped recovery identity and completed details r
   assert.equal(f.reservations.otpRecovery({ ...scope }, id), undefined);
   f.reservations.clearOtpRecovery(scope, id, key);
   assert.equal(f.reservations.otpRecovery(scope, id), undefined);
-  const row = { id, donation_id: other, food_name: 'Fictional lunch', organisation_name: 'Synthetic organisation',
-    servings: 3, status: 'COMPLETED', expires_at: end, created_at: prepared, ended_at: prepared };
+  const row = { id, donation_id: other, items: bundleItems, organisation_name: 'Synthetic organisation',
+    legacy_pickup: false, status: 'COMPLETED', expires_at: end, created_at: prepared, ended_at: prepared };
   f.respond({ ...row, pickup: null });
   assert.equal((await f.reservations.detail(scope, id)).status, 'COMPLETED');
   f.respond({ ...row, pickup: { label: 'Fictional', address: 'Fictional' } });
   await assert.rejects(f.reservations.detail(scope, id), malformed);
 });
 
-test('showcase posts exactly five fields and discovers only the safe listing projection', async () => {
+test('showcase posts an ordered item list and discovers only the safe listing projection', async () => {
   const f = fixture();
   f.respond({ id, lifecycle: 'OPEN', created_at: prepared }, 201, createHeaders('donations'));
-  const { safety: _declaration, preparation_at: _preparation, ...input } = donationInput;
+  const input = { items: bundleItems, location_id: site, collection_deadline: end };
   await execute(f.donations.postFood(scope, input));
   assert.deepEqual(JSON.parse(f.calls[0].body), input);
   assert.equal(new URL(f.calls[0].url).pathname, '/api/v1/donations/synthetic');
   assert.equal(f.calls[0].headers.get('Idempotency-Key'), key);
   const row = {
-    id, food_name: input.food_name, category: input.category, donor_display_name: 'Fictional donor',
-    available_servings: input.total_servings, collection_deadline: input.collection_deadline,
+    id, items: input.items, donor_display_name: 'Fictional donor', collection_deadline: input.collection_deadline,
     geography: { city_id: 'lake-city', area_id: 'lake-west', area_label: 'West Landing',
       marker: { latitude: 23.25, longitude: 77.35 }, distance_band: '0–5 km' },
   };
   const geographic = { city_id: 'lake-city', mode: 'nearby', origin: 'area', origin_area_id: 'lake-west', radius_km: 5 };
   f.respond(page([{ ...row, address_private: 'Fictional address', latitude: 0, safety: {} }], 1));
-  assert.deepEqual((await f.donations.discover(scope, { ...geographic, limit: 1, category: row.category })).items, [row]);
-  assert.equal(new URL(f.calls[1].url).searchParams.get('category'), row.category);
+  assert.deepEqual((await f.donations.discover(scope, { ...geographic, limit: 1, category: 'COOKED_VEG' })).items, [row]);
+  assert.equal(new URL(f.calls[1].url).searchParams.get('category'), 'COOKED_VEG');
   assert.equal(new URL(f.calls[1].url).searchParams.get('origin_area_id'), 'lake-west');
-  f.respond({ ...row, available_servings: 0 });
+  f.respond({ ...row, items: [] });
   await assert.rejects(f.donations.discoverOne(scope, id, geographic), malformed);
   f.respond({ ...row, id: other });
   await assert.rejects(f.donations.discoverOne(scope, id, geographic), malformed);
   assert.equal(new URL(f.calls.at(-1).url).searchParams.get('radius_km'), '5');
 });
 
-test('owner reads represent absent synthetic metadata and reject missing declared metadata', async () => {
+test('owner reads handle whole donations with no serving fields and reject missing declared metadata', async () => {
   const f = fixture();
-  const synthetic = { ...donation, listing_kind: 'SYNTHETIC', preparation_at: null, safety: null };
+  const synthetic = bundle;
   f.respond(synthetic);
-  assert.equal((await f.donations.detail(scope, id)).safety, null);
+  const record = await f.donations.detail(scope, id);
+  assert.deepEqual(record.items, bundleItems);
+  assert.equal('total_servings' in record, false);
   f.respond(synthetic);
-  await execute(f.donations.editFood(scope, id, { food_name: synthetic.food_name }));
-  assert.deepEqual(JSON.parse(f.calls[1].body), { food_name: synthetic.food_name });
+  await execute(f.donations.editFood(scope, id, { items: bundleItems }));
+  assert.deepEqual(JSON.parse(f.calls[1].body), { items: bundleItems });
   f.respond({ ...synthetic, listing_kind: 'DECLARED' });
   await assert.rejects(f.donations.detail(scope, id), malformed);
 });

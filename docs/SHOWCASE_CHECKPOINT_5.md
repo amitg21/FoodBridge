@@ -1,0 +1,191 @@
+# Checkpoint 5 - final showcase release
+
+Implementation candidate on `develop`. The current acceptance covers multi-item whole donations, exclusive reservations and OTP confirmation. It requires MySQL revision `0011` and uses the existing Expo Go stack. The earlier evidence below records the serving-based candidate and its refinements. Checkpoints 1–4 retain their recorded acceptance.
+
+## Whole-donation verification
+
+The managed workspace passed 419 non-MySQL backend tests and 131 mobile tests. Ruff, `pip check`, TypeScript, ESLint and an Android bundle export passed. Alembic reports `0011` as head and the offline upgrade SQL adds the exclusive reservation key without deleting records. An isolated SQL smoke test exercised item creation, the all-items category rule, exclusivity, cancellation and rebooking, private pickup details, OTP replay and confirmed Home counts. Native MySQL timed out at `127.0.0.1:3306` before the migration and concurrency tests could start. Development migration and physical Android acceptance remain pending.
+
+## Historical evidence before whole donations
+
+| Check | Result |
+| --- | --- |
+| Consolidated mobile regression | Amit ran `npm ci` and the full mobile suite on native Windows with Node `24.22.3` and npm `11.19.1`. All 128 tests, TypeScript and ESLint passed. npm reported three moderate advisories and an ESLint version-support warning during installation. |
+| Expo and Android bundle | The offline SDK manifest check reported dependencies up to date. The Android development bundle exported successfully. Native online Expo validation reported six compatibility recommendations, deferred under the existing pinned baseline. |
+| Focused backend checks | 49 passed. Ruff lint and format and `pip check` passed. The in-memory SQL smoke check verified the 3/7 split, organisation scope, deadlines and the Home OpenAPI contract. |
+| Consolidated native backend regression | Amit ran the original candidate on native Windows. All 703 tests passed in 30.53 seconds, including MySQL integration. Ruff lint and format and `pip check` passed. Before the real-discovery update, the revised suite passed all 707 tests in 34.73 seconds. Both runs reported 22 existing SQLAlchemy `Result.tuples()` deprecation warnings. |
+| Disposable MySQL schema | `0010 (head)` before and after the native run. Alembic reported no new upgrade operations. |
+| Development MySQL schema | Checkpoint 5 head and schema comparison pending. |
+| Live Home API after handovers | On 2026-12-12, the donor returned 10 completed servings and 2 confirmed pickups. Recipient A returned 3 and 1, and recipient B returned 7 and 1. All three returned zero active pickups. The donor's scoped listing API attributed all 10 completed servings to the single synthetic listing `Fictional Stew`. Direct MySQL reconciliation remains pending. |
+| Physical Android and screenshots | Amit reported that the walkthrough worked. During the walkthrough the donor encountered an unavailable handover service because the workspace was missing `OTP_SECRET`. The local setting was provisioned and validated, and subsequent Home API reads showed both handovers complete. Final screenshots and retesting the refinements below remain pending. |
+
+Native Expo validation recommended `expo` `~58.1.3`, `expo-router` `~58.1.0`, `expo-secure-store` `~58.0.4`, `expo-status-bar` `~58.0.6`, `react-native` `0.88.2` and `react-native-screens` `~4.31.0`. Answer `n` at the fix prompt for this acceptance run. Any dependency update is a separate decision.
+
+## Post-walkthrough refinements
+
+- Donor and recipient registration and the local administrator CLI accept 8–128 characters. On Android, check that eight characters register successfully and seven show the minimum-length error. The CLI continues to create the administrator account privately.
+- On Android, submit a fictional organisation’s primary location as its owner. Sign in as the administrator, open the verification requests on Home, and approve the organisation. Confirm the request leaves the queue and the owner sees **Verified** after refreshing. Donor and recipient accounts are denied access to the queue API.
+- Browse and donation details group the serving count, meal type and pickup deadline. Browse shows the donor and coarse area. Donor details retain the serving balances and pickup actions. Synthetic details omit the food-safety placeholder.
+- Search for a public city or area such as `Bhopal`. The first result appears on the map, and other matches appear as selectable markers. Tap or drag to refine the pin, then select **Confirm location**. A recipient who enables approximate area sharing can appear in donor discovery. A donor listing uses its pickup pin in recipient Browse. Both screens show the results list below the map. Confirm nearby results, distant exclusion, and the frozen private pin on the assigned recipient's active pickup. Use fictional organisations and meals for the release evidence.
+
+The initial picker refinements passed 53 focused backend tests, 129 mobile tests and Android development bundle export. The managed environment could neither reach the local MySQL listener nor resolve the Photon host.
+
+After adding administrator review, 70 focused backend tests, 130 mobile tests, TypeScript, ESLint and the Android development bundle passed. An isolated SQL check verified queue filtering, pagination, coarse data and the admin role check. The native MySQL approval checks timed out in the managed environment during connection setup.
+
+Native API verification on 2026-12-13 returned `401` for a signed-out verification queue request and `403` for a signed-in donor's request. Amit confirmed that the approved donor request left the administrator's queue on Android and that the donor saw **Verified** after signing back in and refreshing Home.
+
+The initial real-discovery update used the existing `0010` schema and package lockfile. All 418 non-MySQL backend tests and 131 mobile tests passed. Ruff, `pip check`, TypeScript, ESLint and Android development bundle export passed. The revised backend suite collected 709 tests. The new native MySQL test for both discovery feeds and the frozen pickup snapshot could not start because the local listener was unreachable from the managed environment. Amit confirmed that real discovery worked on the phone. No separate test log was supplied with that confirmation.
+
+The simplified picker and discovery screens use the same schema and dependency lockfile. The 418 non-MySQL backend tests and 132 mobile tests passed. The revised MySQL cases cover retaining verified status, rejecting a stale review version, refreshing nearby discovery and keeping active pickup directions. Native MySQL could not start those cases because the workspace connection to `127.0.0.1:3306` timed out. The updated Android walkthrough remains pending.
+
+## Windows and Android setup
+
+Use native Windows PowerShell 5.1, Node 24, Python 3.14, native MySQL on `127.0.0.1:3306`, and Android SDK platform-tools. The accepted phone uses Android 13 and Expo Go `58.0.5` with SDK 58. From the repository root, install the pinned dependencies in their own directories.
+
+```powershell
+Push-Location backend
+try {
+    if (-not (Test-Path '.\.venv\Scripts\python.exe')) { py -3.14 -m venv .venv }
+    .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+    if ($LASTEXITCODE -ne 0) { throw 'Backend dependency installation failed.' }
+} finally { Pop-Location }
+
+Push-Location mobile
+try {
+    npm ci
+    if ($LASTEXITCODE -ne 0) { throw 'Locked mobile dependency installation failed.' }
+} finally { Pop-Location }
+```
+
+Use `.env.example` to configure an ignored root `.env`. Use the dedicated runtime and test accounts and generate the separate JWT and OTP secrets into `.env`. Upgrade existing `0010` schemas before starting the updated backend. [MySQL account setup](../README.md#provision-dedicated-local-accounts) · [JWT setup](../README.md#configure-local-authentication) · [OTP setup](SHOWCASE_CHECKPOINT_3.md#provision-the-otp-secret)
+
+For a fresh pair of empty schemas, use the dedicated Alembic accounts and build the schema in revision order. The app target uses the migration account supplied in the PowerShell process. The test target uses the `TEST_DB_*` settings in `.env`. In the table below, apply the listed `ALTER` grant to the newly available table in each schema, for that schema’s migration or test account, before continuing. The runtime account retains its data-only grants. For existing data and earlier revisions, follow the corresponding guarded migration records. [Alembic target guards](../backend/alembic/env.py) · [Checkpoint 4 migration record](SHOWCASE_CHECKPOINT_4.md#stage-1---disposable-mysql-and-revision-0010)
+
+| Upgrade empty schemas through | Grant `ALTER` on the named table before the next upgrade |
+| --- | --- |
+| `0002` | `organisations` and `locations` |
+| `0005` | `donations` |
+| `0008` | `reservations` |
+| `0011` | Confirm the revision and clean schema with `current --check-heads` and `check`. |
+
+From `backend/`, a test upgrade command is `.\.venv\Scripts\python.exe -m alembic -x target=test upgrade 0002`. For development, use the PowerShell 5.1 block below with the account and revision appropriate to the current empty-schema bootstrap step.
+
+```powershell
+$previousDbUser = $env:DB_USER
+$previousDbPassword = $env:DB_PASSWORD
+try {
+    $migrationPassword = Read-Host 'FoodBridge migration account password' -AsSecureString
+    $env:DB_USER = 'foodbridge_migrate'
+    $env:DB_PASSWORD = [System.Net.NetworkCredential]::new('', $migrationPassword).Password
+    .\.venv\Scripts\python.exe -m alembic upgrade 0002
+    if ($LASTEXITCODE) { throw 'The development bootstrap step failed.' }
+} finally {
+    $env:DB_USER = $previousDbUser
+    $env:DB_PASSWORD = $previousDbPassword
+}
+```
+
+### Upgrade existing schemas to 0011
+
+Close backend writers during the upgrade. Use the existing table-scoped `ALTER` grants on `donations` and `reservations`. Rehearse against the disposable schema first. From `backend/` run `.\.venv\Scripts\python.exe -m alembic -x target=test upgrade 0011`, then `current --check-heads` and `check` for that target. Review native migration and reservation tests before upgrading development. For development, use the protected backup, SHA-256 verification and existing dedicated migration account procedure, capture pre-upgrade row counts, and change the guarded command above to `upgrade 0011`. Compare the original column data and counts, including reservations and pickup snapshots, and run `current --check-heads` and `check` before restarting writers. A partial DDL upgrade requires inspection before retrying. [Protected backup procedure](SHOWCASE_CHECKPOINT_4.md)
+
+Start Uvicorn under the runtime account after the schemas have been prepared.
+
+```powershell
+Set-Location 'C:\Users\amitg\Projects\FoodBridge\backend'
+$env:FOODBRIDGE_DEMO_MODE = 'true'
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
+```
+
+Confirm `GET /api/v1/health` and `GET /api/v1/ready` both return `200` at `http://127.0.0.1:8000`. In another PowerShell window, attach the phone, authorise USB debugging and start the USB launcher.
+
+```powershell
+npm --prefix 'C:\Users\amitg\Projects\FoodBridge\mobile' run android:usb
+```
+
+Keep the launcher open while testing. It opens `exp://127.0.0.1:8081` in Expo Go and restores the USB forwards after reconnecting. Use fresh fictional organisations for zero starting totals. Keep the phone's API access on USB and use the local backend for all demo writes.
+
+## Android 13 walkthrough
+
+1. Register one donor owner and two recipient owners using fictional details. Sign in to each and confirm Home opens without a prior session's data. From Home, open Manage organisation, create the fictional organisation and use **Confirm location** to set a primary pin near the same public place for all three. Opt in to approximate area sharing on both recipients. Use a search result on one account and tap or drag the pin on another.
+2. As administrator, approve all three organisations from **Verification requests**. On each owner account, refresh Home and verify the role tabs, status and zero confirmed pickups. Relaunch one signed-in account to verify SecureStore restoration. [Synthetic administrator setup](../README.md#provision-a-synthetic-administrator)
+3. As the donor, compare nearby map markers and list results at a 5 km radius. Verify that a distant recipient is excluded. Post one fictional donation with rice, dal and mixed vegetables, one owned pickup place and a future deadline. Opening the donor donation should show **No upcoming pickup**. Check that the Browse card shows the donor name above the three food items.
+4. Recipient A selects **Reserve**. Recipient B should no longer find the donation in Browse or be able to reserve it from an already-open detail. As A, tap **Directions** and check Google Maps opens the pinned pickup place. Back in FoodBridge, verify the pickup card displays the location label without placeholder text or coordinates. Cancel as A, confirm the donation reappears, and reserve it as B. Verify sender and recipient active counts and the immutable pickup place after a saved-place edit.
+5. As the donor, open the awaiting-pickup donation, or pull down to refresh if it is already open. Generate one code from the inline handover panel. Confirm from recipient B's pickup. Refresh all three Home screens and compare the counts below. Confirm the listing moves to donor History and precise pickup details disappear from both sides' history.
+6. Exercise Android Back and TalkBack from both role roots. Check Home → secondary tab → another tab → Back in visit order, dedicated workflows returning to their origin, and normal system exit from Home. Check the selected tab announcement, keyboard and modal dismissal, and readability at a larger font setting. Sign out and confirm Back cannot restore a protected screen.
+7. Check that the list remains usable during a tile-provider interruption while the local API remains reachable. Separately interrupt the local API after Home has loaded and check the last confirmed totals and timestamp are read-only. Confirm precise pickup fields and the donor's visible code are hidden during uncertain access. Restore connectivity, refresh Home, and check the accepted OTP redisplay policy through a fresh status read. [OTP retention acceptance](SHOWCASE_CHECKPOINT_3.md#final-otp-retention-android-acceptance)
+8. As a verified owner, confirm a different primary pin. Check that Home still shows **Verified**, the administrator queue stays clear, and nearby discovery uses the new pin. Use an active synthetic reservation to verify that its existing pickup destination stays intact.
+
+| Committed state | Donor confirmed pickups | Recipient A | Recipient B | Active pickups for donor / A / B |
+| --- | ---: | ---: | ---: | ---: |
+| A reserves | 0 | 0 | 0 | 1 / 1 / 0 |
+| A cancels and B reserves | 0 | 0 | 0 | 1 / 0 / 1 |
+| B confirms | 1 | 0 | 1 | 0 / 0 / 0 |
+| Exact replay of B's confirmation (automated MySQL test) | 1 | 0 | 1 | 0 / 0 / 0 |
+
+Read `/api/v1/users/me/home` with each synthetic account and compare Home with the committed rows for the demo listing. Use a local read under the application account. In the query, substitute the synthetic listing ID from the donor’s listing detail. Only count rows for this listing when all three demo accounts are fresh. Record the totals in the matrix evidence without keeping session or handover secrets.
+
+```sql
+SELECT r.recipient_org_id, COUNT(DISTINCT r.id) AS confirmed_pickups
+FROM reservations AS r
+JOIN donations AS d ON d.id = r.donation_id
+WHERE d.id = '<synthetic listing UUID>' AND d.listing_kind = 'SYNTHETIC'
+  AND r.status = 'COMPLETED'
+GROUP BY r.recipient_org_id;
+```
+
+The final state should have one group for the confirmed pickup and a count of one. The donor count increases by one. The other recipient's count remains zero.
+
+## Portfolio screenshots
+
+Capture the final app on Android 13 with a consistent display size. Use Android’s screenshot gesture and review the images before adding them under `docs/screenshots/`. Capture donor discovery Map and List, recipient Browse, pickup confirmation after the code screen closes, and reconciled Home totals for the donor and both recipients. Crop system notifications and device details. Review that the images contain fictional content and omit credentials, OTP digits, exact pickup addresses, coordinates, directions and tokens. Give every image concise alternative text in the README. See the [system and handover diagrams](ARCHITECTURE.md).
+
+## Consolidated verification
+
+Use the dedicated disposable schema exclusively for the test run. From `backend/`, run the block in native Windows PowerShell 5.1.
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+& $python -m alembic -x target=test current --check-heads
+if ($LASTEXITCODE) { throw 'Expected the disposable schema at revision 0011.' }
+& $python -m pytest -x --tb=short
+if ($LASTEXITCODE) { throw 'Backend regression failed.' }
+& $python -m alembic -x target=test current --check-heads
+if ($LASTEXITCODE) { throw 'Disposable migration head check failed.' }
+& $python -m alembic -x target=test check
+if ($LASTEXITCODE) { throw 'Disposable schema comparison failed.' }
+& $python -m ruff check .
+if ($LASTEXITCODE) { throw 'Backend lint failed.' }
+& $python -m ruff format --check .
+if ($LASTEXITCODE) { throw 'Backend format check failed.' }
+& $python -m pip check
+if ($LASTEXITCODE) { throw 'Backend dependency check failed.' }
+```
+
+Confirm the development schema is at `0011` with `alembic current --check-heads` and `alembic check` using the dedicated migration account. From `mobile/`, run the mobile acceptance block.
+
+```powershell
+npm test
+if ($LASTEXITCODE) { throw 'Mobile regression failed.' }
+npm run typecheck
+if ($LASTEXITCODE) { throw 'Mobile type check failed.' }
+npm run lint
+if ($LASTEXITCODE) { throw 'Mobile lint failed.' }
+npx expo install --check
+```
+
+Record any compatibility recommendations with the installed versions. Dependency upgrades, installable Android builds, signing, publication and Git release actions have separate decisions.
+
+## Requirements acceptance
+
+| Matrix rows | Evidence to record |
+| --- | --- |
+| 1, 30 | Emerald showcase, welcome and auth, both role tab sets, Android Back, TalkBack, large text and loading, empty, error and offline states. |
+| 2–7, 20–21, 26 | Session and role protection, current organisation onboarding and review, owned places and retained declared-donation and request contracts. |
+| 8-11, 13-14, 17 | Real primary pins and pickup pins, radius filtering in both directions, distant exclusion, map/list parity, fallbacks and immutable authorised destination. Checkpoint 4 evidence covers the legacy city filter. |
+| 15-20, 32 | Exclusive whole-donation booking, competing recipients, cancellation and rebooking, expiry, pickup privacy, OTP retry and retention, terminal history and outage recovery. |
+| 28 | Donor and winning recipient Home counts increase once. The other recipient stays at zero. Exact replay preserves the counts. |
+| 34, 36 | Native regression, schema comparison, reproducible setup, diagrams, reviewed screenshots and device walkthrough. |
+| 12, 22–25, 27, 29, 31, 33, 35, 37–38 | Deferred, optional and excluded work follows the approved matrix and Checkpoint 4 decisions. |
+
+The row 34 reference to `0008` is historical. The accepted Checkpoint 4 schema is `0010`. Device location under row 12 remained deferred in the accepted Checkpoint 4 implementation. [Approved matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix) · [Accepted Checkpoint 4 decisions](DECISIONS.md#checkpoint-4-map-and-geography-implementation-2026-12-11)

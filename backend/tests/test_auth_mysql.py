@@ -58,7 +58,7 @@ def registered_emails(auth_database):
 @pytest.fixture
 def accounts(client, registered_emails):
 
-    def register(role="DONOR", *, email=None):
+    def register(role="DONOR", *, email=None, password=PASSWORD):
         normalized = email or f"synthetic.{uuid4().hex}+demo@example.invalid"
         registered_emails.append(normalized)
         response = client.post(
@@ -66,7 +66,7 @@ def accounts(client, registered_emails):
             json={
                 "email": f" {normalized.upper()} ",
                 "display_name": " Demo Person ",
-                "password": PASSWORD,
+                "password": password,
                 "role": role,
             },
         )
@@ -149,9 +149,10 @@ def test_registration_validation_normalization_and_hash_storage(
     client, accounts, auth_database
 ):
     donor = accounts()
-    recipient = accounts("RECIPIENT")
+    recipient = accounts("RECIPIENT", password="Demo123 ")
+    assert login(client, recipient, password="Demo123 ").status_code == 200
     for field, value in (
-        ("password", "short"),
+        ("password", "seven77"),
         ("email", "bad"),
         ("role", "COLLECTOR"),
         ("role", "ADMIN"),

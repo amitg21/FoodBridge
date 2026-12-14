@@ -34,8 +34,17 @@ class DeclarationPatch(SupplyDemandContract):
         return self
 
 
+class FoodItem(SupplyDemandContract):
+    name: FoodName
+    category: FoodCategory | None = None
+
+
+FoodItems = Annotated[list[FoodItem], Field(min_length=1, max_length=10)]
+
+
 class DonationPatch(SupplyDemandContract):
     location_id: UUID | None = None
+    items: FoodItems | None = None
     food_name: FoodName | None = None
     category: FoodCategory | None = None
     total_servings: Servings | None = None
@@ -87,9 +96,7 @@ class DonationFilters(SupplyDemandContract):
 
 class SyntheticDonationCreate(SupplyDemandContract):
     location_id: UUID
-    food_name: FoodName
-    category: FoodCategory
-    total_servings: Servings
+    items: FoodItems
     collection_deadline: Timestamp
 
 
@@ -97,15 +104,12 @@ class DiscoveryFilters(GeographicPageFilters):
     limit: QueryInteger = Field(default=20, ge=1, le=100)
     offset: QueryInteger = Field(default=0, ge=0, le=10_000)
     category: FoodCategory | None = None
-    min_available_servings: QueryInteger = Field(default=1, ge=1, le=2**31 - 1)
 
 
 class DiscoveryListing(SupplyDemandContract):
     id: UUID
-    food_name: str
-    category: FoodCategory
+    items: FoodItems
     donor_display_name: str
-    available_servings: int
     collection_deadline: AwareDatetime
     geography: DiscoveryGeography
     has_active_reservation: bool = Field(
@@ -135,35 +139,47 @@ class DeclarationDetail(DeclarationSummary):
     handling_declaration: str | None
 
 
-class DonationSummary(SupplyDemandContract):
+class DonationRecord(SupplyDemandContract):
     id: UUID
     donor_org_id: UUID
     location_id: UUID
+    lifecycle: Lifecycle
+    collection_deadline: AwareDatetime
+    deadline_elapsed: bool
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
+class DonationSummary(DonationRecord):
     food_name: str
     category: FoodCategory
-    lifecycle: Lifecycle
     total_servings: int
     reserved_servings: int
     completed_servings: int
     available_servings: int
     preparation_at: AwareDatetime | None
-    collection_deadline: AwareDatetime
-    deadline_elapsed: bool
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
-    listing_kind: Literal["DECLARED", "SYNTHETIC"]
+    listing_kind: Literal["DECLARED"]
     safety: DeclarationSummary | None
 
 
 class DonationDetail(DonationSummary):
     safety: DeclarationDetail | None
+
+
+class ShowcaseDonation(DonationRecord):
+    listing_kind: Literal["SYNTHETIC"] = "SYNTHETIC"
+    items: FoodItems
+    status: Literal[
+        "AVAILABLE", "RESERVED", "COMPLETED", "CANCELLED", "EXPIRED", "ARCHIVED"
+    ]
+    legacy_listing: bool
     has_reservation_history: bool = Field(
         default=False, exclude_if=lambda value: not value
     )
 
 
 class DonationPage(SupplyDemandContract):
-    items: list[DonationSummary]
+    items: list[DonationSummary | ShowcaseDonation]
     limit: int
     offset: int
     total: int

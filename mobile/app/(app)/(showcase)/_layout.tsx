@@ -8,7 +8,8 @@ export default function ShowcaseLayout() {
   const { state } = useSession();
   const account = state.status === 'signed-in' ? state.account : undefined;
   const visible: readonly string[] = roleTabs(account?.role);
-  const screens = [...visible, ...['donations/index', 'donations/history', 'browse/index', 'pickups/index'].filter((name) => !visible.includes(name))];
+  const screens = [...visible, ...['donations/index', 'donations/history', 'browse/index', 'pickups/index', 'profile']
+    .filter((name) => !visible.includes(name))];
 
   return <Tabs key={account && account.id + '/' + account.role} backBehavior="history" UNSTABLE_router={roleTabRouter(visible)}
     tabBar={(props) => <RoleBottomBar {...props} visibleTabs={visible} />} screenOptions={{ headerShown: false }}>

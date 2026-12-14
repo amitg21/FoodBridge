@@ -1,7 +1,7 @@
 import { buildDonationPatch, buildFoodRequestPatch, comparePatchFields } from './supply-demand-form-policy.ts';
 import type { DonationEditDraft, FoodRequestDraft } from './supply-demand-form-policy.ts';
 import type { MutationIntent } from './mutation-controller.ts';
-import type { DonationDetail, DonationPatch, FoodRequestDetail, FoodRequestPatch } from './supply-demand-contracts.ts';
+import type { DeclaredDonationDetail, DonationDetail, FoodRequestDetail } from './supply-demand-contracts.ts';
 import { uuid } from './supply-demand-contracts.ts';
 import { compareTimestamps, deviceLocalOffsets, timestampFromFields } from './supply-demand-time.ts';
 
@@ -92,11 +92,11 @@ export function recoveryTarget(intent: Pick<MutationIntent<unknown>, 'route' | '
 export function reviewPatch(intent: Pick<MutationIntent<unknown>, 'kind' | 'body'>, latest: WorkflowRecord) {
   if (intent.kind !== 'patch') return [];
   // Only an in-memory, validated client intent reaches this function.
-  const patch: DonationPatch | FoodRequestPatch = JSON.parse(intent.body);
+  const patch: object = JSON.parse(intent.body);
   return comparePatchFields(patch, latest);
 }
 
-export function rebaseDonationEdit(base: DonationDetail, latest: DonationDetail, draft: DonationEditDraft, now = new Date()) {
+export function rebaseDonationEdit(base: DeclaredDonationDetail, latest: DeclaredDonationDetail, draft: DonationEditDraft, now = new Date()) {
   const intent = buildDonationPatch(base, draft, now);
   if (!intent || base === latest) return intent;
   const { total_servings, ...fields } = intent;

@@ -191,10 +191,14 @@ def post(world, key="new", *, actor="owner", body=None):
 
 def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
     body = payload(world.loc)
+    items = [
+        {"name": "Fictional stew", "category": "COOKED_VEG"},
+        {"name": "Rice", "category": "COOKED_VEG"},
+    ]
     synthetic = {
-        field: value
-        for field, value in body.items()
-        if field not in {"preparation_at", "safety"}
+        "location_id": world.loc,
+        "items": items,
+        "collection_deadline": body["collection_deadline"],
     }
     path = f"{PATH}/synthetic"
     feed = f"{PATH}/discovery"
@@ -227,11 +231,12 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
         world.client.get(legacy, headers=headers).json()["listing_kind"] == "DECLARED"
     )
     own = world.client.get(target, headers=headers).json()
-    assert (own["listing_kind"], own["preparation_at"], own["safety"]) == (
+    assert (own["listing_kind"], own["items"], own["status"]) == (
         "SYNTHETIC",
-        None,
-        None,
+        items,
+        "AVAILABLE",
     )
+    assert {"total_servings", "safety", "preparation_at"}.isdisjoint(own)
     assert_error(
         world.client.patch(target, headers=headers, json={"preparation_at": None}),
         422,
@@ -242,12 +247,10 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
         422,
         "INVALID_INPUT",
     )
-    assert (
-        world.client.patch(
-            target, headers=headers, json={"food_name": "Fictional soup"}
-        ).status_code
-        == 200
-    )
+    items[0]["name"] = "Fictional soup"
+    updated = world.client.patch(target, headers=headers, json={"items": items})
+    assert updated.status_code == 200
+    assert updated.json()["items"] == items
     assert_error(world.client.get(feed, headers=headers), 422, "INVALID_INPUT")
     assert_error(
         world.client.get(f"{feed}?{context}", headers=headers), 403, "FORBIDDEN"
@@ -293,10 +296,8 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
         assert listing["total"] == 1
         assert listing["items"][0] == {
             "id": donation_id,
-            "food_name": "Fictional soup",
-            "category": "COOKED_VEG",
+            "items": items,
             "donor_display_name": "Synthetic donor 1",
-            "available_servings": 10,
             "collection_deadline": "2035-01-01T14:00:00.123456Z",
             "geography": {
                 "city_id": "lake-city",
@@ -331,17 +332,25 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
         )
         with world.db.sessions.begin() as session:
             row = session.get(Donation, donation_id)
-            assert row.safety_record is None
-            row.reserved_servings = row.total_servings
+            assert row.safety_record is None and row.total_servings is None
+        mixed = items + [
+            {"name": "Fictional chicken", "category": "COOKED_NON_VEG"},
+            {"name": "Bread"},
+        ]
         assert (
-            world.client.get(f"{feed}?{context}", headers=recipient_headers).json()[
-                "total"
-            ]
+            world.client.patch(
+                target, headers=headers, json={"items": mixed}
+            ).status_code
+            == 200
+        )
+        assert (
+            world.client.get(
+                f"{feed}?{context}&category=COOKED_VEG", headers=recipient_headers
+            ).json()["total"]
             == 0
         )
         with world.db.sessions.begin() as session:
             row = session.get(Donation, donation_id)
-            row.reserved_servings = 0
             row.lifecycle = "CLOSED"
         assert_error(
             world.client.get(

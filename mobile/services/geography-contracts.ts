@@ -14,7 +14,12 @@ export type Geography = {
 };
 export type FixtureAssignment = { city_id: string; area_id: string; site_id: string };
 export type GeoPoint = { latitude: number; longitude: number };
-export type FixtureSelection = { fixture: FixtureAssignment; address_private: string; point: GeoPoint };
+export type PinAssignment = GeoPoint & { city_id: string; area_id: string; source: 'demo' | 'real' };
+export type RealPinAssignment = GeoPoint & { source: 'real' };
+export type LocationAssignment = FixtureAssignment | PinAssignment | RealPinAssignment;
+export type FixtureSelection = { fixture: LocationAssignment; address_private: string; point: GeoPoint };
+export const pinGuidance = 'Simulated pickup at the selected pin.';
+export const realGeographyId = 'real';
 
 export function geoId(value: unknown) {
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(value)) return invalidContract();
@@ -31,6 +36,21 @@ export function geoPoint(value: unknown): GeoPoint {
 export function fixtureAssignment(value: unknown): FixtureAssignment {
   const row = object(value);
   return { city_id: geoId(row.city_id), area_id: geoId(row.area_id), site_id: geoId(row.site_id) };
+}
+
+export function locationAssignment(value: unknown): LocationAssignment {
+  const row = object(value);
+  if (row.source === undefined) return fixtureAssignment(row);
+  if (row.source === 'real' && row.city_id === undefined && row.area_id === undefined) {
+    return { source: 'real', ...geoPoint(row) };
+  }
+  return { city_id: geoId(row.city_id), area_id: geoId(row.area_id),
+    source: code(row.source, ['demo', 'real'] as const), ...geoPoint(row) };
+}
+
+export function pinPoint(value: GeoPoint): GeoPoint {
+  const point = geoPoint(value);
+  return { latitude: Number(point.latitude.toFixed(6)), longitude: Number(point.longitude.toFixed(6)) };
 }
 
 export function geographyParams(value: Geography) {
@@ -73,7 +93,8 @@ export function review(value: unknown) {
   return {
     review_state: code(row.review_state, reviews),
     verification_version: integer(row.verification_version, 0, 0xffffffff),
-    primary: area ? { city_id: geoId(area.city_id), area_id: geoId(area.area_id), area_label: contractText(area.area_label, 120) } : null,
+    primary: area ? { city_id: geoId(area.city_id), area_id: geoId(area.area_id), area_label: contractText(area.area_label, 120),
+      ...(area.marker === undefined ? {} : { marker: geoPoint(area.marker) }) } : null,
   };
 }
 
@@ -101,6 +122,15 @@ export function fixtureChoices(value: unknown) {
   return array(value).map((item) => {
     const row = object(item);
     return { id: geoId(row.id), label: contractText(row.label, 120), address_private: contractText(row.address_private, 255), point: geoPoint(row.point) };
+  });
+}
+
+export function placeResults(value: unknown) {
+  const entries = array(value);
+  if (entries.length > 6) return invalidContract();
+  return entries.map((item) => {
+    const row = object(item);
+    return { label: contractText(row.label, 240), point: geoPoint(row.point) };
   });
 }
 

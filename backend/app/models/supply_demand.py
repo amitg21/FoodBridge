@@ -38,6 +38,14 @@ OPEN_DEFAULT = text("'OPEN'")
 ZERO_DEFAULT = text("0")
 OPEN_SLOT = "CASE WHEN lifecycle = 'OPEN' THEN 1 ELSE NULL END"
 
+DONATION_CONTENT_CHECK = (
+    "(food_items IS NULL AND food_name IS NOT NULL AND category IS NOT NULL "
+    "AND total_servings IS NOT NULL) OR (food_items IS NOT NULL "
+    "AND listing_kind = 'SYNTHETIC' AND food_name IS NULL AND category IS NULL "
+    "AND total_servings IS NULL AND reserved_servings = 0 AND completed_servings = 0 "
+    "AND JSON_TYPE(food_items) = 'ARRAY' AND JSON_LENGTH(food_items) BETWEEN 1 AND 10)"
+)
+
 
 def code_check(table: str, column: str, codes: tuple[str, ...]) -> CheckConstraint:
     literals = ", ".join(f"'{code}'" for code in codes)
@@ -92,6 +100,7 @@ class Donation(UpdatedRecord, Base):
         CheckConstraint(
             "CHAR_LENGTH(TRIM(food_name)) > 0", name="ck_donations_food_name"
         ),
+        CheckConstraint(DONATION_CONTENT_CHECK, name="ck_donations_content_mode"),
         TABLE_OPTIONS,
     )
 
@@ -105,15 +114,18 @@ class Donation(UpdatedRecord, Base):
         CHAR(36),
         ForeignKey("locations.id", name="fk_donations_location", ondelete="RESTRICT"),
     )
-    food_name: Mapped[str] = mapped_column(String(160))
+    food_name: Mapped[str | None] = mapped_column(String(160))
+    food_items: Mapped[list[dict[str, str | None]] | None] = mapped_column(
+        JSON(none_as_null=True)
+    )
     listing_kind: Mapped[str] = mapped_column(
         String(9, collation=EXACT_COLLATION), server_default=text("'DECLARED'")
     )
     pickup_snapshot: Mapped[dict[str, str] | None] = mapped_column(
         JSON(none_as_null=True), deferred=True
     )
-    category: Mapped[str] = mapped_column(String(24, collation=EXACT_COLLATION))
-    total_servings: Mapped[int] = mapped_column(INTEGER())
+    category: Mapped[str | None] = mapped_column(String(24, collation=EXACT_COLLATION))
+    total_servings: Mapped[int | None] = mapped_column(INTEGER())
     reserved_servings: Mapped[int] = mapped_column(
         INTEGER(), server_default=ZERO_DEFAULT
     )

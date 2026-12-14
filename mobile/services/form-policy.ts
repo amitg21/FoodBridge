@@ -24,11 +24,12 @@ export function authMessage(error: unknown): string {
 export function credentialsFields(email: string, password: string, registration: boolean) {
   const cleaned = email.trim();
   const count = Array.from(password).length;
+  const minimum = registration ? 8 : 1;
   return {
     email: cleaned.length > 254 || !/^[\x21-\x7e]+@[^@\s]+\.[^@\s]+$/.test(cleaned) || cleaned.split('@').length !== 2
       ? 'Enter a valid email address.' : undefined,
-    password: count < (registration ? 15 : 1) || count > 128 || /[\p{Cc}\p{Cs}]/u.test(password)
-      ? registration ? 'Use 15–128 characters without control characters.' : 'Enter a valid password.' : undefined,
+    password: count < minimum || count > 128 || /[\p{Cc}\p{Cs}]/u.test(password)
+      ? registration ? `Use ${minimum}-128 characters without control characters.` : 'Enter a valid password.' : undefined,
   };
 }
 

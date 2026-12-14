@@ -28,7 +28,9 @@ export function canChangeResource(
   const owned = (donation ? resource.donor_org_id : resource.recipient_org_id) === organisationId;
   const elapsed = donation ? resource.deadline_elapsed : resource.availability_elapsed;
   const deadline = donation ? resource.collection_deadline : resource.availability_end;
+  const changeable = 'items' in resource ? !resource.legacy_listing && resource.status === 'AVAILABLE' :
+    resource.reserved_servings === 0 && resource.completed_servings === 0;
   return fresh && allowed && owned && !elapsed && resource.lifecycle === 'OPEN' &&
-    resource.reserved_servings === 0 && resource.completed_servings === 0 &&
+    changeable &&
     Number.isFinite(now.getTime()) && compareTimestamps(deadline, now.toISOString()) > 0;
 }

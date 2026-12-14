@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 
-import { Button, Card, Choice, Copy, Field, Heading, Message, Screen } from '../../components/form';
+import { Brand, Button, Card, Choice, Copy, Field, Heading, Message, Screen } from '../../components/form';
 import { authMessage, credentialsFields } from '../../services/form-policy';
 import type { OrganisationType } from '../../services/auth-api';
 import { useSession } from '../../services/session-provider';
@@ -44,8 +44,8 @@ export default function RegistrationScreen() {
   }
 
   return <Screen>
+    <Brand compact />
     <Heading>Create an account</Heading>
-    <Copy>Use fictional details for the FoodBridge demo.</Copy>
     <Card>
       <Choice label="Account role" value={role} options={roles} onChange={setRole} disabled={busy} />
       <Field label="Display name" value={name} onChangeText={setName} editable={!busy} maxLength={128}
@@ -56,6 +56,7 @@ export default function RegistrationScreen() {
       <Field label="Password" value={password} onChangeText={setPassword} editable={!busy} password
         autoCapitalize="none" autoCorrect={false} returnKeyType="go"
         onSubmitEditing={() => void submit()} error={submitted ? fields.password : undefined} />
+      {!(submitted && fields.password) && <Copy>Use at least 8 characters.</Copy>}
       {error ? <Message tone="error">{error}</Message> : null}
       <Button label={busy ? 'Creating account…' : 'Create account'} busy={busy} onPress={() => void submit()} />
       <Button label="Back to sign in" secondary disabled={busy} onPress={() => router.dismissTo('/login')} />

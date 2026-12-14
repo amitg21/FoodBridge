@@ -35,11 +35,12 @@ def test_shared_email_normalizer_and_display_name() -> None:
     registration = Registration(
         email="  Demo.User+Tag@EXAMPLE.INVALID ",
         display_name="  Example Donor ",
-        password=SecretStr("synthetic password fixture"),
+        password=SecretStr("Demo123 "),
         role="DONOR",
     )
     assert registration.email == "demo.user+tag@example.invalid"
     assert registration.display_name == "Example Donor"
+    assert registration.password.get_secret_value() == "Demo123 "
     assert (
         Credentials(email=registration.email, password=registration.password).email
         == registration.email
@@ -53,7 +54,7 @@ def test_shared_email_normalizer_and_display_name() -> None:
         ("email", "demo..user@example.invalid"),
         ("email", "é@example.invalid"),
         ("email", "demo@-invalid.test"),
-        ("password", "short"),
+        ("password", "seven77"),
         ("password", "a" * 129),
         ("password", "contains a control\ncharacter"),
         ("display_name", "    "),

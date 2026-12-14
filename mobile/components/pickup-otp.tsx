@@ -176,7 +176,7 @@ export function PickupOtp({ view, id, donor, reconcile }: {
 
   const pending = !!status && reservations.otpRecovery(scope, id)?.issuanceId === status.issuance_id;
   return <Card>
-    <Heading>{donor ? 'Handover code' : 'Confirm simulated pickup'}</Heading>
+    <Heading>{donor ? 'Handover code' : 'Confirm pickup'}</Heading>
     {loading && <Busy label="Checking handover status" />}
     {notice ? <Message>{notice}</Message> : null}
     {attemptLimit && status?.attempt_limit_until && <Message>

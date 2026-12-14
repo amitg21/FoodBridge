@@ -11,7 +11,7 @@ import { isOrganisationRole } from '../services/auth-api.ts';
 import { authMessage, organisationMode, verificationLabels } from '../services/form-policy.ts';
 
 const require = createRequire(import.meta.url);
-const source = readFileSync(new URL('../app/(app)/home.tsx', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../app/(app)/manage-organisation.tsx', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 });
@@ -22,7 +22,7 @@ function elements(children) {
   );
 }
 
-function organisationScreen(role, membershipRole = 'OWNER', manage = true) {
+function organisationScreen(role, membershipRole = 'OWNER') {
   const account = { id: 'test-account', role, display_name: 'Synthetic Test Account' };
   const requests = [];
   const api = {
@@ -38,9 +38,7 @@ function organisationScreen(role, membershipRole = 'OWNER', manage = true) {
   let focusEffect;
   const modules = {
     'expo-router': {
-      Redirect: 'Redirect',
       useFocusEffect: (effect) => { focusEffect = effect; },
-      useLocalSearchParams: () => ({ manage: manage ? '1' : undefined }),
       useRouter: () => ({ push() {} }),
     },
     react: {
@@ -167,11 +165,13 @@ test('a failed verification lookup replaces the badge with a connection error an
   assert.ok(findBadge(screen.render()));
 });
 
-test('automatic verified entry keeps the donor and recipient launch routes', async () => {
-  for (const [role, href] of [['DONOR', '/donations'], ['RECIPIENT', '/browse']]) {
-    const screen = organisationScreen(role, 'OWNER', false);
+test('verified owners remain on Manage organisation and only donors manage pickup places', async () => {
+  for (const role of ['DONOR', 'RECIPIENT']) {
+    const screen = organisationScreen(role);
     screen.focus();
     await screen.resolve('VERIFIED');
-    assert.equal(screen.render().find(({ type }) => type === 'Redirect').props.href, href);
+    const nodes = screen.render();
+    assert.ok(findBadge(nodes));
+    assert.equal(Boolean(findButton(nodes, 'Manage pickup locations')), role === 'DONOR');
   }
 });

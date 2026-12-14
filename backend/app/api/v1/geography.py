@@ -3,20 +3,22 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
 
+from app.api.v1 import local_demo
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
-from app.api.v1.donations import local_demo
 from app.core.auth_security import AuthError
 from app.schemas.geography import (
     FixtureChoice,
     GeographicPageFilters,
     GeographyCatalog,
     GeoId,
+    PlaceSearchResult,
     RecipientOrganisationCard,
     RecipientOrganisationPage,
 )
 from app.services.geography_discovery import RecipientDiscovery
 from app.services.geography_places import catalog, fixtures
 from app.services.organisations import active_actor, forbidden, not_found
+from app.services.place_search import search_places
 
 
 class GeographyRoute(AuthRoute):
@@ -43,6 +45,23 @@ def get_catalog(
         if active_actor(session, user.id).role not in {"DONOR", "RECIPIENT"}:
             raise forbidden()
         return catalog(session)
+
+
+@router.get("/geography/place-search")
+def place_search(
+    query: Annotated[str, Query(min_length=2, max_length=100)],
+    user: CurrentUser,
+    request: Request,
+) -> list[PlaceSearchResult]:
+    if not local_demo(request):
+        raise not_found()
+    if user.role not in {"DONOR", "RECIPIENT"}:
+        raise forbidden()
+    reject_duplicate_filters(request)
+    term = " ".join(query.split())
+    if len(term) < 2:
+        raise AuthError(422, "INVALID_INPUT", "Enter a city or area to search.")
+    return search_places(term)
 
 
 @router.get("/geography/catalog/{city_id}/areas/{area_id}/fixture-sites")

@@ -5,13 +5,13 @@ import type { JSTabsProps } from 'expo-router/js-tabs';
 type RoleTabState = TabNavigationState<Record<string, object | undefined>>;
 
 export function roleTabs(role: string | undefined) {
-  if (role === 'DONOR') return ['donations/index', 'donations/history', 'profile'] as const;
-  if (role === 'RECIPIENT') return ['browse/index', 'pickups/index', 'profile'] as const;
-  return ['profile'] as const;
+  if (role === 'DONOR') return ['home', 'donations/index', 'donations/history', 'profile'] as const;
+  if (role === 'RECIPIENT') return ['home', 'browse/index', 'pickups/index', 'profile'] as const;
+  return ['home'] as const;
 }
 
 export function roleTabRouter(visible: readonly string[]): NonNullable<JSTabsProps['UNSTABLE_router']> {
-  const home = visible.find((name) => name === 'donations/index' || name === 'browse/index');
+  const home = 'home';
 
   function cleanHistory(state: RoleTabState): RoleTabState {
     const active = state.routes[state.index];
@@ -32,7 +32,7 @@ export function roleTabRouter(visible: readonly string[]): NonNullable<JSTabsPro
       let result = router.getStateForAction(current, action, options);
       if (!isActionHandled(result) && action.type === 'GO_BACK' &&
           (action.target == null || action.target === current.key)) {
-        const fallback = home && current.routes[current.index]?.name !== home
+        const fallback = current.routes[current.index]?.name !== home
           ? router.actionCreators?.jumpTo?.(home) : undefined;
         if (fallback) result = router.getStateForAction(current, fallback, options);
       }

@@ -10,6 +10,7 @@ from app.api.v1.donations import router as donations_router
 from app.api.v1.food_requests import router as food_requests_router
 from app.api.v1.geography import router as geography_router
 from app.api.v1.health import router as health_router
+from app.api.v1.home import router as home_router
 from app.api.v1.organisations import router as organisations_router
 from app.api.v1.ready import router as ready_router
 from app.api.v1.reservations import router as reservations_router
@@ -67,6 +68,7 @@ app.add_exception_handler(AuthError, handle_auth_error)
 app.include_router(health_router, prefix="/api/v1")
 app.include_router(ready_router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
+app.include_router(home_router, prefix="/api/v1")
 app.include_router(organisations_router, prefix="/api/v1")
 app.include_router(geography_router, prefix="/api/v1")
 app.include_router(donations_router, prefix="/api/v1")

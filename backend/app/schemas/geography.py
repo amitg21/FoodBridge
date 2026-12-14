@@ -2,7 +2,14 @@ from decimal import Decimal
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_serializer,
+    model_validator,
+)
 
 GeoId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")]
 Latitude = Annotated[
@@ -14,6 +21,7 @@ Longitude = Annotated[
 ReviewState = Literal[
     "NOT_SUBMITTED", "LEGACY_UNMAPPED", "SUBMITTED", "APPROVED", "REJECTED"
 ]
+REAL_GEOGRAPHY_ID = "real"
 
 
 class FixtureAssignment(BaseModel):
@@ -22,6 +30,35 @@ class FixtureAssignment(BaseModel):
     city_id: GeoId
     area_id: GeoId
     site_id: GeoId
+
+
+class PinAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    city_id: GeoId
+    area_id: GeoId
+    source: Literal["demo", "real"]
+    latitude: Latitude
+    longitude: Longitude
+
+    @field_serializer("latitude", "longitude", when_used="json")
+    def serialize_coordinate(self, value: Decimal) -> float:
+        return float(value)
+
+
+class RealPinAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    source: Literal["real"]
+    latitude: Latitude
+    longitude: Longitude
+
+    @field_serializer("latitude", "longitude", when_used="json")
+    def serialize_coordinate(self, value: Decimal) -> float:
+        return float(value)
+
+
+LocationAssignment = FixtureAssignment | PinAssignment | RealPinAssignment
 
 
 class GeoPoint(BaseModel):
@@ -55,8 +92,13 @@ class FixtureChoice(BaseModel):
     point: GeoPoint
 
 
+class PlaceSearchResult(BaseModel):
+    label: str
+    point: GeoPoint
+
+
 class OwnedLocationGeography(BaseModel):
-    fixture: FixtureAssignment | None
+    fixture: LocationAssignment | None
     publish_coarse_area: bool
     is_primary: bool
 
@@ -65,6 +107,9 @@ class PrimaryGeography(BaseModel):
     city_id: GeoId
     area_id: GeoId
     area_label: str
+    marker: GeoPoint | None = Field(
+        default=None, exclude_if=lambda marker: marker is None
+    )
 
 
 class VerificationSubmissionView(BaseModel):
@@ -91,6 +136,12 @@ class GeographyFilters(BaseModel):
 
     @model_validator(mode="after")
     def validate_context(self) -> Self:
+        if self.city_id == REAL_GEOGRAPHY_ID and (
+            self.mode != "nearby" or self.origin != "auto"
+        ):
+            raise ValueError(
+                "Real discovery uses the approved primary location and Nearby"
+            )
         if (self.origin == "area") != (self.origin_area_id is not None):
             raise ValueError("Area origin requires an area in the selected city")
         if self.radius_km is not None and (
@@ -130,3 +181,6 @@ class RecipientOrganisationPage(BaseModel):
 class PickupDirections(BaseModel):
     guidance: str
     destination: GeoPoint | None = None
+    private_pin: GeoPoint | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )

@@ -55,17 +55,27 @@ type TrackedResource = {
   created_at: string;
   updated_at: string;
 };
-export type DonationSummary = DonationFields & TrackedResource & {
+export type DeclaredDonationSummary = DonationFields & TrackedResource & {
   donor_org_id: string;
   available_servings: number;
   deadline_elapsed: boolean;
-  listing_kind: 'DECLARED' | 'SYNTHETIC';
+  listing_kind: 'DECLARED';
   safety: DeclarationSummary | null;
 };
-export type DonationDetail = Omit<DonationSummary, 'safety'> & {
+export type DeclaredDonationDetail = Omit<DeclaredDonationSummary, 'safety'> & {
   safety: (DeclarationSummary & { handling_declaration: string | null }) | null;
+};
+export const showcaseStatuses = ['AVAILABLE', 'RESERVED', 'COMPLETED', 'CANCELLED', 'EXPIRED', 'ARCHIVED'] as const;
+export type ShowcaseDonation = SyntheticDonation & Pick<TrackedResource, 'id' | 'lifecycle' | 'created_at' | 'updated_at'> & {
+  donor_org_id: string;
+  deadline_elapsed: boolean;
+  listing_kind: 'SYNTHETIC';
+  legacy_listing: boolean;
+  status: typeof showcaseStatuses[number];
   has_reservation_history?: boolean;
 };
+export type DonationSummary = DeclaredDonationSummary | ShowcaseDonation;
+export type DonationDetail = DeclaredDonationDetail | ShowcaseDonation;
 export type FoodRequestCreate = {
   location_id: string;
   requested_servings: number;
@@ -151,15 +161,25 @@ export function windowOrder(start: string, end: string) {
   if (compareTimestamps(start, end) >= 0) invalidContract();
 }
 
-export const syntheticDonationFields = {
+export const maxFoodItems = 10;
+export type FoodItem = { name: string; category: Category | null };
+
+export function foodItems(value: unknown): FoodItem[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > maxFoodItems) return invalidContract();
+  return Array.from(value, (entry: unknown) => {
+    const item = object(entry);
+    if (Object.keys(item).some((key) => key !== 'name' && key !== 'category')) return invalidContract();
+    return { name: contractText(item.name, 160), category: item.category == null ? null : code(item.category, categories) };
+  });
+}
+
+export const syntheticDonationFields = { location_id: uuid, items: foodItems, collection_deadline: utc };
+export const donationFields = {
   location_id: uuid,
   food_name: (value: unknown) => contractText(value, 160),
   category: (value: unknown) => code(value, categories),
   total_servings: (value: unknown) => integer(value, 1),
   collection_deadline: utc,
-};
-export const donationFields = {
-  ...syntheticDonationFields,
   preparation_at: (value: unknown) => value === null ? null : utc(value),
 };
 export type SyntheticDonation = ReadFields<typeof syntheticDonationFields>;
@@ -241,20 +261,25 @@ function tracked(source: Record<string, unknown>): TrackedResource {
 
 export function donationSummary(value: unknown): DonationSummary {
   const source = object(value);
+  if (source.listing_kind === 'SYNTHETIC') {
+    return {
+      ...readFields(syntheticDonationFields, source), id: uuid(source.id), donor_org_id: uuid(source.donor_org_id),
+      lifecycle: code(source.lifecycle, lifecycles), created_at: utc(source.created_at), updated_at: utc(source.updated_at),
+      deadline_elapsed: bool(source.deadline_elapsed), listing_kind: 'SYNTHETIC', legacy_listing: bool(source.legacy_listing),
+      status: code(source.status, showcaseStatuses),
+      ...(source.has_reservation_history === undefined ? {} : { has_reservation_history: bool(source.has_reservation_history) }),
+    };
+  }
   const fields = readFields(donationFields, source);
   const status = tracked(source);
   if (fields.preparation_at !== null) windowOrder(fields.preparation_at, fields.collection_deadline);
   const available = integer(source.available_servings, 0);
   if (available !== fields.total_servings - status.reserved_servings - status.completed_servings) return invalidContract();
-  const listing_kind = source.listing_kind === undefined ? 'DECLARED' : code(source.listing_kind, ['DECLARED', 'SYNTHETIC'] as const);
+  const listing_kind = source.listing_kind === undefined ? 'DECLARED' : code(source.listing_kind, ['DECLARED'] as const);
   const result = {
     ...fields, ...status, donor_org_id: uuid(source.donor_org_id), available_servings: available,
     deadline_elapsed: bool(source.deadline_elapsed), listing_kind,
   };
-  if (listing_kind === 'SYNTHETIC') {
-    if (source.safety !== null || fields.preparation_at !== null) return invalidContract();
-    return { ...result, safety: null };
-  }
   const safety = object(source.safety);
   const allergens = codes(safety.allergen_codes, allergenCodes);
   const known = bool(safety.allergens_known);
@@ -270,12 +295,11 @@ export function donationSummary(value: unknown): DonationSummary {
 
 export function donationDetail(value: unknown): DonationDetail {
   const result = donationSummary(value);
+  if (result.listing_kind === 'SYNTHETIC') return result;
   const source = object(value);
-  const history = source.has_reservation_history === undefined ? {} :
-    { has_reservation_history: bool(source.has_reservation_history) };
-  if (!result.safety) return { ...result, ...history, safety: null };
+  if (!result.safety) return { ...result, safety: null };
   const { handling_declaration: text } = object(source.safety);
-  return { ...result, ...history, safety: { ...result.safety, handling_declaration: text === null ? null : contractText(text, 500) } };
+  return { ...result, safety: { ...result.safety, handling_declaration: text === null ? null : contractText(text, 500) } };
 }
 
 export function foodRequestDetail(value: unknown): FoodRequestDetail {

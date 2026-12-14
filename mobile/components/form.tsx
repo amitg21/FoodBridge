@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView,
+  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import type { TextInputProps } from 'react-native';
@@ -9,14 +9,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, spacing, typography } from '../constants/theme';
 
-export function Screen({ children, centered = false, underHeader = false, aboveTabs = false }: {
+export function Screen({ children, centered = false, underHeader = false, aboveTabs = false, refresh, refreshing = false }: {
   children: ReactNode; centered?: boolean; underHeader?: boolean; aboveTabs?: boolean;
+  refresh?: () => void; refreshing?: boolean;
 }) {
   const edges = ['left', 'right', ...(!underHeader ? ['top'] as const : []), ...(!aboveTabs ? ['bottom'] as const : [])] as const;
   return (
     <SafeAreaView style={styles.screen} edges={edges}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.fill}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scroll, centered && styles.centered]}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scroll, centered && styles.centered]}
+          refreshControl={refresh && <RefreshControl colors={[colors.primary]} refreshing={refreshing} onRefresh={refresh} />}>
           <View style={styles.column}>{children}</View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -26,6 +28,16 @@ export function Screen({ children, centered = false, underHeader = false, aboveT
 
 export function Heading({ children, large = false }: { children: ReactNode; large?: boolean }) {
   return <Text accessibilityRole="header" style={large ? styles.brand : styles.heading}>{children}</Text>;
+}
+
+export function Brand({ compact = false }: { compact?: boolean }) {
+  return <View style={styles.brandLockup}>
+    <View accessible={false} importantForAccessibility="no-hide-descendants" style={styles.brandTile}>
+      <View style={styles.bridgeArch} />
+      <View style={styles.bridgeDeck} />
+    </View>
+    <Text style={compact ? styles.brandCompact : styles.brand}>FoodBridge</Text>
+  </View>;
 }
 
 export function Copy({ children }: { children: ReactNode }) {
@@ -59,13 +71,13 @@ export function Button({ label, onPress, secondary = false, busy = false, disabl
   </Pressable>;
 }
 
-export function Field({ label, password = false, error, ...props }: TextInputProps & {
-  label: string; password?: boolean; error?: string;
+export function Field({ label, hideLabel = false, password = false, error, ...props }: TextInputProps & {
+  label: string; hideLabel?: boolean; password?: boolean; error?: string;
 }) {
   const [visible, setVisible] = useState(false);
   const [focused, setFocused] = useState(false);
   return <View style={styles.field}>
-    <Text style={styles.label}>{label}</Text>
+    {!hideLabel && <Text style={styles.label}>{label}</Text>}
     <View style={[styles.inputRow, focused && styles.focused, error && styles.invalid]}>
       <TextInput {...props} style={styles.input}
         accessibilityLabel={label} accessibilityHint={error}
@@ -127,8 +139,15 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 1, paddingHorizontal: spacing.large, paddingVertical: spacing.large },
   centered: { justifyContent: 'center' },
   column: { width: '100%', maxWidth: 500, alignSelf: 'center', gap: spacing.medium },
-  brand: { ...typography.title, color: colors.primary },
-  heading: { fontSize: 26, fontWeight: '700', color: colors.text },
+  brandLockup: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
+  brandTile: { width: 36, height: 36, borderRadius: 11, backgroundColor: colors.primary,
+    alignItems: 'center', justifyContent: 'center' },
+  bridgeArch: { width: 18, height: 9, borderTopLeftRadius: 10, borderTopRightRadius: 10,
+    borderWidth: 2, borderBottomWidth: 0, borderColor: colors.surface },
+  bridgeDeck: { width: 24, height: 2, borderRadius: 1, backgroundColor: colors.surface },
+  brand: { ...typography.title, color: colors.primaryDark },
+  brandCompact: { color: colors.primaryDark, fontSize: 18, fontWeight: '800' },
+  heading: { fontSize: 27, fontWeight: '800', color: colors.text },
   copy: { fontSize: 16, lineHeight: 24, color: colors.muted },
   card: { padding: spacing.medium, gap: spacing.medium, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 18 },
   message: { padding: spacing.medium, borderRadius: 12, color: colors.primaryDark, backgroundColor: colors.soft, fontSize: 15, lineHeight: 22 },

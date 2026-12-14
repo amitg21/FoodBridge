@@ -7,7 +7,7 @@ import { ApiError } from '../services/api';
 import { locationOptions, needsLocationPage } from '../services/location-picker-policy';
 import { supplyDemandError } from '../services/supply-demand-errors';
 import { Busy, Button, Card, Copy, Field, Heading, Message, Screen } from './form';
-import { FixturePicker } from './geography-fields';
+import { PickupLocationPicker } from './geography-fields';
 import type { FixtureSelection } from '../services/geography-contracts';
 import { useWorkflowAccess, useWorkflowPages } from './use-workflow';
 import type { ScopedView } from './use-workflow';
@@ -25,7 +25,7 @@ export function LocationPicker({ view, selected, onSelect, onReady, disabled, ke
   const [search, setSearch] = useState('');
   const [previous, setPrevious] = useState<LocationChoice>();
   const [mapping, setMapping] = useState<{ id: string; mapped: boolean; primary: boolean }>();
-  const { snapshot, more, reload } = useLocations(view);
+  const { snapshot, more, reload } = useLocations(view, true);
   const { lookup } = view;
   const items = snapshot?.items ?? [];
   const fresh = lookup.fresh && snapshot?.readOnly === false;
@@ -45,7 +45,7 @@ export function LocationPicker({ view, selected, onSelect, onReady, disabled, ke
     if (!selected || !lookup.fresh) return;
     let live = true;
     void view.supplyDemand.locations.geography(view.scope, selected).then((place) => {
-      if (live) setMapping({ id: selected, mapped: !!place.fixture, primary: place.is_primary });
+      if (live) setMapping({ id: selected, mapped: !!place.fixture && 'source' in place.fixture && place.fixture.source === 'real', primary: place.is_primary });
     }, () => { if (live) setMapping(undefined); });
     return () => { live = false; };
   }, [selected, lookup.fresh, lookup.version, view.supplyDemand, view.scope]);
@@ -134,11 +134,11 @@ export function LocationPicker({ view, selected, onSelect, onReady, disabled, ke
   </>;
 }
 
-function useLocations(view: ScopedView) {
+function useLocations(view: ScopedView, realOnly = false) {
   const { scope, supplyDemand } = view;
-  const read = useCallback((limit: number, offset: number) => supplyDemand.locations.list(scope, { limit, offset }),
-    [supplyDemand, scope]);
-  return useWorkflowPages(view, 'locations', read);
+  const read = useCallback((limit: number, offset: number) => supplyDemand.locations.list(scope, { limit, offset }, realOnly),
+    [supplyDemand, scope, realOnly]);
+  return useWorkflowPages(view, realOnly ? 'real-locations' : 'locations', read);
 }
 
 function LocationList({ view }: { view: ScopedView }) {
@@ -169,7 +169,7 @@ function LocationList({ view }: { view: ScopedView }) {
     {snapshot?.status === 'refreshing' && <Busy label="Refreshing locations." />}
     {snapshot?.error ? <Message tone="error">{snapshot.error.message}</Message> : null}
     {items.length > 0 && !fresh && <Copy>Previously loaded locations are read-only.</Copy>}
-    {snapshot?.status === 'empty' && <Copy>No owned locations yet. An eligible owner can add a synthetic one.</Copy>}
+    {snapshot?.status === 'empty' && <Copy>No pickup locations yet.</Copy>}
     {snapshot?.total != null && snapshot.total > items.length && <Copy>{items.length} of {snapshot.total} locations loaded</Copy>}
     {locationOptions(items).map(({ id, label, disambiguator }) => <View key={id}>
       <Copy>{disambiguator ? label + ' (' + disambiguator + ')' : label}</Copy>
@@ -179,7 +179,7 @@ function LocationList({ view }: { view: ScopedView }) {
     </View>)}
     {edit && fresh && <Card>
       <Heading>Map {edit.label}</Heading>
-      <FixturePicker key={edit.id} value={selection} onChange={setSelection} disabled={saving} />
+      <PickupLocationPicker key={edit.id} value={selection} onChange={setSelection} disabled={saving} />
       {error && <Message tone="error">{error}</Message>}
       <Button label="Save map assignment" busy={saving} disabled={!selection} onPress={() => void mapLocation()} />
       <Button label="Cancel map assignment" secondary disabled={saving} onPress={() => { setEdit(undefined); setSelection(null); }} />
@@ -220,19 +220,19 @@ function LocationMutation({ view, completed, showForm, disabled }: {
         };
       }} completed={(id) => { setLabel(''); setError(''); setSelection(null); completed(id); }} />
     {showForm && <Card>
-      <Heading>Synthetic location</Heading>
-      <Field label="Fictional location label" value={label} maxLength={120} onChangeText={setLabel}
+      <Heading>Pickup location</Heading>
+      <Field label="Location label" value={label} maxLength={120} onChangeText={setLabel}
         editable={ready} error={error || undefined} />
-      <FixturePicker value={selection} onChange={setSelection} disabled={!ready} />
+      <PickupLocationPicker value={selection} onChange={setSelection} disabled={!ready} />
       {!canCreate && <Copy>Location creation requires an owner of a pending or verified organisation.</Copy>}
-      <Button label="Save synthetic location" disabled={!ready || !selection} onPress={() => {
+      <Button label="Save location" disabled={!ready || !selection} onPress={() => {
         if (!view.ticket()() || !selection) return;
         try {
           const valid = contractText(label, 120, false);
           setError('');
           void supplyDemand.mutations.submit(supplyDemand.locations.createSynthetic(scope, valid, selection));
         } catch {
-          setError('Enter a fictional label with 1–120 characters.');
+          setError('Enter a location label with 1-120 characters.');
         }
       }} />
     </Card>}
@@ -243,14 +243,14 @@ export function LocationsScreen({ create = false }: { create?: boolean }) {
   const router = useRouter();
   const view = useWorkflowAccess();
   return <Screen>
-    <Heading>{create ? 'Add a synthetic location' : 'Owned locations'}</Heading>
+    <Heading>{create ? 'Add a pickup location' : 'Owned locations'}</Heading>
     {!view.scope || !view.access.canReadLocations ? <>
       {!view.lookup.checked ? <Busy label="Checking your organisation." /> :
         <Message tone="error">{view.lookup.error || 'Join an organisation to see its owned locations.'}</Message>}
       <Button label="Refresh organisation" secondary onPress={() => void view.refresh()} />
     </> : <LocationContent key={view.scope.epoch} view={{ ...view, scope: view.scope }} create={create} />}
-    <Button label={create ? 'Back to owned locations' : 'Back to home'} secondary
-      onPress={() => router.dismissTo(create ? '/locations' : '/home')} />
+    <Button label={create ? 'Back to owned locations' : 'Back to organisation'} secondary
+      onPress={() => router.dismissTo(create ? '/locations' : '/manage-organisation')} />
   </Screen>;
 }
 
@@ -262,7 +262,7 @@ function LocationContent({ view, create }: { view: ScopedView; create: boolean }
       if (create && routeRecordId(id)) router.dismissTo('/locations');
       else void view.refresh();
     }} />
-    {!create && view.access.canCreateLocation && <Button label="Add a synthetic location" onPress={() => router.push('/locations/new')} />}
+    {!create && view.access.canCreateLocation && <Button label="Add a pickup location" onPress={() => router.push('/locations/new')} />}
     <LocationList view={view} />
   </>;
 }

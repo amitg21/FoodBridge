@@ -11,6 +11,7 @@ import { createDonationsApi } from './donations-api';
 import { createDonorOtpMemory } from './donor-otp-memory';
 import { createFoodRequestsApi } from './food-requests-api';
 import { createGeographyApi } from './geography-api';
+import { createHomeApi } from './home-api';
 import { createLocationsApi } from './locations-api';
 import { createReservationsApi } from './reservations-api';
 import { createMutationController } from './mutation-controller';
@@ -33,6 +34,7 @@ function createProviderValue(url: string | undefined) {
       donations: createDonationsApi(transport),
       requests: createFoodRequestsApi(transport),
       geography: createGeographyApi(transport),
+      home: createHomeApi(transport),
       locations: createLocationsApi(transport),
       reservations: createReservationsApi(transport),
       mutations: createMutationController(scope, generateOperationKey),

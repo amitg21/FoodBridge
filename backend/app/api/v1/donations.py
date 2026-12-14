@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
+from app.api.v1 import local_demo
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
 from app.api.v1.organisations import IdempotencyHeader
 from app.schemas.donations import (
@@ -16,6 +17,7 @@ from app.schemas.donations import (
     DonationFilters,
     DonationPage,
     DonationPatch,
+    ShowcaseDonation,
     SyntheticDonationCreate,
 )
 from app.schemas.supply_demand import DonationCreate
@@ -27,14 +29,6 @@ class DonationRoute(AuthRoute):
 
 
 router = APIRouter(prefix="/donations", tags=["donations"], route_class=DonationRoute)
-
-
-def local_demo(request: Request) -> bool:
-    local_request = request.client is not None and request.client.host in {
-        "127.0.0.1",
-        "::1",
-    }
-    return local_request and getattr(request.app.state, "demo_mode", False)
 
 
 def get_donations(auth: Authentication, request: Request) -> DonationService:
@@ -121,14 +115,14 @@ def discover_one_donation(
 @router.get("/{donation_id}")
 def get_donation(
     donation_id: UUID, user: CurrentUser, service: Donations
-) -> DonationDetail:
+) -> DonationDetail | ShowcaseDonation:
     return service.get(user.id, donation_id)
 
 
 @router.patch("/{donation_id}")
 def patch_donation(
     donation_id: UUID, body: DonationPatch, user: CurrentUser, service: Donations
-) -> DonationDetail:
+) -> DonationDetail | ShowcaseDonation:
     return service.update(user.id, donation_id, body)
 
 

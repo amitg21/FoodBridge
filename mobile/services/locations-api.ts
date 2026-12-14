@@ -1,5 +1,5 @@
 import { mutationIntent } from './mutation-controller.ts';
-import { fixtureAssignment, geoPoint } from './geography-contracts.ts';
+import { geoPoint, locationAssignment } from './geography-contracts.ts';
 import type { FixtureSelection } from './geography-contracts.ts';
 import { identity, queryPath, requireStatus } from './supply-demand-api.ts';
 import type { SupplyDemandTransport } from './supply-demand-api.ts';
@@ -20,9 +20,9 @@ export type SyntheticLocationCreate = {
 export function createLocationsApi(request: SupplyDemandTransport) {
   const base = '/locations';
   return {
-    list(scope: OrganisationScope, filters: Pagination = {}) {
+    list(scope: OrganisationScope, filters: Pagination = {}, realOnly = false) {
       const page = pagination(filters);
-      return request(scope, queryPath(base, page), (value, meta) => {
+      return request(scope, queryPath(base, { ...page, ...(realOnly ? { real_only: 'true' } : {}) }), (value, meta) => {
         requireStatus(meta);
         return decodePage(value, locationChoice, page);
       });
@@ -31,7 +31,7 @@ export function createLocationsApi(request: SupplyDemandTransport) {
       return request(scope, `${base}/${uuid(id)}/geography`, (value, meta) => {
         requireStatus(meta);
         const row = object(value);
-        return { fixture: row.fixture === null ? null : fixtureAssignment(row.fixture),
+        return { fixture: row.fixture === null ? null : locationAssignment(row.fixture),
           is_primary: bool(row.is_primary), publish_coarse_area: bool(row.publish_coarse_area) };
       });
     },
@@ -39,7 +39,7 @@ export function createLocationsApi(request: SupplyDemandTransport) {
       const payload = {
         organisation_id: uuid(scope.organisationId), label: contractText(label, 120, false),
         address_private: selection ? contractText(selection.address_private, 255) : 'Fictional location fixture',
-        ...(selection ? { ...geoPoint(selection.point), fixture: fixtureAssignment(selection.fixture) } : { latitude: 0, longitude: 0 }),
+        ...(selection ? { ...geoPoint(selection.point), fixture: locationAssignment(selection.fixture) } : { latitude: 0, longitude: 0 }),
       };
       return mutationIntent(scope, 'locations', 'location', base, JSON.stringify(payload), (body, key, check) =>
         request(scope, base, (value, meta) => {
@@ -60,7 +60,7 @@ export function createLocationsApi(request: SupplyDemandTransport) {
         identity(uuid(row.organisation_id), scope.organisationId);
         identity(uuid(row.id), id);
         return locationChoice(row);
-      }, 'PATCH', JSON.stringify({ fixture: fixtureAssignment(choice.fixture) }));
+      }, 'PATCH', JSON.stringify({ fixture: locationAssignment(choice.fixture) }));
     },
   };
 }

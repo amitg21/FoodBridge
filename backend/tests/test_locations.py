@@ -125,7 +125,10 @@ def test_location_openapi_preserves_existing_routes():
     assert set(spec["paths"][PATH + "/{location_id}"]) == {"get", "patch"}
     collection = spec["paths"][PATH]["get"]
     assert collection["security"]
-    assert {item["name"] for item in collection["parameters"]} == {"limit", "offset"}
+    parameters = {item["name"]: item for item in collection["parameters"]}
+    assert set(parameters) == {"limit", "offset", "real_only"}
+    assert parameters["real_only"]["required"] is False
+    assert parameters["real_only"]["schema"]["default"] is False
     schemas = spec["components"]["schemas"]
     assert set(schemas["LocationSummary"]["properties"]) == {"id", "label"}
     assert set(schemas["LocationView"]["properties"]) == {

@@ -2,7 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 
 import { ConnectionStatusPanel } from '../../components/ConnectionStatusPanel';
-import { Button, Card, Copy, Field, Heading, Message, Screen } from '../../components/form';
+import { Brand, Button, Card, Copy, Field, Heading, Message, Screen } from '../../components/form';
 import { authMessage, credentialsFields } from '../../services/form-policy';
 import { useSession } from '../../services/session-provider';
 
@@ -37,7 +37,7 @@ export default function LoginScreen() {
   }
 
   return <Screen centered>
-    <Heading large>FoodBridge</Heading>
+    <Brand />
     <Copy>Bridging surplus and need.</Copy>
     <Card>
       <Heading>Sign in</Heading>

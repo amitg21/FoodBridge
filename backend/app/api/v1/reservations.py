@@ -3,8 +3,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
+from app.api.v1 import local_demo
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
-from app.api.v1.donations import DonationKey, local_demo
+from app.api.v1.donations import DonationKey
 from app.core.auth_security import AuthError
 from app.schemas.donations import CancelDonation
 from app.schemas.geography import PickupDirections

@@ -10,16 +10,22 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 
 from app.api.v1.auth import handle_auth_error
 from app.api.v1.donations import get_donations
 from app.api.v1.donations import router as donations_router
+from app.api.v1.home import get_home
+from app.api.v1.home import router as home_router
 from app.api.v1.reservations import get_reservation_otp, get_reservations, router
 from app.core.auth_security import AuthError, sign_access
 from app.core.config import AuthSettings
 from app.models import (
     AuditLog,
     Donation,
+    GeoArea,
+    GeoCity,
+    GeoFixtureSite,
     IdempotencyKey,
     Location,
     Organisation,
@@ -32,7 +38,9 @@ from app.models import (
     User,
 )
 from app.schemas.donations import DonationPatch, SyntheticDonationCreate
+from app.schemas.geography import GeographicPageFilters
 from app.schemas.organisations import (
+    LocationFilters,
     LocationPatch,
     VerificationRequest,
     VerificationSubmission,
@@ -40,6 +48,9 @@ from app.schemas.organisations import (
 from app.schemas.reservation_otp import ReservationOtpIssued
 from app.services.auth import AuthService
 from app.services.donations import DonationService
+from app.services.geography_discovery import RecipientDiscovery
+from app.services.geography_places import fixtures
+from app.services.home import HomeService
 from app.services.organisations import OrganisationService
 from app.services.reservation_expiry import EXPIRY_BATCH_SIZE, sweep_expired
 from app.services.reservation_otp import ReservationOtpService
@@ -47,6 +58,7 @@ from app.services.reservations import ReservationService
 
 pytestmark = pytest.mark.mysql
 PATH = "/api/v1/reservations"
+HOME_PATH = "/api/v1/users/me/home"
 NOW = datetime(2035, 1, 1, 12, tzinfo=UTC)
 DEADLINE = NOW + timedelta(days=3)
 
@@ -69,10 +81,14 @@ def world(auth_database, configured_auth_secret):
     app.state.auth = AuthService(db, settings)
     app.add_exception_handler(AuthError, handle_auth_error)
     app.include_router(donations_router, prefix="/api/v1")
+    app.include_router(home_router, prefix="/api/v1")
     app.include_router(router, prefix="/api/v1")
     app.dependency_overrides[get_reservations] = lambda: svc
     app.dependency_overrides[get_reservation_otp] = otp
     app.dependency_overrides[get_donations] = lambda: donations
+    app.dependency_overrides[get_home] = lambda: HomeService(
+        db, clock=lambda: time[0], demo_mode=True
+    )
     with db.sessions.begin() as session:
         organisations = {}
         for name in ("donor", "other_donor", "recipient", "other_recipient"):
@@ -129,20 +145,22 @@ def world(auth_database, configured_auth_secret):
         }
         return result | ({"Idempotency-Key": key} if key else {})
 
-    def publish(servings=10):
+    def publish():
         receipt, _ = donations.create(
             actors["donor"],
             uuid4().hex,
             SyntheticDonationCreate(
                 location_id=location_id,
-                food_name="Fictional stew",
-                category="COOKED_VEG",
-                total_servings=servings,
+                items=[
+                    {"name": "Fictional stew", "category": "COOKED_VEG"},
+                    {"name": "Rice"},
+                ],
                 collection_deadline=DEADLINE,
             ),
         )
         return receipt.id
 
+    cleanup = {"real_catalog": False}
     try:
         with TestClient(app) as client:
             yield SimpleNamespace(
@@ -158,9 +176,16 @@ def world(auth_database, configured_auth_secret):
                 time=time,
                 orgs=orgs,
                 location=location_id,
+                cleanup=cleanup,
             )
     finally:
         with db.sessions.begin() as session:
+            owned_sites = session.scalars(
+                select(Location.geo_fixture_site_id).where(
+                    Location.organisation_id.in_(organisations.values()),
+                    Location.geo_fixture_site_id.startswith("pin-"),
+                )
+            ).all()
             listings = select(Donation.id).where(
                 Donation.donor_org_id == organisations["donor"]
             )
@@ -215,6 +240,12 @@ def world(auth_database, configured_auth_secret):
                 )
             )
             session.execute(
+                delete(GeoFixtureSite).where(GeoFixtureSite.id.in_(owned_sites))
+            )
+            if cleanup["real_catalog"]:
+                session.execute(delete(GeoArea).where(GeoArea.id == "real"))
+                session.execute(delete(GeoCity).where(GeoCity.id == "real"))
+            session.execute(
                 delete(OrganisationMember).where(
                     OrganisationMember.user_id.in_(actors.values())
                 )
@@ -225,11 +256,11 @@ def world(auth_database, configured_auth_secret):
             session.execute(delete(User).where(User.id.in_(actors.values())))
 
 
-def post(world, donation, servings, key="reserve", actor="recipient"):
+def post(world, donation, key="reserve", actor="recipient"):
     return world.client.post(
         PATH,
         headers=world.headers(actor, key),
-        json={"donation_id": str(donation), "servings": servings},
+        json={"donation_id": str(donation)},
     )
 
 
@@ -239,26 +270,21 @@ def cancel(world, pickup, key="cancel", actor="recipient"):
     )
 
 
-def check_balance(world, donation, reserved, available):
+def pickup_states(world, donation):
     with world.db.sessions() as session:
-        row = session.get(Donation, str(donation))
-        active = session.scalars(
-            select(Reservation).where(
-                Reservation.donation_id == str(donation), Reservation.status == "ACTIVE"
-            )
+        listing = session.get(Donation, str(donation))
+        rows = session.scalars(
+            select(Reservation).where(Reservation.donation_id == str(donation))
         ).all()
-        assert (
-            row.reserved_servings
-            == sum(reservation.servings for reservation in active)
-            == reserved
+        slots = sum(row.whole_slot == 1 for row in rows)
+        assert listing.total_servings is None
+        assert (listing.reserved_servings, listing.completed_servings) == (0, 0)
+        assert slots == sum(row.status in {"ACTIVE", "COMPLETED"} for row in rows) <= 1
+        assert all(row.servings is None for row in rows)
+        assert (listing.lifecycle == "CLOSED") == any(
+            row.status == "COMPLETED" for row in rows
         )
-        assert row.total_servings - reserved - row.completed_servings == available
-        return [
-            (reservation.status, reservation.servings)
-            for reservation in session.scalars(
-                select(Reservation).where(Reservation.donation_id == str(donation))
-            )
-        ]
+        return [row.status for row in rows]
 
 
 def race(first, second):
@@ -352,21 +378,22 @@ def donor_donations(world, params, actor="donor"):
     return response.json()
 
 
-def test_handover_completes_full_split_exactly_once_and_keeps_scoped_history(
+def test_handover_completes_entire_donation_exactly_once_and_keeps_scoped_history(
     world, monkeypatch
 ):
     monkeypatch.setattr("app.services.reservation_otp.randbelow", lambda _: 73)
     donation = world.publish()
-    pickup = post(world, donation, 3).json()["id"]
-    other = post(world, donation, 7, actor="other_recipient").json()["id"]
+    pickup = post(world, donation).json()["id"]
+    assert post(world, donation, actor="other_recipient").status_code == 409
+    assert home_counts(world, "donor") == (0, 1, 1)
+    assert home_counts(world, "recipient") == (0, 1, None)
+    assert home_counts(world, "other_recipient") == (0, 0, None)
     active = donor_donations(world, {"view": "active"})["items"]
-    assert [
-        (item["id"], item["reserved_servings"], item["available_servings"])
-        for item in active
-    ] == [(str(donation), 10, 0)]
+    assert [(item["id"], item["status"]) for item in active] == [
+        (str(donation), "RESERVED")
+    ]
     first_issue_key = uuid4().hex
     issued = issue_code(world, pickup, key=first_issue_key)
-    assert issued.status_code == 200
     assert issued.headers["cache-control"] == "no-store"
     if issued.json()["code"] != "000073":
         pytest.fail(
@@ -379,65 +406,52 @@ def test_handover_completes_full_split_exactly_once_and_keeps_scoped_history(
     assert completion.status_code == 200
     receipt = completion.json()
     assert receipt["lifecycle"] == "COMPLETED"
+    assert home_counts(world, "donor") == (1, 0, 0)
+    assert home_counts(world, "recipient") == (1, 0, None)
+    assert home_counts(world, "member") == (1, 0, None)
+    assert home_counts(world, "other_recipient") == (0, 0, None)
+    assert home_counts(world, "other_donor") == (0, 0, 0)
     assert verify_code(world, pickup, issued.json(), key="new").status_code == 409
     assert (
         verify_code(world, pickup, issued.json(), code="000074").json()["error"]["code"]
         == "IDEMPOTENCY_CONFLICT"
     )
-    assert check_balance(world, donation, 7, 0)
-    active = donor_donations(world, {"view": "active"})["items"]
-    assert [
-        (item["id"], item["completed_servings"], item["reserved_servings"])
-        for item in active
-    ] == [(str(donation), 3, 7)]
-    client = world.client
+    assert post(world, donation, actor="other_recipient").status_code == 409
+    assert pickup_states(world, donation) == ["COMPLETED"]
     for path, actor in (
         (PATH, "recipient"),
         (f"/api/v1/donations/{donation}/reservations", "donor"),
     ):
-        history = client.get(
+        history = world.client.get(
             f"{path}?view=history", headers=world.headers(actor)
         ).json()["items"]
         assert [(row["id"], row["status"], row["ended_at"]) for row in history] == [
             (pickup, "COMPLETED", receipt["completed_at"])
         ]
-        assert "pickup" not in history[0]
+        assert [item["name"] for item in history[0]["items"]] == [
+            "Fictional stew",
+            "Rice",
+        ]
+        assert {"pickup", "servings"}.isdisjoint(history[0])
     assert (
-        client.get(f"{PATH}/{pickup}", headers=world.headers()).json()["pickup"] is None
+        world.client.get(f"{PATH}/{pickup}", headers=world.headers()).json()["pickup"]
+        is None
     )
+    donor_path = f"/api/v1/donations/{donation}/reservations/{pickup}"
     assert (
-        client.get(
-            f"/api/v1/donations/{donation}/reservations/{pickup}",
-            headers=world.headers("donor"),
-        ).json()["status"]
+        world.client.get(donor_path, headers=world.headers("donor")).json()["status"]
         == "COMPLETED"
     )
     assert (
-        client.get(
-            f"/api/v1/donations/{donation}/reservations/{pickup}",
-            headers=world.headers("other_donor"),
-        ).status_code
+        world.client.get(donor_path, headers=world.headers("other_donor")).status_code
         == 404
     )
-    conflict = issue_code(world, other, key=first_issue_key, status=409)
-    assert safe_otp_error(conflict) == "IDEMPOTENCY_CONFLICT"
-    monkeypatch.setattr("app.services.reservation_otp.randbelow", lambda _: 76)
-    other_issued = issue_code(world, other)
-    assert (
-        verify_code(
-            world, other, other_issued.json(), actor="other_recipient"
-        ).status_code
-        == 200
-    )
-    assert check_balance(world, donation, 0, 0)
     assert donor_donations(world, {"view": "active"})["total"] == 0
     history = donor_donations(world, {"view": "history"})["items"]
-    assert [
-        (item["id"], item["lifecycle"], item["completed_servings"]) for item in history
-    ] == [(str(donation), "OPEN", 10)]
+    assert [(row["id"], row["status"]) for row in history] == [
+        (str(donation), "COMPLETED")
+    ]
     with world.db.sessions() as session:
-        listing = session.get(Donation, str(donation))
-        assert (listing.lifecycle, listing.completed_servings) == ("OPEN", 10)
         events = session.scalars(
             select(AuditLog).where(
                 AuditLog.entity_id == pickup, AuditLog.action == "RESERVATION_COMPLETED"
@@ -447,10 +461,78 @@ def test_handover_completes_full_split_exactly_once_and_keeps_scoped_history(
             "organisation_id",
             "donation_id",
         }
-    # The original receipt replays after code expiry, before its own 24-hour deadline.
     world.time[0] = NOW + timedelta(minutes=6)
     replay = verify_code(world, pickup, issued.json())
     assert replay.json() == receipt and replay.headers["Idempotency-Replayed"] == "true"
+    assert home_counts(world, "donor") == (1, 0, 0)
+
+
+def home_counts(world, actor):
+    response = world.client.get(HOME_PATH, headers=world.headers(actor))
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    data = response.json()
+    assert set(data) == {
+        "role",
+        "confirmed_pickups",
+        "activity",
+        "server_time",
+    }
+    expected_role = "DONOR" if "donor" in actor else "RECIPIENT"
+    assert data["role"] == expected_role
+    assert datetime.fromisoformat(data["server_time"]) == world.time[0]
+    activity = data["activity"]
+    expected_fields = {"active_pickups"}
+    if expected_role == "DONOR":
+        expected_fields.add("active_listings")
+    assert set(activity) == expected_fields
+    return (
+        data["confirmed_pickups"],
+        activity["active_pickups"],
+        activity.get("active_listings"),
+    )
+
+
+def test_home_scope_and_read_only_activity(world):
+    assert world.client.get(HOME_PATH).status_code == 401
+    assert (
+        world.client.get(HOME_PATH, headers=world.headers("admin")).status_code == 403
+    )
+    assert home_counts(world, "recipient") == (0, 0, None)
+    donation = world.publish()
+    pickup = post(world, donation).json()["id"]
+    assert cancel(world, pickup).status_code == 200
+    held = post(world, donation, actor="other_recipient").json()["id"]
+    projected = world.client.get(
+        HOME_PATH,
+        headers=world.headers(),
+        params={
+            "organisation_id": world.organisations["other_recipient"],
+            "role": "DONOR",
+        },
+    )
+    assert projected.json()["activity"] == {"active_pickups": 0}
+    with world.db.sessions.begin() as session:
+        recipient = session.get(Organisation, world.organisations["other_recipient"])
+        recipient.verification_status = "SUSPENDED"
+    assert home_counts(world, "recipient") == (0, 0, None)
+    assert home_counts(world, "other_recipient") == (0, 1, None)
+    world.time[0] = DEADLINE
+    assert home_counts(world, "donor") == (0, 0, 0)
+    assert home_counts(world, "other_recipient") == (0, 0, None)
+    with world.db.sessions.begin() as session:
+        assert session.get(Reservation, held).status == "ACTIVE"
+        session.execute(
+            delete(OrganisationMember).where(
+                OrganisationMember.user_id == world.actors["other_recipient"]
+            )
+        )
+    assert (
+        world.client.get(
+            HOME_PATH, headers=world.headers("other_recipient")
+        ).status_code
+        == 403
+    )
 
 
 def test_donor_views_filter_before_paging_and_keep_the_default_list(world):
@@ -503,7 +585,7 @@ def test_attempt_and_issue_budgets_survive_reissues_and_fresh_service_instances(
         "app.services.reservation_otp.randbelow", lambda _: next(generated)
     )
     donation = world.publish()
-    pickup = post(world, donation, 3).json()["id"]
+    pickup = post(world, donation).json()["id"]
     first_issue_key = uuid4().hex
     first = issue_code(world, pickup, key=first_issue_key).json()
     for index in range(2):
@@ -565,7 +647,7 @@ def test_attempt_and_issue_budgets_survive_reissues_and_fresh_service_instances(
 
 def test_otp_scope_versions_and_deadlines(world):
     donation = world.publish()
-    pickup = post(world, donation, 3).json()["id"]
+    pickup = post(world, donation).json()["id"]
     issue_code(world, pickup, actor="recipient", status=403)
     issue_code(world, pickup, actor="other_donor", status=404)
     assert otp_status(world, pickup, actor="member").status_code == 403
@@ -604,13 +686,13 @@ def test_otp_scope_versions_and_deadlines(world):
     )
     assert sweep_expired(world.db, DEADLINE.replace(tzinfo=None)) == 1
     assert sweep_expired(world.db, DEADLINE.replace(tzinfo=None)) == 0
-    assert check_balance(world, donation, 0, 10)
+    assert pickup_states(world, donation) == ["EXPIRED"]
 
 
 @pytest.mark.parametrize("competitor", ["same_key", "other_owner", "cancel", "expiry"])
 def test_handover_races_have_one_terminal_transition(world, competitor):
     donation = world.publish()
-    pickup = post(world, donation, 10).json()["id"]
+    pickup = post(world, donation).json()["id"]
     issued = issue_code(world, pickup).json()
     if competitor == "same_key":
         competing = partial(verify_code, world, pickup, issued)
@@ -644,7 +726,10 @@ def test_handover_races_have_one_terminal_transition(world, competitor):
         issuance = session.get(ReservationOtpIssuance, issued["issuance_id"])
         assert (issuance.consumed_at is not None) == (row.status == "COMPLETED")
         assert (issuance.invalidated_at is not None) == (row.status != "COMPLETED")
-        assert check_balance(world, donation, 0, 0 if row.status == "COMPLETED" else 10)
+        assert pickup_states(world, donation) == [row.status]
+    expected = (1, 0) if row.status == "COMPLETED" else (0, 0)
+    assert home_counts(world, "donor")[:2] == expected
+    assert home_counts(world, "recipient")[:2] == expected
 
 
 def test_handover_rolls_back_counter_audit_and_attempt_if_receipt_write_fails(
@@ -654,7 +739,7 @@ def test_handover_rolls_back_counter_audit_and_attempt_if_receipt_write_fails(
 
     donation = world.publish()
     monkeypatch.setattr("app.services.reservation_otp.randbelow", lambda _: 73)
-    pickup = post(world, donation, 10).json()["id"]
+    pickup = post(world, donation).json()["id"]
     issued = issue_code(world, pickup).json()
 
     def fail(session, *_arguments, **_options):
@@ -668,7 +753,9 @@ def test_handover_rolls_back_counter_audit_and_attempt_if_receipt_write_fails(
             verify_code(world, pickup, issued, code="999999", key="bad").status_code
             == 503
         )
-    assert check_balance(world, donation, 10, 0)
+    assert pickup_states(world, donation) == ["ACTIVE"]
+    assert home_counts(world, "donor") == (0, 1, 1)
+    assert home_counts(world, "recipient") == (0, 1, None)
     with world.db.sessions() as session:
         assert (
             session.get(ReservationOtpIssuance, issued["issuance_id"]).consumed_at
@@ -694,7 +781,167 @@ def test_handover_rolls_back_counter_audit_and_attempt_if_receipt_write_fails(
     assert verify_code(world, pickup, issued).status_code == 200
 
 
-def test_reserve_partial_cancel_replay_and_freeze(world):
+def test_private_real_pin_is_frozen_and_excluded_from_public_geography(world):
+    target = UUID(world.location)
+    exact = {"latitude": 28.613901, "longitude": 77.209001}
+    fixed = {"city_id": "lake-city", "area_id": "lake-west", "site_id": "lake-west-a"}
+    world.orgs.update_location(
+        world.actors["donor"],
+        target,
+        LocationPatch(
+            fixture={
+                "city_id": "lake-city",
+                "area_id": "lake-west",
+                "source": "real",
+                **exact,
+            }
+        ),
+    )
+    try:
+        with world.db.sessions() as session:
+            choices = fixtures(session, "lake-city", "lake-west")
+            assert len(choices) == 2
+            assert all(choice.point.model_dump() != exact for choice in choices)
+        donation = world.publish()
+        discovered = world.client.get(
+            f"/api/v1/donations/discovery/{donation}?city_id=lake-city&mode=same_city",
+            headers=world.headers(),
+        ).json()
+        assert discovered["geography"]["marker"] != exact
+        assert "private_pin" not in discovered
+        pickup = post(world, donation).json()["id"]
+    finally:
+        world.orgs.update_location(
+            world.actors["donor"], target, LocationPatch(fixture=fixed)
+        )
+
+    path = f"{PATH}/{pickup}/directions"
+    directions = world.client.get(path, headers=world.headers())
+    assert directions.headers["Cache-Control"] == "no-store"
+    assert directions.json()["private_pin"] == exact
+    assert directions.json()["destination"] == exact
+    assert "Simulated" not in directions.json()["guidance"]
+    assert (
+        world.client.get(path, headers=world.headers("other_recipient")).status_code
+        == 404
+    )
+    assert cancel(world, pickup).status_code == 200
+    assert world.client.get(path, headers=world.headers()).status_code == 404
+
+
+def test_real_discovery_filters_both_roles_and_keeps_the_frozen_coarse_marker(world):
+    with world.db.sessions.begin() as session:
+        world.cleanup["real_catalog"] = session.get(GeoCity, "real") is None
+        for role in ("donor", "recipient", "other_recipient"):
+            session.get(
+                Organisation, world.organisations[role]
+            ).verification_status = "PENDING"
+    points = {
+        "donor": {"latitude": 23.256123, "longitude": 77.412345},
+        "recipient": {"latitude": 23.257123, "longitude": 77.416543},
+        "other_recipient": {"latitude": 23.257123, "longitude": 78.016543},
+    }
+    for role, point in points.items():
+        submitted, _ = world.orgs.submit_verification(
+            world.actors[role],
+            UUID(world.organisations[role]),
+            f"submit-{role}",
+            VerificationSubmission(
+                fixture={"source": "real", **point},
+                label=f"Synthetic {role}",
+                expected_verification_version=0,
+                publish_coarse_area=role != "donor",
+            ),
+        )
+        world.orgs.verify(
+            world.actors["admin"],
+            UUID(world.organisations[role]),
+            f"approve-{role}",
+            VerificationRequest(
+                action="APPROVE",
+                expected_status="PENDING",
+                expected_version=submitted.verification_version,
+                reason="REVIEW_COMPLETED",
+            ),
+        )
+
+    primary = world.orgs.get_own(world.actors["donor"]).location_review.primary
+    assert primary.city_id == "real"
+    assert primary.marker.model_dump() != points["donor"]
+    with world.db.sessions() as session:
+        assert fixtures(session, "real", "real") == []
+    locations = world.orgs.list_locations(
+        world.actors["donor"], LocationFilters(real_only=True)
+    )
+    assert locations.total == 1
+
+    def real_recipients():
+        return (
+            RecipientDiscovery(world.db, demo_mode=True)
+            .read(
+                world.actors["donor"],
+                GeographicPageFilters(city_id="real", radius_km=5),
+            )
+            .items
+        )
+
+    (nearby,) = real_recipients()
+    assert str(nearby.id) == world.organisations["recipient"]
+    assert nearby.geography.marker.model_dump() != points["recipient"]
+
+    target = UUID(world.location)
+    world.orgs.update_location(
+        world.actors["donor"],
+        target,
+        LocationPatch(fixture={"source": "real", **points["donor"]}),
+    )
+    donation = world.publish()
+    path = f"/api/v1/donations/discovery/{donation}?city_id=real&radius_km=5"
+    found = world.client.get(path, headers=world.headers())
+    assert found.status_code == 200
+    marker = found.json()["geography"]["marker"]
+    assert marker != points["donor"]
+    assert (
+        world.client.get(path, headers=world.headers("other_recipient")).status_code
+        == 404
+    )
+    pickup = post(world, donation).json()["id"]
+    world.orgs.update_location(
+        world.actors["donor"],
+        target,
+        LocationPatch(fixture={"source": "real", **points["other_recipient"]}),
+    )
+    assert (
+        world.client.get(path, headers=world.headers()).json()["geography"]["marker"]
+        == marker
+    )
+    directions_path = f"{PATH}/{pickup}/directions"
+    directions = world.client.get(directions_path, headers=world.headers()).json()
+    assert directions["private_pin"] == directions["destination"] == points["donor"]
+    verified = world.orgs.get_own(world.actors["recipient"]).organisation
+    changed, replay = world.orgs.submit_verification(
+        world.actors["recipient"],
+        UUID(world.organisations["recipient"]),
+        "move-real-primary",
+        VerificationSubmission(
+            fixture={"source": "real", **points["other_recipient"]},
+            label="New synthetic primary",
+            expected_verification_version=verified.verification_version,
+            publish_coarse_area=True,
+        ),
+    )
+    assert not replay
+    assert changed.verification_status == "VERIFIED"
+    assert changed.review_state == "APPROVED"
+    assert changed.verification_version == verified.verification_version + 1
+    assert not real_recipients()
+    assert world.client.get(path, headers=world.headers()).status_code == 404
+    assert (
+        world.client.get(directions_path, headers=world.headers()).json() == directions
+    )
+
+
+def test_whole_reservation_cancel_rebook_and_frozen_location(world):
     world.orgs.update_location(
         world.actors["donor"],
         UUID(world.location),
@@ -707,23 +954,28 @@ def test_reserve_partial_cancel_replay_and_freeze(world):
         ),
     )
     donation = world.publish()
-    assert post(world, donation, True).status_code == 422
-    first = post(world, donation, 3)
+    first = post(world, donation)
     assert first.status_code == 201, first.text
     assert first.headers["Idempotency-Replayed"] == "false"
     assert first.headers["Cache-Control"] == "no-store"
     receipt = first.json()
     pickup = receipt["id"]
     assert set(receipt) == {"id", "lifecycle", "created_at"}
-    assert post(world, donation, 4).json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
     assert (
-        post(world, donation, 1, "duplicate").json()["error"]["code"]
-        == "ACTIVE_RESERVATION_CONFLICT"
+        post(world, donation, "duplicate").json()["error"]["code"]
+        == "DONATION_ALREADY_RESERVED"
     )
-    assert world.client.get(
-        f"/api/v1/donations/discovery/{donation}?city_id=lake-city",
-        headers=world.headers(),
-    ).json()["has_active_reservation"]
+    assert post(world, donation, actor="other_recipient").status_code == 409
+    feed = "/api/v1/donations/discovery?city_id=lake-city"
+    detail = f"/api/v1/donations/discovery/{donation}?city_id=lake-city"
+    assert world.client.get(feed, headers=world.headers()).json()["total"] == 0
+    assert world.client.get(detail, headers=world.headers()).json()[
+        "has_active_reservation"
+    ]
+    assert (
+        world.client.get(detail, headers=world.headers("other_recipient")).status_code
+        == 404
+    )
     world.orgs.update_location(
         world.actors["donor"],
         UUID(world.location),
@@ -735,25 +987,9 @@ def test_reserve_partial_cancel_replay_and_freeze(world):
             }
         ),
     )
-    other = post(world, donation, 7, actor="other_recipient")
-    assert other.status_code == 201, other.text
-    check_balance(world, donation, 10, 0)
-    for item, reader in ((pickup, "member"), (other.json()["id"], "other_recipient")):
-        detail = world.client.get(
-            f"{PATH}/{item}", headers=world.headers(reader)
-        ).json()
-        assert detail["pickup"] == {
-            "label": "Fictional library",
-            "address": "Fictional landing A, West Landing",
-        }
-        directions = world.client.get(
-            f"{PATH}/{item}/directions", headers=world.headers(reader)
-        )
-        assert directions.headers["Cache-Control"] == "no-store"
-        assert directions.json()["destination"] == {
-            "latitude": 23.24753,
-            "longitude": 77.33859,
-        }
+    assert world.client.get(f"{PATH}/{pickup}", headers=world.headers("member")).json()[
+        "pickup"
+    ] == {"label": "Fictional library", "address": "Fictional landing A, West Landing"}
     assert (
         world.client.get(
             f"{PATH}/{pickup}/directions", headers=world.headers("other_recipient")
@@ -768,37 +1004,39 @@ def test_reserve_partial_cancel_replay_and_freeze(world):
     )
     assert cancel(world, pickup, actor="member").status_code == 403
     assert cancel(world, pickup, actor="donor").status_code == 403
-    with pytest.raises(AuthError, match="reserved or completed"):
+    with pytest.raises(AuthError, match="current state"):
         world.donations.cancel(world.actors["donor"], donation, "donor-cancel")
     cancelled = cancel(world, pickup)
-    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.status_code == 200
     repeat = cancel(world, pickup)
     assert (
         repeat.headers["Idempotency-Replayed"] == "true"
         and repeat.json() == cancelled.json()
     )
-    world.time[0] = NOW + timedelta(days=2)
-    delayed = post(world, donation, 3)
     assert (
-        delayed.headers["Idempotency-Replayed"] == "true" and delayed.json() == receipt
+        world.client.get(feed, headers=world.headers("other_recipient")).json()["total"]
+        == 1
     )
+    other = post(world, donation, actor="other_recipient")
+    assert other.status_code == 201
+    second = other.json()["id"]
+    directions = world.client.get(
+        f"{PATH}/{second}/directions", headers=world.headers("other_recipient")
+    )
+    assert directions.headers["Cache-Control"] == "no-store"
+    assert directions.json()["destination"] == {
+        "latitude": 23.24753,
+        "longitude": 77.33859,
+    }
     assert (
         world.client.get(f"{PATH}/{pickup}", headers=world.headers()).json()["pickup"]
         is None
     )
-    history = world.client.get(f"{PATH}?view=history", headers=world.headers()).json()[
-        "items"
-    ]
-    assert (
-        len(history) == 1
-        and history[0]["status"] == "CANCELLED"
-        and "pickup" not in history[0]
-    )
-    assert cancel(world, other.json()["id"], actor="other_recipient").status_code == 200
-    check_balance(world, donation, 0, 10)
+    assert cancel(world, second, actor="other_recipient").status_code == 200
+    assert sorted(pickup_states(world, donation)) == ["CANCELLED", "CANCELLED"]
     with pytest.raises(AuthError, match="current state"):
         world.donations.update(
-            world.actors["donor"], donation, DonationPatch(food_name="Changed")
+            world.actors["donor"], donation, DonationPatch(items=[{"name": "Changed"}])
         )
     assert world.donations.get(world.actors["donor"], donation).has_reservation_history
     donor_history = f"/api/v1/donations/{donation}/reservations?view=history"
@@ -818,37 +1056,55 @@ def test_reserve_partial_cancel_replay_and_freeze(world):
         ].lifecycle
         == "CANCELLED"
     )
+    world.time[0] = NOW + timedelta(days=2)
+    delayed = post(world, donation)
+    assert (
+        delayed.headers["Idempotency-Replayed"] == "true" and delayed.json() == receipt
+    )
 
 
 @pytest.mark.parametrize("same_organisation", [False, True])
-def test_competing_recipients_and_final_servings(world, same_organisation):
-    donation = world.publish(3)
+def test_competing_recipients_reserve_one_whole_donation(world, same_organisation):
+    donation = world.publish()
     other = "second_owner" if same_organisation else "other_recipient"
     results = race(
-        lambda: post(world, donation, 3, "first"),
-        lambda: post(world, donation, 3, "second", other),
+        lambda: post(world, donation, "first"),
+        lambda: post(world, donation, "second", other),
     )
     assert sorted(result.status_code for result in results) == [201, 409]
     loser = next(result for result in results if result.status_code == 409)
-    assert loser.json()["error"]["code"] == (
-        "ACTIVE_RESERVATION_CONFLICT"
-        if same_organisation
-        else "RESERVATION_QUANTITY_CONFLICT"
-    )
-    assert check_balance(world, donation, 3, 0) == [("ACTIVE", 3)]
+    assert loser.json()["error"]["code"] == "DONATION_ALREADY_RESERVED"
+    assert pickup_states(world, donation) == ["ACTIVE"]
+    with pytest.raises(IntegrityError, match="uq_reservations_whole_slot"):
+        with world.db.sessions.begin() as session:
+            winner = session.scalar(
+                select(Reservation).where(Reservation.donation_id == str(donation))
+            )
+            different_org = next(
+                org
+                for actor, org in world.organisations.items()
+                if "recipient" in actor and org != winner.recipient_org_id
+            )
+            session.add(
+                Reservation(
+                    donation_id=str(donation),
+                    recipient_org_id=different_org,
+                    status="ACTIVE",
+                    expires_at=DEADLINE.replace(tzinfo=None),
+                    created_at=NOW.replace(tzinfo=None),
+                )
+            )
 
 
 def test_simultaneous_identical_retries_commit_one_receipt(world):
     donation = world.publish()
-    first, second = race(
-        lambda: post(world, donation, 4), lambda: post(world, donation, 4)
-    )
+    first, second = race(lambda: post(world, donation), lambda: post(world, donation))
     assert first.status_code == second.status_code == 201
     assert first.json() == second.json()
     assert {
         response.headers["Idempotency-Replayed"] for response in (first, second)
     } == {"true", "false"}
-    assert check_balance(world, donation, 4, 6) == [("ACTIVE", 4)]
+    assert pickup_states(world, donation) == ["ACTIVE"]
 
 
 def suspend(world, role):
@@ -866,53 +1122,60 @@ def suspend(world, role):
 
 
 @pytest.mark.parametrize("role", ["donor", "recipient"])
-def test_active_pickups_block_material_primary_changes(world, role):
+def test_verified_primary_change_keeps_active_pickup_destination(world, role):
+    world.orgs.update_location(
+        world.actors["donor"],
+        UUID(world.location),
+        LocationPatch(
+            fixture={
+                "city_id": "lake-city",
+                "area_id": "lake-west",
+                "site_id": "lake-west-a",
+            }
+        ),
+    )
     donation = world.publish()
-    pickup = post(world, donation, 4).json()["id"]
-    legacy = world.client.get(
-        f"{PATH}/{pickup}/directions", headers=world.headers()
-    ).json()
-    assert legacy["destination"] is None
+    pickup = post(world, donation).json()["id"]
+    directions = f"{PATH}/{pickup}/directions"
+    original = world.client.get(directions, headers=world.headers()).json()
+    assert original["destination"] is not None
     target = UUID(world.organisations[role])
     data = VerificationSubmission(
         fixture={
             "city_id": "lake-city",
-            "area_id": "lake-west",
-            "site_id": "lake-west-a",
+            "area_id": "lake-east",
+            "site_id": "lake-east-a",
         },
         label="Synthetic primary",
         expected_verification_version=0,
     )
-    with pytest.raises(AuthError) as blocked:
-        world.orgs.submit_verification(
-            world.actors[role], target, "change-primary", data
-        )
-    assert blocked.value.code == "PRIMARY_LOCATION_ACTIVE_PICKUPS"
-    assert cancel(world, pickup).status_code == 200
     decision, replay = world.orgs.submit_verification(
         world.actors[role], target, "change-primary", data
     )
     assert not replay
-    assert (decision.verification_status, decision.verification_version) == (
-        "PENDING",
+    assert (
+        decision.verification_status,
+        decision.review_state,
+        decision.verification_version,
+    ) == (
+        "VERIFIED",
+        "APPROVED",
         1,
     )
-    assert (
-        world.client.get(
-            f"{PATH}/{pickup}/directions", headers=world.headers()
-        ).status_code
-        == 404
+    assert world.orgs.get_own(world.actors[role]).location_review.primary.area_id == (
+        "lake-east"
     )
+    assert world.client.get(directions, headers=world.headers()).json() == original
 
 
 @pytest.mark.parametrize("role", ["donor", "recipient"])
 def test_suspension_hides_details_and_expiry_releases(world, role):
     donation = world.publish()
-    pickup = post(world, donation, 4).json()["id"]
+    pickup = post(world, donation).json()["id"]
     other_donation = world.publish()
-    other_pickup = post(world, other_donation, 2, "second").json()["id"]
+    other_pickup = post(world, other_donation, "second").json()["id"]
     suspend(world, role)
-    assert post(world, donation, 4).status_code == (404 if role == "donor" else 409)
+    assert post(world, donation).status_code == (404 if role == "donor" else 409)
     assert (
         world.client.get(f"{PATH}/{pickup}", headers=world.headers()).json()["pickup"]
         is None
@@ -922,20 +1185,22 @@ def test_suspension_hides_details_and_expiry_releases(world, role):
     for _ in range(1 if role == "donor" else 2):
         assert sweep_expired(world.db, DEADLINE.replace(tzinfo=None)) == 1
     assert sweep_expired(world.db, DEADLINE.replace(tzinfo=None)) == 0
-    check_balance(world, donation, 0, 10)
-    assert check_balance(world, other_donation, 0, 10) == [("EXPIRED", 2)]
+    assert pickup_states(world, donation) == [
+        "CANCELLED" if role == "donor" else "EXPIRED"
+    ]
+    assert pickup_states(world, other_donation) == ["EXPIRED"]
     expired = world.client.get(f"{PATH}/{other_pickup}", headers=world.headers()).json()
     assert expired["status"] == "EXPIRED" and expired["pickup"] is None
 
 
 def test_expiry_race_and_logical_deadline_before_cleanup(world):
     donation = world.publish()
-    pickup = post(world, donation, 4).json()["id"]
+    pickup = post(world, donation).json()["id"]
     world.time[0] = DEADLINE
     at_deadline = world.client.get(f"{PATH}/{pickup}", headers=world.headers()).json()
     assert at_deadline["status"] == "EXPIRED" and at_deadline["pickup"] is None
-    assert world.donations.get(world.actors["donor"], donation).reserved_servings == 0
-    assert check_balance(world, donation, 4, 6) == [("ACTIVE", 4)]
+    assert world.donations.get(world.actors["donor"], donation).status == "EXPIRED"
+    assert pickup_states(world, donation) == ["ACTIVE"]
     early = ReservationService(
         world.db, clock=lambda: DEADLINE - timedelta(microseconds=1), demo_mode=True
     )
@@ -952,7 +1217,7 @@ def test_expiry_race_and_logical_deadline_before_cleanup(world):
         attempt_cancel, lambda: sweep_expired(world.db, DEADLINE.replace(tzinfo=None))
     )
     assert released == int(status == "EXPIRED")
-    assert check_balance(world, donation, 0, 10) == [(status, 4)]
+    assert pickup_states(world, donation) == [status]
     assert sweep_expired(world.db, DEADLINE.replace(tzinfo=None)) == 0
     with world.db.sessions() as session:
         actions = list(
@@ -969,16 +1234,18 @@ def test_donation_edit_and_verification_share_reservation_lock_order(world):
     def edit():
         try:
             world.donations.update(
-                world.actors["donor"], donation, DonationPatch(total_servings=7)
+                world.actors["donor"],
+                donation,
+                DonationPatch(items=[{"name": "Fictional salad"}]),
             )
         except AuthError as error:
-            assert error.code == "DONATION_QUANTITY_CONFLICT"
+            assert error.code == "DONATION_STATE_CONFLICT"
 
-    result, _ = race(lambda: post(world, donation, 6), edit)
+    result, _ = race(lambda: post(world, donation), edit)
     assert result.status_code == 201, result.text
     second = world.publish()
     concurrent, _ = race(
-        lambda: post(world, second, 2, "second"), lambda: suspend(world, "donor")
+        lambda: post(world, second, "second"), lambda: suspend(world, "donor")
     )
     assert concurrent.status_code in {201, 404}
     if concurrent.status_code == 201:
@@ -990,9 +1257,25 @@ def test_donation_edit_and_verification_share_reservation_lock_order(world):
 
 def test_expiry_limits_one_transaction_and_projects_pending_rows(world):
     count = EXPIRY_BATCH_SIZE + 1
-    donation = world.publish(count)
-    pickup = post(world, donation, 1).json()["id"]
+    # Seed an existing split listing directly. New publications cannot make split holds.
+    donation = world.publish()
     with world.db.sessions.begin() as session:
+        listing = session.get(Donation, str(donation))
+        listing.food_items = None
+        listing.food_name = "Fictional legacy meal"
+        listing.category = "COOKED_VEG"
+        listing.total_servings = listing.reserved_servings = count
+        original = Reservation(
+            donation_id=str(donation),
+            recipient_org_id=world.organisations["recipient"],
+            servings=1,
+            status="ACTIVE",
+            expires_at=DEADLINE.replace(tzinfo=None),
+            created_at=NOW.replace(tzinfo=None),
+        )
+        session.add(original)
+        session.flush()
+        pickup = original.id
         for index in range(count - 1):
             org = Organisation(
                 name="Synthetic expiry fixture",
@@ -1012,21 +1295,20 @@ def test_expiry_limits_one_transaction_and_projects_pending_rows(world):
                     created_at=NOW.replace(tzinfo=None),
                 )
             )
-        session.get(
-            Donation, str(donation), with_for_update=True
-        ).reserved_servings = count
     world.time[0] = DEADLINE
     url = f"/api/v1/donations/{donation}/reservations"
     upcoming = world.client.get(url, headers=world.headers("donor")).json()
     assert upcoming["total"] == 0
-    check_balance(world, donation, 1, count - 1)
+    with world.db.sessions() as session:
+        assert session.get(Donation, str(donation)).reserved_servings == 1
     history = world.client.get(
         f"{url}?view=history", headers=world.headers("donor")
     ).json()
     assert history["total"] == count and all(
         item["status"] == "EXPIRED" for item in history["items"]
     )
-    check_balance(world, donation, 0, count)
+    with world.db.sessions() as session:
+        assert session.get(Donation, str(donation)).reserved_servings == 0
     assert (
         world.client.get(f"{PATH}/{pickup}", headers=world.headers()).json()["pickup"]
         is None

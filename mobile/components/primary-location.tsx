@@ -9,7 +9,7 @@ import type { FixtureSelection } from '../services/geography-contracts';
 import { generateOperationKey } from '../services/secure-operation-key';
 import { useSession } from '../services/session-provider';
 import { Button, Checks, Copy, Field, Heading, Message } from './form';
-import { FixturePicker } from './geography-fields';
+import { PickupLocationPicker } from './geography-fields';
 
 export function PrimaryLocation({ membership, refreshed }: { membership: Membership; refreshed: () => Promise<void> }) {
   const { api, session } = useSession();
@@ -35,7 +35,7 @@ export function PrimaryLocation({ membership, refreshed }: { membership: Members
     if (!selection || version === undefined || saving.current || membership_role !== 'OWNER') return;
     const cleaned = label.trim();
     if (!cleaned || Array.from(cleaned).length > 120 || /[\p{Cc}\p{Cs}]/u.test(cleaned)) {
-      setError('Enter a fictional location label with 1–120 characters.');
+      setError('Enter a location label with 1-120 characters.');
       return;
     }
     const body: VerificationSubmission = { fixture: selection.fixture, expected_verification_version: version,
@@ -68,23 +68,22 @@ export function PrimaryLocation({ membership, refreshed }: { membership: Members
 
   return <>
     <Heading>Primary location</Heading>
-    {state === 'LEGACY_UNMAPPED' && <Copy>Choose a city manually for discovery until your primary location is approved.</Copy>}
-    {state === 'NOT_SUBMITTED' && <Copy>Choose a synthetic primary location before submitting for verification.</Copy>}
-    {state === 'APPROVED' && location_review?.primary && <Copy>Approved area · {location_review.primary.area_label}</Copy>}
+    {state === 'LEGACY_UNMAPPED' && <Copy>Set a real primary location to use nearby discovery.</Copy>}
+    {state === 'NOT_SUBMITTED' && <Copy>Confirm your primary location to request verification.</Copy>}
+    {state === 'APPROVED' && <Copy>{location_review?.primary?.marker ? 'Primary location approved.' : 'Set a real primary location to use nearby discovery.'}</Copy>}
     {state === 'SUBMITTED' && <Copy>Primary location submitted for review.</Copy>}
     {state === 'REJECTED' && <Copy>Correct your primary location and resubmit it for review.</Copy>}
     {membership_role === 'OWNER' && !editing && <Button label={state === 'LEGACY_UNMAPPED' ? 'Set primary location' : 'Change primary location'}
       secondary onPress={() => setEditing(true)} />}
     {membership_role === 'OWNER' && editing && <>
-      {organisation.verification_status === 'VERIFIED' && <Copy>A material change requires a new review. Resolve active pickups before changing it.</Copy>}
       {organisation.verification_status === 'SUSPENDED' && <Copy>You can submit a correction while your organisation remains suspended.</Copy>}
-      <Field label="Fictional location label" value={label} maxLength={120} editable={!busy} onChangeText={setLabel} />
-      <FixturePicker value={selection} onChange={setSelection} disabled={busy} />
+      <Field label="Location label" value={label} maxLength={120} editable={!busy} onChangeText={setLabel} />
+      <PickupLocationPicker value={selection} onChange={setSelection} disabled={busy} />
       {organisation.type === 'RECIPIENT' && <Checks label="Discovery visibility" values={published ? ['publish'] : []}
-        options={[{ value: 'publish', label: 'Share this coarse area with verified donors after approval' }]}
+        options={[{ value: 'publish', label: 'Share this approximate area with verified donors' }]}
         onChange={(values) => setPublished(values.length > 0)} disabled={busy} />}
       {error && <Message tone="error">{error}</Message>}
-      <Button label="Submit for verification" busy={busy} disabled={!selection || !label.trim()} onPress={() => void submit()} />
+      <Button label="Confirm location" busy={busy} disabled={!selection || !label.trim()} onPress={() => void submit()} />
       {state !== 'NOT_SUBMITTED' && <Button label="Cancel location changes" secondary disabled={busy} onPress={() => {
         setEditing(false); setLabel(''); setSelection(null); setError('');
       }} />}

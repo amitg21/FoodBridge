@@ -248,17 +248,28 @@ def test_normalized_digest_ignores_equivalent_array_order_and_utc_offset(creatio
     assert request_digest(org_id, "first") != request_digest(org_id, "second")
 
 
-def test_showcase_requires_explicit_mode_and_five_fields(creation, monkeypatch):
+def test_showcase_requires_explicit_mode_and_bounded_items(creation, monkeypatch):
     monkeypatch.delenv("FOODBRIDGE_DEMO_MODE", raising=False)
     assert DemoSettings(_env_file=None).demo_mode is False
-    payload = creation.model_dump(exclude={"safety", "preparation_at"})
+    items = [{"name": "Fictional stew", "category": "COOKED_VEG"}, {"name": "Bread"}]
+    payload = {
+        "items": items,
+        "location_id": creation.location_id,
+        "collection_deadline": creation.collection_deadline,
+    }
     synthetic = SyntheticDonationCreate.model_validate(payload)
+    assert [item.name for item in synthetic.items] == ["Fictional stew", "Bread"]
     with pytest.raises(ValidationError):
         DonationCreate.model_validate(payload)
     for extra in (
         {"safety": None},
         {"preparation_at": None},
         {"listing_kind": "SYNTHETIC"},
+        {"total_servings": 10},
+        {"items": []},
+        {"items": items * 11},
+        {"items": [{"name": "   "}]},
+        {"items": [{"name": "Bread", "servings": 3}]},
     ):
         with pytest.raises(ValidationError):
             SyntheticDonationCreate.model_validate(payload | extra)

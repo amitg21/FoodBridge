@@ -5,7 +5,13 @@
 
 **Checkpoint 3 accepted and frozen on 2026-12-11.** Verified donor owners issue OTPs and verified recipient owners confirm simulated pickup exactly once. Donors manage actionable listings in Donations and view completed, expired, cancelled and closed listings in History. A valid donor OTP can return after backgrounding or switching back to the issuing account once the server confirms it is current. Both MySQL schemas reached `0009`, the latest mobile regression passed 124 tests, and all ten final Android retention checks passed. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Checkpoint 3 acceptance](docs/SHOWCASE_CHECKPOINT_3.md) · [Checkpoint 2 acceptance](docs/SHOWCASE_CHECKPOINT_2.md)
 
-Checkpoint 5 adds role-specific Home dashboards, backend-derived synthetic statistics, final UI redesign and portfolio preparation. Home becomes the default authenticated root in Checkpoint 5. [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+**Next milestone is Checkpoint 5.** Plan role-specific Home dashboards, backend-derived synthetic statistics, the final UI redesign and portfolio preparation. Home becomes the default authenticated root. [Checkpoint 5 handoff](docs/CHECKPOINT_5_HANDOFF.md) · [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
+## Showcase walkthrough
+
+FoodBridge opens on the signed-in organisation's Home. A donor lists one or more fictional food items with one pickup place and deadline. One verified recipient organisation reserves the whole donation and confirms pickup with a donor-issued in-app code. Home shows confirmed pickups from committed handovers, with current activity shown separately.
+
+Use Windows PowerShell 5.1, native MySQL and a physical Android 13 phone with Expo Go `58.0.5` over USB. The walkthrough covers setup, reserving a multi-item donation, OTP confirmation, screenshot capture and acceptance. [Windows and Android walkthrough](docs/SHOWCASE_CHECKPOINT_5.md) · [Architecture diagrams](docs/ARCHITECTURE.md)
 
 ## Run the mobile app on Windows
 
@@ -60,20 +66,13 @@ Set-Location backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
 ```
 
-From the repo root in a second PowerShell window, forward the API and Metro ports and start Expo. Use the `adb.exe` from your Android SDK if it is installed at a different path.
+In a second PowerShell window at the repo root, start the USB launcher. Install the locked dependencies with `npm --prefix .\mobile ci` once on a fresh checkout.
 
 ```powershell
-$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
-& $adb devices
-& $adb -d reverse tcp:8000 tcp:8000
-& $adb -d reverse tcp:8081 tcp:8081
-Set-Location mobile
-npm ci
-$env:EXPO_PUBLIC_API_BASE_URL = 'http://127.0.0.1:8000/api/v1'
-npm exec -- expo start --go --localhost --port 8081 --clear
+npm --prefix .\mobile run android:usb
 ```
 
-Scan Expo's QR code in Expo Go with the USB cable connected. If the scanner cannot open the local URL, use Expo Go's manual URL entry with `exp://127.0.0.1:8081`.
+Keep the launcher running. It uses the locked local Expo CLI, checks Metro on port `8081`, and opens `exp://127.0.0.1:8081` in Expo Go. It restores the API and Metro forwards when the phone reconnects. If it waits for an authorised device, unlock the phone and approve USB debugging. If another project uses port `8081`, stop its Metro terminal first. A FastAPI warning means Expo can open while sign-in and pickups await the backend.
 
 ### Trusted private Wi-Fi on Windows
 

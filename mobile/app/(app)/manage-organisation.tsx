@@ -1,4 +1,4 @@
-import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
@@ -15,7 +15,7 @@ type OrganisationState =
   | { kind: 'failed'; message: string }
   | { kind: 'ready'; membership: Membership | null };
 
-function OrganisationPanel({ account, role, manage }: { account: Account; role: OrganisationType; manage: boolean }) {
+function OrganisationPanel({ account, role }: { account: Account; role: OrganisationType }) {
   const { api, session } = useSession();
   const router = useRouter();
   const [data, setData] = useState<OrganisationState>({ kind: 'loading' });
@@ -88,7 +88,7 @@ function OrganisationPanel({ account, role, manage }: { account: Account; role: 
 
   if (!membership) return <Card>
     <Heading>Set up your organisation</Heading>
-    <Copy>Create a fictional {role.toLowerCase()} organisation to request verification.</Copy>
+    <Copy>Create your {role.toLowerCase()} organisation to request verification.</Copy>
     <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={160}
       error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
     {error ? <Message tone="error">{error} Check whether an organisation already exists before resubmitting.</Message> : null}
@@ -99,9 +99,6 @@ function OrganisationPanel({ account, role, manage }: { account: Account; role: 
   const verification = membership.organisation.verification_status;
   const status = verificationLabels[verification];
   const verified = verification === 'VERIFIED';
-  if (!manage && verified) {
-    return <Redirect href={role === 'DONOR' ? '/donations' : '/browse'} />;
-  }
   return <Card>
     <Heading>{membership.organisation.name}</Heading>
     {verified ? <Text accessibilityLabel="Organisation verified" accessibilityLiveRegion="polite" style={styles.verified}>
@@ -112,7 +109,7 @@ function OrganisationPanel({ account, role, manage }: { account: Account; role: 
       {(verification !== 'PENDING' || membership.location_review?.review_state === 'SUBMITTED') && <Copy>{status.detail}</Copy>}
     </>}
     <PrimaryLocation key={membership.organisation.id} membership={membership} refreshed={load} />
-    {manage && role === 'DONOR' && <Button label="Manage pickup locations" secondary onPress={() => router.push('/locations')} />}
+    {role === 'DONOR' && <Button label="Manage pickup locations" secondary onPress={() => router.push('/locations')} />}
     {mode === 'owner' && <>
       <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={160}
         error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
@@ -134,20 +131,14 @@ const styles = StyleSheet.create({
   },
 });
 
-export default function HomeScreen() {
-  const { manage } = useLocalSearchParams<{ manage?: string }>();
-  const { session, state } = useSession();
+export default function ManageOrganisationScreen() {
+  const { state } = useSession();
   if (state.status !== 'signed-in') return null;
   const { account } = state;
   const { role } = account;
-  return <Screen>
-    <Heading large>FoodBridge</Heading>
-    <Copy>{role === 'DONOR' ? 'Donor home' : role === 'RECIPIENT' ? 'Recipient home' : 'Account home'} · {account.display_name}</Copy>
-    {isOrganisationRole(role)
-      ? <OrganisationPanel key={account.id} account={account} role={role} manage={manage === '1'} />
-      : <Card><Copy>{role === 'ADMIN'
-          ? 'Use the documented backend workflow to verify organisations.'
-          : 'Collection features are planned for a later phase.'}</Copy></Card>}
-    <Button label="Sign out" secondary onPress={() => void session.logout()} />
+  if (!isOrganisationRole(role)) return null;
+  return <Screen underHeader>
+    <Heading>Manage organisation</Heading>
+    <OrganisationPanel key={account.id} account={account} role={role} />
   </Screen>;
 }

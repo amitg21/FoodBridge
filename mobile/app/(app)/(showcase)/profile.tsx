@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 
-import { Button, Copy, Heading, Screen } from '../../../components/form';
+import { Button, Card, Copy, Heading, Screen } from '../../../components/form';
 import { isOrganisationRole } from '../../../services/auth-api';
 import { useSession } from '../../../services/session-provider';
 
@@ -11,10 +11,12 @@ export default function ProfileScreen() {
   const { account } = state;
   return <Screen aboveTabs={isOrganisationRole(account.role)}>
     <Heading>Profile</Heading>
+    <Card>
       <Heading>{account.display_name}</Heading>
       <Copy>{account.email}</Copy>
-      <Copy>Role · {account.role.toLowerCase()}</Copy>
-    {isOrganisationRole(account.role) && <Button label="Manage organisation" secondary onPress={() => router.push({ pathname: '/home', params: { manage: '1' } })} />}
-    <Button label="Sign out" onPress={() => void session.logout()} />
+      <Copy>{account.role === 'DONOR' ? 'Donor account' : 'Recipient account'}</Copy>
+      {isOrganisationRole(account.role) && <Button label="Manage organisation" secondary onPress={() => router.push('/manage-organisation')} />}
+    </Card>
+    <Button label="Sign out" secondary onPress={() => void session.logout()} />
   </Screen>;
 }

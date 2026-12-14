@@ -30,7 +30,7 @@ from app.schemas.reservation_otp import (
 from app.services.organisations import active_actor, forbidden, not_found
 from app.services.reservation_expiry import (
     outstanding_issuance,
-    release_servings,
+    release_pickups,
     reservation_event,
     reservation_unavailable,
 )
@@ -352,13 +352,11 @@ class ReservationOtpService:
                 current.code_digest, self._mac("code", row.id, issuance_id, code)
             ):
                 donation = handover.donation
-                if (
-                    donation.completed_servings + donation.reserved_servings
-                    > donation.total_servings
-                ):
-                    raise reservation_unavailable()
-                release_servings(donation, row.servings, now)
-                donation.completed_servings += row.servings
+                release_pickups(donation, row.servings or 0, now)
+                if row.servings is None:
+                    donation.lifecycle = "CLOSED"
+                else:
+                    donation.completed_servings += row.servings
                 row.status, row.ended_at = "COMPLETED", now
                 stamp_update(row, now)
                 current.consumed_at = now
