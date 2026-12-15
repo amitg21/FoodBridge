@@ -10,12 +10,13 @@ from sqlalchemy import (
     Computed,
     ForeignKey,
     Index,
+    LargeBinary,
     PrimaryKeyConstraint,
     String,
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.mysql import DATETIME, DECIMAL, INTEGER, TINYINT
+from sqlalchemy.dialects.mysql import DATETIME, DECIMAL, INTEGER, MEDIUMBLOB, TINYINT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -117,6 +118,9 @@ class Donation(UpdatedRecord, Base):
     food_name: Mapped[str | None] = mapped_column(String(160))
     food_items: Mapped[list[dict[str, str | None]] | None] = mapped_column(
         JSON(none_as_null=True)
+    )
+    photo_jpeg: Mapped[bytes | None] = mapped_column(
+        MEDIUMBLOB().with_variant(LargeBinary(), "sqlite"), deferred=True
     )
     listing_kind: Mapped[str] = mapped_column(
         String(9, collation=EXACT_COLLATION), server_default=text("'DECLARED'")

@@ -4,8 +4,8 @@ import { Alert } from 'react-native';
 
 import { donationStatus, foodItemNames } from '../services/donation-display';
 import { canChangeResource } from '../services/supply-demand-access';
-import { categories, lifecycles, urgencies } from '../services/supply-demand-contracts';
-import type { Category, DonationSummary, FoodRequestDetail, Lifecycle, Urgency } from '../services/supply-demand-contracts';
+import { lifecycles, urgencies } from '../services/supply-demand-contracts';
+import type { DonationFilters, DonationSummary, FoodRequestDetail, Lifecycle, Urgency } from '../services/supply-demand-contracts';
 import { compareTimestamps } from '../services/supply-demand-time';
 import { displayLocalTime, recoveryTarget, reviewPatch, routeRecordId } from '../services/workflow-screen-policy';
 import type { WorkflowRecord } from '../services/workflow-screen-policy';
@@ -14,7 +14,7 @@ import { PostFoodForm } from './post-food-form';
 import { DonationPickups } from './pickups';
 import { FoodRequestForm } from './food-request-form';
 import { Busy, Button, Copy, Message, Screen } from './form';
-import { DemoHeading, Dropdown, ListingRow, ShowcaseList } from './showcase';
+import { DemoHeading, Dropdown, FilterChips, ListingRow, ShowcaseList } from './showcase';
 import { useWorkflowAccess, useWorkflowDetail, useWorkflowPages } from './use-workflow';
 import type { ScopedView } from './use-workflow';
 import { choices, readable } from './workflow-fields';
@@ -23,6 +23,15 @@ import { mutationPending, useMutationState, WorkflowMutation } from './workflow-
 type Workflow = 'donations' | 'requests';
 type Mode = 'dashboard' | 'history' | 'new' | 'detail' | 'edit';
 type Row = DonationSummary | FoodRequestDetail;
+type DonationStatusFilter = NonNullable<DonationFilters['status']> | 'ALL';
+
+const activeFilters = [
+  { value: 'ALL', label: 'All' }, { value: 'RESERVED', label: 'Reserved' }, { value: 'AVAILABLE', label: 'Available' },
+] as const;
+const historyFilters = [
+  { value: 'ALL', label: 'All' }, { value: 'COMPLETED', label: 'Completed' },
+  { value: 'CANCELLED', label: 'Cancelled' }, { value: 'EXPIRED', label: 'Expired' },
+] as const;
 
 function title(row: Row) {
   if ('items' in row) return foodItemNames(row.items);
@@ -44,7 +53,7 @@ function RecordCard({ record, now }: { record: WorkflowRecord; now: Date }) {
   if ('donor_org_id' in record) {
     const deadlineElapsed = record.deadline_elapsed || compareTimestamps(record.collection_deadline, now.toISOString()) <= 0;
     const items = record.listing_kind === 'SYNTHETIC' ? record.items : [{ name: record.food_name, category: record.category }];
-    return <FoodListingDetails items={items} deadline={record.collection_deadline}
+    return <FoodListingDetails items={items} deadline={record.collection_deadline} photo={'items' in record ? record.photo_base64 : undefined}
       status={donationStatus({ ...record, deadline_elapsed: deadlineElapsed })}>
       {record.listing_kind === 'DECLARED' && <Copy>Previously declared donation</Copy>}
     </FoodListingDetails>;
@@ -97,7 +106,7 @@ function canWrite(view: ScopedView, workflow: Workflow) {
 function RecordList({ view, workflow, history }: { view: ScopedView; workflow: Workflow; history: boolean }) {
   const router = useRouter();
   const [lifecycle, setLifecycle] = useState<Lifecycle | 'ALL'>(history ? 'ALL' : 'OPEN');
-  const [category, setCategory] = useState<Category | 'ALL'>('ALL');
+  const [status, setStatus] = useState<DonationStatusFilter>('ALL');
   const [urgency, setUrgency] = useState<Urgency | 'ALL'>('ALL');
   const { scope, supplyDemand, lookup, refresh } = view;
   const state = useMutationState(view, workflow);
@@ -107,10 +116,10 @@ function RecordList({ view, workflow, history }: { view: ScopedView; workflow: W
     const page = { limit, offset, lifecycle: lifecycle === 'ALL' ? undefined : lifecycle };
     return workflow === 'donations'
       ? supplyDemand.donations.list(scope, { ...page, view: history ? 'history' : 'active',
-        lifecycle: undefined, category: category === 'ALL' ? undefined : category })
+        lifecycle: undefined, status: status === 'ALL' ? undefined : status })
       : supplyDemand.requests.list(scope, { ...page, urgency: urgency === 'ALL' ? undefined : urgency });
-  }, [scope, supplyDemand, workflow, lifecycle, category, urgency, history]);
-  const { snapshot, more } = useWorkflowPages<Row>(view, `${history}/${lifecycle}/${category}/${urgency}`, read);
+  }, [scope, supplyDemand, workflow, lifecycle, status, urgency, history]);
+  const { snapshot, more } = useWorkflowPages<Row>(view, `${history}/${lifecycle}/${status}/${urgency}`, read);
   const fresh = lookup.fresh && snapshot?.readOnly === false;
   const items = snapshot?.items ?? [];
   const now = new Date();
@@ -127,32 +136,36 @@ function RecordList({ view, workflow, history }: { view: ScopedView; workflow: W
   return <ShowcaseList items={items} aboveTabs={workflow === 'donations'}
     refresh={() => void refresh()} refreshing={snapshot?.status === 'refreshing'}
     header={<>
-        <DemoHeading title={workflow === 'donations' ? history ? 'Donation history' : 'My donations'
+        <DemoHeading title={workflow === 'donations' ? history ? 'Donation history' : 'Donations'
           : history ? 'Request history' : 'Food requests'} />
         {lookup.error ? <Message tone="error">{lookup.error}</Message> : null}
         <RecordRecovery view={view} workflow={workflow} history={history} completed={(id) => router.push(`${base}/${id}`)} />
         {canWrite(view, workflow) && !history && <Button label={workflow === 'donations' ? 'Post food' : 'New request'}
           disabled={!fresh || mutationPending(state)} onPress={() => router.push(`${base}/new`)} />}
-        {workflow === 'donations' && !history && view.supplyDemand.scope.membership().value?.organisation.verification_status === 'VERIFIED' &&
-          <Button label="Find recipient organisations" secondary onPress={() => router.push('/recipient-discovery')} />}
-        {!canWrite(view, workflow) && <Copy>A verified organisation owner can publish and manage {noun}.</Copy>}
+        {workflow === 'donations' && !history && view.access.canDiscoverRecipients &&
+          <Button label="Discover recipients" icon="place" secondary onPress={() => router.push('/recipient-discovery')} />}
+        {!canWrite(view, workflow) && <Copy>{workflow === 'donations' ? 'The donor profile owner can post and manage donations.' :
+          'A verified organisation owner can publish and manage food requests.'}</Copy>}
         {history && workflow === 'requests' && <Dropdown label="Status" value={lifecycle} onChange={setLifecycle} options={[
           { value: 'ALL', label: 'All lifecycles' }, ...choices(lifecycles),
         ]} disabled={!lookup.fresh} />}
         {workflow === 'donations'
-          ? <Dropdown label="Meal type" value={category} onChange={setCategory} disabled={!lookup.fresh}
-            options={[{ value: 'ALL', label: 'All categories' }, ...choices(categories)]} />
+          ? <FilterChips label="Donation status" value={status} onChange={setStatus} disabled={!lookup.fresh}
+            options={history ? historyFilters : activeFilters} />
           : <Dropdown label="Urgency" value={urgency} onChange={setUrgency} disabled={!lookup.fresh}
             options={[{ value: 'ALL', label: 'All urgency levels' }, ...choices(urgencies)]} />}
         {(!snapshot || snapshot.status === 'loading') && !lookup.error && <Busy label={`Loading ${noun}.`} />}
         {items.length > 0 && !fresh && <Message>Previously loaded records are read-only until refreshed.</Message>}
         {snapshot?.error ? <Message tone="error">{snapshot.error.message}</Message> : null}
+        {(lookup.error || snapshot?.error) && <Button label="Try again" secondary onPress={() => void refresh()} />}
         {snapshot?.status === 'empty' && <Copy>No {noun} match these filters.</Copy>}
       </>}
-      row={(item) => <ListingRow title={title(item)} onPress={() => router.push(`${base}/${item.id}`)}>
-        {'donor_org_id' in item ? donationStatus(item) :
+      row={(item) => <ListingRow title={title(item)} onPress={() => router.push(`${base}/${item.id}`)}
+        badge={'donor_org_id' in item ? donationStatus(item) :
           item.lifecycle === 'OPEN' && compareTimestamps(until(item), now.toISOString()) <= 0 ? 'Pickup window ended' : readable(item.lifecycle)}
-        {'\n'}{displayLocalTime(until(item))}
+        action={'status' in item && item.status === 'RESERVED' && <Button label="Show handover code" icon="key"
+          secondary onPress={() => router.push(`${base}/${item.id}`)} />}>
+        Pickup by {displayLocalTime(until(item))}
       </ListingRow>}
       footer={snapshot?.nextOffset != null && <Button label="Load more" secondary disabled={!fresh}
         busy={snapshot.status === 'loading-more'} onPress={() => void more()} />} />;
@@ -217,7 +230,8 @@ function RecordScreen({ view, workflow, id, mode }: { view: ScopedView; workflow
   return <Screen underHeader={workflow === 'donations'} refresh={donationDetail ? refresh : undefined}
     refreshing={lookup.checked && !lookup.fresh && !lookup.error || detail.status === 'refreshing'}>
     <DemoHeading title={create ? workflow === 'donations' ? 'Post food' : 'New request'
-      : editing ? `Edit ${noun}` : current ? title(current) : `${readable(noun)} details`} />
+      : editing ? `Edit ${noun}` : `${readable(noun)} details`}
+      subtitle={create && workflow === 'donations' ? 'List the food available for collection.' : undefined} />
     {lookup.error ? <Message tone="error">{lookup.error}</Message> : null}
     <RecordRecovery view={view} workflow={workflow} completed={(receiptId) => {
       if (mode === 'detail' && id === receiptId) void refresh();
@@ -236,12 +250,13 @@ function RecordScreen({ view, workflow, id, mode }: { view: ScopedView; workflow
       <DonationPickups view={view} donationId={id} now={now.getTime()}
         category={open && Date.parse(current.collection_deadline) > now.getTime() ? 'active' : 'history'} />
     </>}
-    {create && !canCreate && <Message>Publishing requires a verified organisation owner.</Message>}
+    {create && !canCreate && <Message>{workflow === 'donations' ? 'Posting is unavailable for this account.' :
+      'Publishing requires a verified organisation owner.'}</Message>}
     {editing && current && !showForm && <Message>This record is read-only here.</Message>}
     {showForm && (workflow === 'donations'
       ? <PostFoodForm view={view} current={current && 'items' in current ? current : undefined} disabled={disabled}
-          post={(input) => {
-            if (view.ticket()() && canCreate) void supplyDemand.mutations.submit(supplyDemand.donations.postFood(scope, input));
+          post={(input, photo) => {
+            if (view.ticket()() && canCreate) void supplyDemand.mutations.submit(supplyDemand.donations.postFood(scope, input, photo));
           }} edit={(patch) => {
             if (id) saveEdit(() => {
               void supplyDemand.mutations.submit(supplyDemand.donations.editFood(scope, id, patch));

@@ -1,16 +1,16 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, Linking } from 'react-native';
 
 import { foodItemNames } from '../services/donation-display';
 import type { PickupSummary, PickupView } from '../services/reservations-api';
 import { canShowPickupDetails, pickupDisplayAddress } from '../services/pickup-policy';
 import { displayLocalTime, routeRecordId } from '../services/workflow-screen-policy';
 import { FoodItemList } from './food-listing-details';
-import { Busy, Button, Copy, Heading, Message, Screen } from './form';
+import { Busy, Button, Card, Copy, Heading, Message, Screen, SectionLabel, Tag } from './form';
 import { PickupOtp } from './pickup-otp';
 import { PickupDirections } from './pickup-directions';
-import { DemoHeading, Dropdown, ListingRow, ShowcaseList } from './showcase';
+import { DemoHeading, ListingRow, ShowcaseList } from './showcase';
 import { useWorkflowAccess, useWorkflowDetail, useWorkflowPages } from './use-workflow';
 import type { ScopedView } from './use-workflow';
 import { readable } from './workflow-fields';
@@ -67,30 +67,50 @@ export function Pickups({ detail = false }: { detail?: boolean }) {
 }
 
 function PickupList({ view }: { view: ScopedView }) {
-  const [category, setCategory] = useState<PickupView>('active');
-  const { snapshot, more } = usePickupPage(view, category);
+  const active = usePickupPage(view, 'active');
+  const { snapshot, more } = usePickupPage(view, 'history');
   const router = useRouter();
   const { lookup, refresh } = view;
-  const [updated, setUpdated] = useState(false);
-  return <ShowcaseList items={snapshot?.items ?? []} refreshing={snapshot?.status === 'refreshing'} refresh={() => void refresh()}
+  const [notice, setNotice] = useState('');
+  const [first, ...other] = active.snapshot?.items ?? [];
+  return <ShowcaseList items={snapshot?.items ?? []} refreshing={snapshot?.status === 'refreshing' || active.snapshot?.status === 'refreshing'} refresh={() => void refresh()}
     header={<>
       <DemoHeading title="Pickups" />
-      <PickupRecovery view={view} completed={() => { setUpdated(true); void refresh(); }} />
-      {updated && <Message>Pickups updated.</Message>}
-      <Dropdown label="Show" value={category} options={[...pickupViews]} onChange={setCategory} />
-      {lookup.error || snapshot?.error ? <Message tone="error">{lookup.error || snapshot?.error?.message}</Message> : null}
-      {!snapshot && !lookup.error && <Busy label="Loading pickups" />}
-      {snapshot?.status === 'empty' && <Copy>{category === 'active' ? 'No upcoming pickups.' : 'No reservation history.'}</Copy>}
+      <SectionLabel>Active reservation</SectionLabel>
+      <PickupRecovery view={view} completed={() => { setNotice('Pickups updated.'); void refresh(); }} />
+      {notice && <Message>{notice}</Message>}
+      {lookup.error || active.snapshot?.error || snapshot?.error ?
+        <Message tone="error">{lookup.error || active.snapshot?.error?.message || snapshot?.error?.message}</Message> : null}
+      {!active.snapshot && !lookup.error && <Busy label="Loading pickups" />}
+      {first && active.snapshot?.readOnly === false && lookup.fresh &&
+        <PickupContent view={view} id={first.id} confirmed={() => setNotice('Pickup confirmed.')} />}
+      {first && (active.snapshot?.readOnly || !lookup.fresh) && <Copy>Pickup location and handover code are hidden until access is confirmed.</Copy>}
+      {other.map((item) => <ListingRow key={item.id} title={item.organisation_name} badge="Ready for pickup"
+        onPress={() => router.push(`/pickups/${item.id}`)}>{foodItemNames(item.items)}</ListingRow>)}
+      {active.snapshot?.nextOffset != null && <Button label="Load more active pickups" secondary disabled={!lookup.fresh}
+        busy={active.snapshot.status === 'loading-more'} onPress={() => void active.more()} />}
+      {active.snapshot?.status === 'empty' && <Copy>No upcoming pickups.</Copy>}
+      <SectionLabel>Pickup history</SectionLabel>
+      {snapshot?.status === 'empty' && <Copy>No reservation history.</Copy>}
       {snapshot?.readOnly && snapshot.items.length > 0 && <Copy>Showing the last loaded pickups.</Copy>}
     </>}
-    row={(item) => <ListingRow title={foodItemNames(item.items)} onPress={() => router.push(`/pickups/${item.id}`)}>
-      {item.organisation_name}{'\n'}{itemStatus(item)}
+    row={(item) => <ListingRow title={foodItemNames(item.items)} badge={readable(item.status)} onPress={() => router.push(`/pickups/${item.id}`)}>
+      {item.organisation_name} · {displayLocalTime(item.ended_at ?? item.expires_at)}
     </ListingRow>}
     footer={snapshot?.nextOffset != null && <Button label="Load more" secondary disabled={!lookup.fresh}
       busy={snapshot.status === 'loading-more'} onPress={() => void more()} />} />;
 }
 
 function PickupDetail({ view, id }: { view: ScopedView; id: string }) {
+  return <Screen underHeader>
+    <DemoHeading title="Pickup details" />
+    <PickupRecovery view={view} completed={() => void view.refresh()} />
+    <PickupContent view={view} id={id} />
+    <Button label="Refresh pickup" onPress={() => void view.refresh()} secondary />
+  </Screen>;
+}
+
+function PickupContent({ view, id, confirmed }: { view: ScopedView; id: string; confirmed?: () => void }) {
   const { scope, supplyDemand, lookup, refresh } = view;
   const { reservations, mutations } = supplyDemand;
   const read = useCallback(() => reservations.detail(scope, id), [scope, reservations, id]);
@@ -135,25 +155,57 @@ function PickupDetail({ view, id }: { view: ScopedView; id: string }) {
   useEffect(() => {
     if (row && row.status !== 'ACTIVE') reservations.clearOtpRecovery(scope, id);
   }, [id, reservations, row, scope]);
-  return <Screen underHeader>
-    <DemoHeading title="Pickup details" />
-    <PickupRecovery view={view} completed={() => void refresh()} />
+  return <>
     {error ? <Message tone="error">{error}</Message> : null}
     {!row && !error && <Busy label="Loading pickup" />}
-    {row && <>
-      <Copy>{row.organisation_name}</Copy>
+    {row && <Card>
+      <Heading>{row.organisation_name}</Heading>
+      <Tag tone={active ? 'success' : 'neutral'}>{active ? 'Ready for pickup' : readable(row.status === 'ACTIVE' ? 'EXPIRED' : row.status)}</Tag>
       <Copy>{itemStatus(row.status === 'ACTIVE' && !active ? { ...row, status: 'EXPIRED', ended_at: row.expires_at } : row)}</Copy>
       <FoodItemList items={row.items} />
       {visible && row.pickup ? <>
-        <Heading>Pickup location</Heading>
+        <SectionLabel>Pickup location</SectionLabel>
         <Copy>{row.pickup.label}{address ? `\n${address}` : ''}</Copy>
         <PickupDirections key={`${id}/${lookup.version}`} view={view} id={id} expiresAt={row.expires_at} />
       </> : active && <Copy>Pickup details are currently unavailable. Refresh to check access.</Copy>}
+      {visible && row.pickup_phone && <PartnerCall view={view} expiresAt={row.expires_at} read={read} />}
       {canCancel && <Button label="Cancel pickup" onPress={confirmCancel} secondary />}
-      {canCancel && visible && <PickupOtp view={view} id={id} donor={false} reconcile={refresh} />}
-    </>}
-    <Button label="Refresh pickup" onPress={() => void refresh()} secondary />
-  </Screen>;
+      {canCancel && visible && <PickupOtp view={view} id={id} donor={false} reconcile={refresh} confirmed={confirmed} />}
+    </Card>}
+  </>;
+}
+
+function PartnerCall({ view, expiresAt, read }: {
+  view: ScopedView; expiresAt: string; read: () => Promise<{ pickup_phone?: string }>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function call() {
+    const ticket = view.ticket();
+    if (!ticket() || Date.parse(expiresAt) <= Date.now()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { pickup_phone } = await read();
+      if (!ticket() || Date.parse(expiresAt) <= Date.now()) return;
+      if (pickup_phone) await Linking.openURL(`tel:${pickup_phone}`);
+      else setError('The pickup partner is no longer sharing a phone number.');
+    } catch { if (ticket()) setError('The pickup phone is unavailable. Refresh and try again.'); }
+    finally { setBusy(false); }
+  }
+  return <>
+    <Button label="Call pickup partner" icon="phone" busy={busy} secondary onPress={() => void call()} />
+    {error && <Message tone="error">{error}</Message>}
+  </>;
+}
+
+function DonorPartnerPhone({ view, donationId, item }: { view: ScopedView; donationId: string; item: PickupSummary }) {
+  const { scope, supplyDemand } = view;
+  const read = useCallback(() => supplyDemand.reservations.donorDetail(scope, donationId, item.id),
+    [scope, supplyDemand, donationId, item.id]);
+  const detail = useWorkflowDetail(view, item.id, read, false);
+  return detail.data?.pickup_phone && !detail.readOnly && view.lookup.fresh
+    ? <PartnerCall view={view} expiresAt={item.expires_at} read={read} /> : null;
 }
 
 export function DonationPickups({ view, donationId, category, now }: {
@@ -176,6 +228,7 @@ export function DonationPickups({ view, donationId, category, now }: {
     {!history && fresh && pickups.length === 0 && <Copy>No upcoming pickup.</Copy>}
     {(history || fresh) && pickups.map((item) => <Fragment key={item.id}>
       <Copy>{item.organisation_name}{'\n'}{itemStatus(item)}</Copy>
+      {!history && <DonorPartnerPhone view={view} donationId={donationId} item={item} />}
       {!history && access.canWriteDonations && <PickupOtp view={view} id={item.id} donor reconcile={refresh} />}
     </Fragment>)}
     {snapshot?.nextOffset != null && <Button label="Load more" disabled={!lookup.fresh} secondary

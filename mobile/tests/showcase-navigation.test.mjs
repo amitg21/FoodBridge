@@ -270,6 +270,7 @@ test('Expo resolves the same public paths, anchors donation deep links and emits
 test('the shared bar follows the active route, declares accessible labels, and keeps role order', () => {
   const { colors } = readComponent('constants/theme.ts', require);
   const { RoleBottomBar } = readComponent('components/role-bottom-bar.tsx', (name) => {
+    if (name === '@expo/vector-icons/MaterialIcons') return { default: 'MaterialIcon' };
     if (name === 'react-native') return { Pressable: 'Pressable', Text: 'Text', View: 'View',
       StyleSheet: { create: (styles) => styles, hairlineWidth: 1 } };
     if (name.endsWith('/theme')) return { colors };

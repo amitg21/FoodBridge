@@ -24,7 +24,8 @@ export function GeographyMap({ centre, pins, selected, onSelect, pin, zoomSpan }
   }, [supported, loaded, failed]);
 
   if (!supported || failed) return <>
-    <Message>{pin ? 'Map unavailable. Search to place a pin.' : 'Map unavailable. See the results below.'}</Message>
+    <Message>{pin?.onMove ? 'Map unavailable. Search to place a pin.' :
+      pin ? 'Map preview unavailable.' : 'Map unavailable. See the results below.'}</Message>
     {supported && <Button label="Retry map" secondary onPress={() => setFailed(false)} />}
   </>;
 

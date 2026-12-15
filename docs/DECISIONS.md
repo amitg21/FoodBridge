@@ -1,5 +1,17 @@
 # FoodBridge — architectural decision log
 
+## Checkpoint 5 Stitch interface and pickup contact
+
+Use the Stitch recent-handovers layout for Home. The screens display scoped server activity, native maps, actual photo uploads and live verification states. **Post food** on a Discover card opens the standard donation form. Any eligible recipient can reserve the resulting donation through Browse.
+
+Owners edit contact name, phone and email on Profile above the location rows. Owners can opt in to phone sharing with their active pickup partner. Profile contacts stay separate from sign-in credentials. Active pickup details enforce the existing reservation scope and deadline before revealing the opted-in phone. This extends matrix rows **1, 17, 19, 20, 28 and 30**. [Contact API](API.md#organisation-contact-and-pickup-phone-sharing)
+
+## Checkpoint 5 donor posting and photos
+
+A household or other donor owner can publish after setting up a display name and selecting an owned pickup place. A donor's confirmed real primary pin supports nearby discovery immediately. The administrator queue is for recipient organisations. Recipient approval still gates Browse and reservations. Existing donor restrictions, whole-donation exclusivity, private pickup snapshots and OTP handover remain in effect. Legacy declared-donation writes keep their original approval rules.
+
+An optional single photo can be attached when posting. The mobile picker converts the chosen image to a bounded JPEG. The backend decodes and re-encodes it before storing the bytes to remove the source metadata. The photo appears in the donor's own donation details and eligible recipient Browse details. The API omits bytes from list payloads and uses the existing no-store response policy. Revision `0012` adds one nullable column. This updates matrix rows **3–5, 8, 10–11, 15, 17, 19, 26, 30 and 33** for the showcase. Use fictional accounts and food photos in release evidence. [API contract](API.md#whole-donations-and-direct-reservations)
+
 ## Checkpoint 5 whole donations
 
 New synthetic listings contain an ordered list of food items and a shared pickup place and deadline. One verified recipient organisation reserves the entire listing. Cancellation releases it before the deadline. OTP confirmation closes the listing and completes the reservation once. Home counts committed confirmed pickups and keeps current activity separate. Revision `0011` preserves historical rows and the existing ownership, expiry and private pickup contracts. Already-booked split pickups can finish using the original accounting. The redesigned Browse excludes these older listings. Declared-donation and request APIs retain their original contracts. This changes matrix rows 5, 7–8, 10, 15–16, 18, 20, 28 and 36 and retains the privacy and OTP rules in 17 and 19. [API contract](API.md#whole-donations-and-direct-reservations) · [Migration and walkthrough](SHOWCASE_CHECKPOINT_5.md)

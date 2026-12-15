@@ -1,17 +1,18 @@
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
-import type { TextInputProps } from 'react-native';
+import type { StyleProp, TextInputProps, ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, spacing, typography } from '../constants/theme';
 
-export function Screen({ children, centered = false, underHeader = false, aboveTabs = false, refresh, refreshing = false }: {
+export function Screen({ children, centered = false, underHeader = false, aboveTabs = false, refresh, refreshing = false, footer }: {
   children: ReactNode; centered?: boolean; underHeader?: boolean; aboveTabs?: boolean;
-  refresh?: () => void; refreshing?: boolean;
+  refresh?: () => void; refreshing?: boolean; footer?: ReactNode;
 }) {
   const edges = ['left', 'right', ...(!underHeader ? ['top'] as const : []), ...(!aboveTabs ? ['bottom'] as const : [])] as const;
   return (
@@ -21,6 +22,7 @@ export function Screen({ children, centered = false, underHeader = false, aboveT
           refreshControl={refresh && <RefreshControl colors={[colors.primary]} refreshing={refreshing} onRefresh={refresh} />}>
           <View style={styles.column}>{children}</View>
         </ScrollView>
+        {footer && <View style={styles.footer}><View style={styles.column}>{footer}</View></View>}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -33,8 +35,7 @@ export function Heading({ children, large = false }: { children: ReactNode; larg
 export function Brand({ compact = false }: { compact?: boolean }) {
   return <View style={styles.brandLockup}>
     <View accessible={false} importantForAccessibility="no-hide-descendants" style={styles.brandTile}>
-      <View style={styles.bridgeArch} />
-      <View style={styles.bridgeDeck} />
+      <MaterialIcons name="eco" size={24} color={colors.surface} />
     </View>
     <Text style={compact ? styles.brandCompact : styles.brand}>FoodBridge</Text>
   </View>;
@@ -44,8 +45,16 @@ export function Copy({ children }: { children: ReactNode }) {
   return <Text style={styles.copy}>{children}</Text>;
 }
 
-export function Card({ children }: { children: ReactNode }) {
-  return <View style={styles.card}>{children}</View>;
+export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <View style={[styles.card, style]}>{children}</View>;
+}
+
+export function SectionLabel({ children }: { children: ReactNode }) {
+  return <Text accessibilityRole="header" style={styles.sectionLabel}>{children}</Text>;
+}
+
+export function Tag({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'success' | 'error' }) {
+  return <Text style={[styles.tag, tone === 'success' && styles.tagSuccess, tone === 'error' && styles.error]}>{children}</Text>;
 }
 
 export function Message({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'error' }) {
@@ -58,8 +67,9 @@ export function Busy({ label }: { label: string }) {
   </View>;
 }
 
-export function Button({ label, onPress, secondary = false, busy = false, disabled = false, accessibilityLabel }: {
+export function Button({ label, onPress, secondary = false, busy = false, disabled = false, accessibilityLabel, icon }: {
   label: string; onPress: () => void; secondary?: boolean; busy?: boolean; disabled?: boolean; accessibilityLabel?: string;
+  icon?: keyof typeof MaterialIcons.glyphMap;
 }) {
   return <Pressable
     accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled: disabled || busy, busy }}
@@ -67,6 +77,7 @@ export function Button({ label, onPress, secondary = false, busy = false, disabl
     style={({ pressed }) => [styles.button, secondary && styles.secondary, (pressed || disabled || busy) && styles.dimmed]}
   >
     {busy && <ActivityIndicator color={secondary ? colors.primaryDark : colors.surface} />}
+    {!busy && icon && <MaterialIcons accessible={false} name={icon} size={21} color={secondary ? colors.primaryDark : colors.surface} />}
     <Text style={[styles.buttonText, secondary && styles.secondaryText]}>{label}</Text>
   </Pressable>;
 }
@@ -136,32 +147,34 @@ export function Checks<T extends string>({ label, values, options, onChange, dis
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   fill: { flex: 1 },
-  scroll: { flexGrow: 1, paddingHorizontal: spacing.large, paddingVertical: spacing.large },
+  scroll: { flexGrow: 1, paddingHorizontal: spacing.medium, paddingTop: spacing.large, paddingBottom: spacing.medium },
   centered: { justifyContent: 'center' },
-  column: { width: '100%', maxWidth: 500, alignSelf: 'center', gap: spacing.medium },
+  column: { width: '100%', maxWidth: 448, alignSelf: 'center', gap: spacing.medium },
+  footer: { padding: spacing.medium, backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border },
   brandLockup: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
-  brandTile: { width: 36, height: 36, borderRadius: 11, backgroundColor: colors.primary,
+  brandTile: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.primary,
     alignItems: 'center', justifyContent: 'center' },
-  bridgeArch: { width: 18, height: 9, borderTopLeftRadius: 10, borderTopRightRadius: 10,
-    borderWidth: 2, borderBottomWidth: 0, borderColor: colors.surface },
-  bridgeDeck: { width: 24, height: 2, borderRadius: 1, backgroundColor: colors.surface },
   brand: { ...typography.title, color: colors.primaryDark },
-  brandCompact: { color: colors.primaryDark, fontSize: 18, fontWeight: '800' },
-  heading: { fontSize: 27, fontWeight: '800', color: colors.text },
-  copy: { fontSize: 16, lineHeight: 24, color: colors.muted },
-  card: { padding: spacing.medium, gap: spacing.medium, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 18 },
+  brandCompact: { color: colors.text, fontSize: 20, fontWeight: '700' },
+  heading: { fontSize: 28, lineHeight: 34, fontWeight: '700', color: colors.text },
+  copy: { fontSize: 16, lineHeight: 23, color: colors.muted },
+  sectionLabel: { fontSize: 14, lineHeight: 19, color: colors.muted, fontWeight: '600' },
+  tag: { fontSize: 14, fontWeight: '600', alignSelf: 'flex-start', color: colors.muted, paddingVertical: 3,
+    paddingHorizontal: 10, borderRadius: 999, backgroundColor: colors.background },
+  tagSuccess: { color: colors.primaryDark, backgroundColor: colors.soft },
+  card: { padding: spacing.medium, gap: spacing.small, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 16 },
   message: { padding: spacing.medium, borderRadius: 12, color: colors.primaryDark, backgroundColor: colors.soft, fontSize: 15, lineHeight: 22 },
   error: { color: colors.danger, backgroundColor: colors.errorBackground },
   loading: { flexDirection: 'row', alignItems: 'center', gap: spacing.small, flexWrap: 'wrap' },
-  button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 50, gap: spacing.small, padding: 12, borderRadius: 12, backgroundColor: colors.primary },
-  buttonText: { fontSize: 16, fontWeight: '700', color: colors.surface, textAlign: 'center' },
-  secondary: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.primary },
-  secondaryText: { fontSize: 15, color: colors.primaryDark, fontWeight: '700', textAlign: 'center' },
+  button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 48, gap: spacing.small, padding: 12, borderRadius: 12, backgroundColor: colors.primary },
+  buttonText: { fontSize: 14, fontWeight: '600', color: colors.surface, textAlign: 'center', flexShrink: 1 },
+  secondary: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.inputBorder },
+  secondaryText: { fontSize: 14, color: colors.primaryDark, fontWeight: '600', textAlign: 'center' },
   dimmed: { opacity: 0.7 },
   field: { gap: 6 },
-  label: { color: colors.text, fontSize: 15, fontWeight: '700' },
-  inputRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.background, borderColor: colors.inputBorder, borderWidth: 1, borderRadius: 10 },
-  input: { flex: 1, minHeight: 50, fontSize: 16, color: colors.text, paddingHorizontal: 12 },
+  label: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  inputRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderColor: colors.inputBorder, borderWidth: 1, borderRadius: 12 },
+  input: { flex: 1, minHeight: 48, fontSize: 16, color: colors.text, paddingHorizontal: 16 },
   focused: { borderColor: colors.primary },
   toggle: { alignItems: 'center', justifyContent: 'center', minWidth: 58, minHeight: 48, paddingHorizontal: 8 },
   invalid: { borderColor: colors.danger },

@@ -16,6 +16,7 @@ from app.schemas.supply_demand import (
     SupplyDemandContract,
     Timestamp,
 )
+from app.services.donation_photos import MAX_PHOTO_BASE64
 
 
 class DeclarationPatch(SupplyDemandContract):
@@ -84,6 +85,9 @@ def integer_query(value: object) -> int:
 
 
 QueryInteger = Annotated[int, BeforeValidator(integer_query)]
+ShowcaseStatus = Literal[
+    "AVAILABLE", "RESERVED", "COMPLETED", "CANCELLED", "EXPIRED", "ARCHIVED"
+]
 
 
 class DonationFilters(SupplyDemandContract):
@@ -92,12 +96,16 @@ class DonationFilters(SupplyDemandContract):
     lifecycle: Lifecycle | None = None
     category: FoodCategory | None = None
     view: Literal["active", "history"] | None = None
+    status: ShowcaseStatus | None = None
 
 
 class SyntheticDonationCreate(SupplyDemandContract):
     location_id: UUID
     items: FoodItems
     collection_deadline: Timestamp
+    photo_base64: str | None = Field(
+        default=None, min_length=4, max_length=MAX_PHOTO_BASE64, repr=False
+    )
 
 
 class DiscoveryFilters(GeographicPageFilters):
@@ -112,6 +120,9 @@ class DiscoveryListing(SupplyDemandContract):
     donor_display_name: str
     collection_deadline: AwareDatetime
     geography: DiscoveryGeography
+    photo_base64: str | None = Field(
+        default=None, exclude_if=lambda value: value is None, repr=False
+    )
     has_active_reservation: bool = Field(
         default=False, exclude_if=lambda value: not value
     )
@@ -169,6 +180,9 @@ class DonationDetail(DonationSummary):
 class ShowcaseDonation(DonationRecord):
     listing_kind: Literal["SYNTHETIC"] = "SYNTHETIC"
     items: FoodItems
+    photo_base64: str | None = Field(
+        default=None, exclude_if=lambda value: value is None, repr=False
+    )
     status: Literal[
         "AVAILABLE", "RESERVED", "COMPLETED", "CANCELLED", "EXPIRED", "ARCHIVED"
     ]

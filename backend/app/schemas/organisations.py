@@ -15,7 +15,9 @@ from pydantic import (
     model_validator,
 )
 
+from app.schemas.auth import Credentials
 from app.schemas.geography import (
+    GeoPoint,
     LocationAssignment,
     PrimaryGeography,
     VerificationSubmissionView,
@@ -81,6 +83,38 @@ class OwnOrganisationView(BaseModel):
     organisation: OrganisationView
     membership_role: Literal["OWNER", "MEMBER"]
     location_review: VerificationSubmissionView
+
+
+PickupPhone = Annotated[str, StringConstraints(pattern=r"^\+[1-9][0-9]{7,14}$")]
+
+
+class OrganisationContact(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    name: OrganisationName | None = None
+    phone: PickupPhone | None = None
+    email: Annotated[str, Field(max_length=254)] | None = None
+    share_phone: bool = Field(default=False, strict=True)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str | None) -> str | None:
+        return Credentials.normalize_email(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def require_phone_to_share(self) -> Self:
+        if self.share_phone and self.phone is None:
+            raise ValueError("Enter a phone number to share it")
+        return self
+
+
+class OrganisationContactDetails(OrganisationContact):
+    primary_location_label: LocationLabel | None = None
+
+
+class SavedPrimaryLocation(BaseModel):
+    label: LocationLabel
+    point: GeoPoint | None
 
 
 class VerificationSubmission(BaseModel):

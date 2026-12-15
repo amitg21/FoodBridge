@@ -19,7 +19,9 @@ export type Lifecycle = typeof lifecycles[number];
 export type Urgency = typeof urgencies[number];
 export type Pagination = { limit?: number; offset?: number };
 export const donationViews = ['active', 'history'] as const;
-export type DonationFilters = Pagination & { lifecycle?: Lifecycle; category?: Category; view?: typeof donationViews[number] };
+export type DonationFilters = Pagination & {
+  lifecycle?: Lifecycle; category?: Category; view?: typeof donationViews[number]; status?: typeof showcaseStatuses[number];
+};
 export type RequestFilters = Pagination & { lifecycle?: Lifecycle; urgency?: Urgency };
 export type Page<T> = { items: T[]; limit: number; offset: number; total: number };
 export type LocationChoice = { id: string; label: string };
@@ -73,6 +75,7 @@ export type ShowcaseDonation = SyntheticDonation & Pick<TrackedResource, 'id' | 
   legacy_listing: boolean;
   status: typeof showcaseStatuses[number];
   has_reservation_history?: boolean;
+  photo_base64?: string;
 };
 export type DonationSummary = DeclaredDonationSummary | ShowcaseDonation;
 export type DonationDetail = DeclaredDonationDetail | ShowcaseDonation;
@@ -174,6 +177,12 @@ export function foodItems(value: unknown): FoodItem[] {
 }
 
 export const syntheticDonationFields = { location_id: uuid, items: foodItems, collection_deadline: utc };
+export const maxDonationPhotoChars = 524_288;
+export function donationPhoto(value: unknown): string {
+  if (typeof value !== 'string' || value.length < 4 || value.length > maxDonationPhotoChars ||
+      value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return invalidContract();
+  return value;
+}
 export const donationFields = {
   location_id: uuid,
   food_name: (value: unknown) => contractText(value, 160),
@@ -267,6 +276,7 @@ export function donationSummary(value: unknown): DonationSummary {
       lifecycle: code(source.lifecycle, lifecycles), created_at: utc(source.created_at), updated_at: utc(source.updated_at),
       deadline_elapsed: bool(source.deadline_elapsed), listing_kind: 'SYNTHETIC', legacy_listing: bool(source.legacy_listing),
       status: code(source.status, showcaseStatuses),
+      ...(source.photo_base64 === undefined ? {} : { photo_base64: donationPhoto(source.photo_base64) }),
       ...(source.has_reservation_history === undefined ? {} : { has_reservation_history: bool(source.has_reservation_history) }),
     };
   }

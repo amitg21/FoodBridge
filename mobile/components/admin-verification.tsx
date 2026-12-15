@@ -8,7 +8,9 @@ import { authMessage } from '../services/form-policy';
 import { generateOperationKey } from '../services/secure-operation-key';
 import { useSession } from '../services/session-provider';
 import { displayLocalTime } from '../services/workflow-screen-policy';
-import { Busy, Button, Card, Copy, Heading, Message } from './form';
+import { Busy, Button, Card, Copy, Message, SectionLabel, Tag } from './form';
+
+type ReviewAction = 'APPROVE' | 'REJECT';
 
 export function AdminVerification({ accountId }: { accountId: string }) {
   const { api, session } = useSession();
@@ -22,7 +24,7 @@ export function AdminVerification({ accountId }: { accountId: string }) {
   const reading = useRef(true);
   const writing = useRef(false);
   const sequence = useRef(0);
-  const retry = useRef<{ id: string; version: number; key: string } | null>(null);
+  const retry = useRef<{ id: string; version: number; action: ReviewAction; key: string } | null>(null);
 
   const currentAdmin = useCallback(() => {
     const state = session.getSnapshot();
@@ -68,35 +70,37 @@ export function AdminVerification({ accountId }: { accountId: string }) {
     };
   }, [read]));
 
-  function confirm(item: VerificationQueueItem) {
+  function confirm(item: VerificationQueueItem, action: ReviewAction) {
     const version = sequence.current;
-    Alert.alert('Verify this organisation?', item.name, [
+    const approve = action === 'APPROVE';
+    Alert.alert(approve ? 'Verify this organisation?' : 'Decline this request?', item.name, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Approve', onPress: () => void approve(item, version) },
+      { text: approve ? 'Approve' : 'Decline', style: approve ? 'default' : 'destructive',
+        onPress: () => void review(item, version, action) },
     ]);
   }
 
-  async function approve(item: VerificationQueueItem, version: number) {
+  async function review(item: VerificationQueueItem, version: number, action: ReviewAction) {
     if (!currentAdmin() || version !== sequence.current || reading.current || writing.current || error) return;
     writing.current = true;
     setApproving(item.id);
     setNotice('');
     try {
-      if (retry.current?.id !== item.id || retry.current.version !== item.verification_version) {
-        retry.current = { id: item.id, version: item.verification_version, key: generateOperationKey() };
+      if (retry.current?.id !== item.id || retry.current.version !== item.verification_version || retry.current.action !== action) {
+        retry.current = { id: item.id, version: item.verification_version, action, key: generateOperationKey() };
       }
       const { key } = retry.current;
       await session.authorized((access) => {
         if (!currentAdmin() || version !== sequence.current) throw new Error('The review changed.');
-        return api.approveOrganisation(access, item, key);
+        return api.approveOrganisation(access, item, key, action);
       });
       retry.current = null;
-      if (currentAdmin()) setNotice(`${item.name} is verified.`);
+      if (currentAdmin()) setNotice(action === 'APPROVE' ? `${item.name} is verified.` : `${item.name}’s request was declined.`);
     } catch (failure) {
       if (currentAdmin()) {
         setNotice(failure instanceof ApiError && failure.status === 409
-          ? 'This request changed. Check the refreshed queue before approving.'
-          : 'Approval could not be confirmed. Check the refreshed queue.');
+          ? 'This request changed. Check the refreshed queue before reviewing it.'
+          : 'The decision could not be confirmed. Check the refreshed queue.');
       }
     } finally {
       writing.current = false;
@@ -106,18 +110,21 @@ export function AdminVerification({ accountId }: { accountId: string }) {
   }
 
   return <>
-    <Heading>Verification requests</Heading>
+    <SectionLabel>Verification requests</SectionLabel>
     {notice && <Message>{notice}</Message>}
     {error && <Message tone="error">{error}</Message>}
     {loading && <Busy label="Loading verification requests." />}
     {!loading && !error && items.length === 0 && <Card><Copy>No organisations are waiting for verification.</Copy></Card>}
     {items.map((item) => <Card key={item.id}>
-      <Heading>{item.name}</Heading>
+      <SectionLabel>{item.name}</SectionLabel>
+      <Tag>{item.verification_status === 'SUSPENDED' ? 'Location correction' : 'Pending'}</Tag>
       <Copy>{item.type === 'DONOR' ? 'Donor' : 'Recipient'} · {item.primary.area_label}</Copy>
       <Copy>Submitted {displayLocalTime(item.submitted_at)}</Copy>
-      {item.verification_status === 'SUSPENDED' && <Copy>Suspended · location correction submitted</Copy>}
-      <Button label="Approve verification" accessibilityLabel={`Approve verification for ${item.name}`}
-        busy={approving === item.id} disabled={loading || approving !== null} onPress={() => confirm(item)} />
+      <Button label="Approve" accessibilityLabel={`Approve verification for ${item.name}`}
+        busy={approving === item.id} disabled={loading || approving !== null} onPress={() => confirm(item, 'APPROVE')} />
+      {item.verification_status === 'PENDING' && <Button label="Decline" secondary
+        accessibilityLabel={`Decline verification for ${item.name}`} disabled={loading || approving !== null}
+        onPress={() => confirm(item, 'REJECT')} />}
     </Card>)}
     {nextOffset !== null && <Button label="Load more requests" secondary disabled={loading || approving !== null}
       onPress={() => void read(nextOffset)} />}

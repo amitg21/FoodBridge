@@ -19,10 +19,13 @@ from app.schemas.organisations import (
     LocationPage,
     LocationPatch,
     LocationView,
+    OrganisationContact,
+    OrganisationContactDetails,
     OrganisationCreate,
     OrganisationPatch,
     OrganisationView,
     OwnOrganisationView,
+    SavedPrimaryLocation,
     VerificationQueue,
     VerificationRequest,
     VerificationResult,
@@ -93,6 +96,30 @@ def update_organisation(
     service: Organisations,
 ) -> OrganisationView:
     return service.update(user.id, organisation_id, body)
+
+
+@router.get("/organisations/{organisation_id}/contact")
+def get_contact(
+    organisation_id: UUID, user: CurrentUser, service: Organisations
+) -> OrganisationContactDetails:
+    return service.contact(user.id, organisation_id)
+
+
+@router.patch("/organisations/{organisation_id}/contact")
+def update_contact(
+    organisation_id: UUID,
+    body: OrganisationContact,
+    user: CurrentUser,
+    service: Organisations,
+) -> OrganisationContactDetails:
+    return service.contact(user.id, organisation_id, body)
+
+
+@router.get("/organisations/{organisation_id}/primary-location")
+def get_primary_location(
+    organisation_id: UUID, user: CurrentUser, service: Organisations
+) -> SavedPrimaryLocation | None:
+    return service.get_primary_location(user.id, organisation_id)
 
 
 @router.post("/organisations/{organisation_id}/verify")

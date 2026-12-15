@@ -20,6 +20,9 @@ export default function AuthenticatedLayout() {
     <Stack.Protected guard={role === 'DONOR' || role === 'RECIPIENT'}>
       <Stack.Screen name="manage-organisation" options={donationHeader} />
     </Stack.Protected>
+    <Stack.Protected guard={role === 'DONOR' || role === 'RECIPIENT'}>
+      <Stack.Screen name="primary-location" options={donationHeader} />
+    </Stack.Protected>
     <Stack.Protected guard={role === 'DONOR'}>
       <Stack.Screen name="recipient-discovery/index" options={donationHeader} />
       <Stack.Screen name="recipient-discovery/[id]" options={donationHeader} />

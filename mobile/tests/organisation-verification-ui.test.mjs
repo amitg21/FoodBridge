@@ -120,7 +120,7 @@ for (const [role, membership] of [['DONOR', 'OWNER'], ['RECIPIENT', 'MEMBER']]) 
 }
 
 test('focus replaces a verified status with the latest decision and restores manual refresh', async () => {
-  const screen = organisationScreen('DONOR');
+  const screen = organisationScreen('RECIPIENT');
   const blur = screen.focus();
   await screen.resolve('VERIFIED');
   assert.ok(findBadge(screen.render()));

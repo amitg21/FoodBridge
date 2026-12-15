@@ -48,6 +48,9 @@ async def handle_auth_error(_request: Request, error: AuthError) -> JSONResponse
 class AuthRoute(APIRoute):
     unavailable_message = "Authentication is unavailable."
 
+    def body_limit(self) -> int:
+        return 8192
+
     def get_route_handler(self):
         handle = super().get_route_handler()
 
@@ -57,7 +60,7 @@ class AuthRoute(APIRoute):
                     # Limit the stream before FastAPI parses JSON, including chunked bodies.
                     body = bytearray()
                     async for chunk in request.stream():
-                        if len(body) + len(chunk) > 8192:
+                        if len(body) + len(chunk) > self.body_limit():
                             raise AuthError(
                                 413, "REQUEST_TOO_LARGE", "Request body is too large."
                             )

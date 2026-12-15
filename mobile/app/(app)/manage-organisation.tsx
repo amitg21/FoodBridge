@@ -87,23 +87,25 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
   }
 
   if (!membership) return <Card>
-    <Heading>Set up your organisation</Heading>
-    <Copy>Create your {role.toLowerCase()} organisation to request verification.</Copy>
-    <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={160}
+    <Heading>{role === 'DONOR' ? 'Set up your donor profile' : 'Set up your organisation'}</Heading>
+    <Copy>{role === 'DONOR' ? 'Choose the name recipients will see on your donations.' :
+      'Create your recipient organisation to request verification.'}</Copy>
+    <Field label={role === 'DONOR' ? 'Donor display name' : 'Organisation name'} value={name} onChangeText={setName} editable={!busy} maxLength={160}
       error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
     {error ? <Message tone="error">{error} Check whether an organisation already exists before resubmitting.</Message> : null}
-    <Button label={busy ? 'Creating…' : 'Create organisation'} busy={busy} onPress={() => void save()} />
+    <Button label={busy ? 'Creating…' : role === 'DONOR' ? 'Create donor profile' : 'Create organisation'} busy={busy} onPress={() => void save()} />
     {error ? <Button label="Check for an existing organisation" secondary disabled={busy} onPress={() => void load()} /> : null}
   </Card>;
 
   const verification = membership.organisation.verification_status;
   const status = verificationLabels[verification];
   const verified = verification === 'VERIFIED';
+  const donorReady = role === 'DONOR' && verification === 'PENDING';
   return <Card>
     <Heading>{membership.organisation.name}</Heading>
     {verified ? <Text accessibilityLabel="Organisation verified" accessibilityLiveRegion="polite" style={styles.verified}>
       {'\u2713'} {status.title}
-    </Text> : <>
+    </Text> : !donorReady && <>
       <Message>{verification === 'PENDING' && (!membership.location_review || membership.location_review.review_state === 'NOT_SUBMITTED')
         ? 'Verification setup required' : status.title}</Message>
       {(verification !== 'PENDING' || membership.location_review?.review_state === 'SUBMITTED') && <Copy>{status.detail}</Copy>}
@@ -111,15 +113,15 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
     <PrimaryLocation key={membership.organisation.id} membership={membership} refreshed={load} />
     {role === 'DONOR' && <Button label="Manage pickup locations" secondary onPress={() => router.push('/locations')} />}
     {mode === 'owner' && <>
-      <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={160}
+      <Field label={role === 'DONOR' ? 'Donor display name' : 'Organisation name'} value={name} onChangeText={setName} editable={!busy} maxLength={160}
         error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
       <Button label={busy ? 'Saving…' : 'Save name'} busy={busy}
         disabled={name.trim() === membership.organisation.name} onPress={() => void save()} />
     </>}
     {error ? <Message tone="error">{error}</Message> : null}
-    {!verified && <>
+    {!verified && !donorReady && <>
       <Button label="Refresh verification status" secondary disabled={busy} onPress={() => void load()} />
-      <Copy>Verification is required to publish or manage records.</Copy>
+      {role === 'RECIPIENT' && <Copy>Verification is required to browse and reserve food.</Copy>}
     </>}
   </Card>;
 }

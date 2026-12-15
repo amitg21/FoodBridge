@@ -2,6 +2,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from sqlalchemy import case, distinct, func, select
+from sqlalchemy.orm import aliased
 
 from app.core.auth_security import utc_now
 from app.core.database import Database
@@ -9,6 +10,7 @@ from app.models import Donation, Organisation, Reservation
 from app.schemas.home import DonorActivity, DonorHome, PickupActivity, RecipientHome
 from app.services.donations import actionable_listing, membership_for
 from app.services.organisations import active_actor, forbidden, not_found
+from app.services.reservations import summary
 from app.services.supply_demand import as_utc
 
 
@@ -58,9 +60,41 @@ class HomeService:
                 query.where(scope == organisation.id)
             ).one()
 
+            partner = aliased(Organisation)
+            previews = (
+                select(
+                    Reservation,
+                    Donation.food_items,
+                    Donation.food_name,
+                    Donation.category,
+                    partner.name,
+                )
+                .join(Donation, Donation.id == Reservation.donation_id)
+                .join(
+                    partner,
+                    partner.id
+                    == (
+                        Reservation.recipient_org_id if donor else Donation.donor_org_id
+                    ),
+                )
+                .where(scope == organisation.id, Donation.listing_kind == "SYNTHETIC")
+            )
+            next_pickup = session.execute(
+                previews.where(active)
+                .order_by(Reservation.expires_at, Reservation.id)
+                .limit(1)
+            ).first()
+            recent = session.execute(
+                previews.where(completed)
+                .order_by(Reservation.ended_at.desc(), Reservation.id)
+                .limit(2)
+            ).all()
+
             totals = {
                 "confirmed_pickups": pickups,
                 "server_time": server_time,
+                "active_pickup": summary(*next_pickup, now) if next_pickup else None,
+                "recent_handovers": [summary(*row, now) for row in recent],
             }
             if not donor:
                 return RecipientHome(

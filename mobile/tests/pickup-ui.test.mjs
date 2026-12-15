@@ -26,6 +26,74 @@ function elements(children) {
   );
 }
 
+test('owners edit the primary location beside its saved preview and members only preview it', async () => {
+  const original = { label: 'Community centre', point: { latitude: 17.423456, longitude: 78.456789 } };
+  const newPoint = { latitude: 17.425678, longitude: 78.456789 };
+  const slots = [];
+  let cursor = 0;
+  let saved = original;
+  const submissions = [];
+  const { PrimaryLocation } = component('../components/primary-location.tsx', {
+    'expo-router': { useFocusEffect() {} },
+    react: {
+      useCallback: (fn) => fn,
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = initial;
+        return [slots[index], (value) => { slots[index] = value; }];
+      },
+      useRef(initial) {
+        const index = cursor++;
+        return slots[index] ??= { current: initial };
+      },
+    },
+    'react-native': {},
+    '../services/session-provider': { useSession: () => ({
+      api: { submitOrganisationLocation(_access, _id, body) { submissions.push(body); } },
+      session: { authorized: (request) => request('test-token') },
+    }) },
+    '../services/secure-operation-key': { generateOperationKey: () => 'location-change' },
+    './form': { Button: 'Button', Checks: 'Checks', Copy: 'Copy', Field: 'Field',
+      Heading: 'Heading', Message: 'Message', SectionLabel: 'SectionLabel' },
+    './geography-fields': { PickupLocationPicker: 'Picker' },
+    './geography-map': { GeographyMap: 'Map' },
+  });
+  function render(role = 'OWNER') {
+    cursor = 0;
+    return elements(PrimaryLocation({ saved, membership: {
+      organisation: { id: 'org-id', type: 'RECIPIENT', verification_status: 'VERIFIED', verification_version: 2 },
+      membership_role: role, location_review: { review_state: 'APPROVED', primary: { marker: original.point } },
+    }, refreshed: async () => { saved = { label: 'New location', point: newPoint }; } }));
+  }
+  const control = (nodes, type) => nodes.find((entry) => entry.type === type)?.props;
+  const button = (nodes, label) => nodes.find((entry) => entry.type === 'Button' && entry.props.label === label)?.props;
+
+  let nodes = render('MEMBER');
+  assert.deepEqual(control(nodes, 'Map').pin, { point: original.point, label: original.label });
+  assert.equal(button(nodes, 'Change primary location'), undefined);
+  assert.equal(button(nodes, 'Pickup places'), undefined);
+  button(render(), 'Change primary location').onPress();
+  nodes = render();
+  assert.equal(control(nodes, 'Map'), undefined);
+  assert.deepEqual(control(nodes, 'Picker').initialPoint, original.point);
+  assert.equal(control(nodes, 'Field').value, original.label);
+  assert.equal(button(nodes, 'Confirm location').disabled, true);
+  button(nodes, 'Cancel location changes').onPress();
+  assert.deepEqual(control(render(), 'Map').pin.point, original.point);
+
+  button(render(), 'Change primary location').onPress();
+  nodes = render();
+  const fixture = { source: 'real', ...newPoint };
+  control(nodes, 'Picker').onChange({ fixture, point: newPoint });
+  control(nodes, 'Field').onChangeText('New location');
+  button(render(), 'Confirm location').onPress();
+  await setImmediate();
+  assert.deepEqual(submissions, [{ fixture, expected_verification_version: 2, label: 'New location', publish_coarse_area: false }]);
+  assert.deepEqual(control(render(), 'Map').pin, { point: newPoint, label: 'New location' });
+  button(render(), 'Change primary location').onPress();
+  assert.equal(button(render(), 'Confirm location').disabled, true);
+});
+
 test('the donation shows the code controls inline only for fresh, active and writable pickups', () => {
   const now = Date.parse('2035-01-01T12:00:00Z');
   const item = { id: 'pickup', organisation_name: 'Neighbourhood Pantry', expires_at: '2035-01-01T12:30:00Z', status: 'ACTIVE' };

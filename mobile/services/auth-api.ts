@@ -1,6 +1,6 @@
 import { ApiError, createApiClient } from './api.ts';
-import { catalog, fixtureChoices, geoId, placeResults, review } from './geography-contracts.ts';
-import type { LocationAssignment, LocationReview } from './geography-contracts.ts';
+import { catalog, fixtureChoices, geoId, geoPoint, placeResults, review } from './geography-contracts.ts';
+import type { GeoPoint, LocationAssignment, LocationReview } from './geography-contracts.ts';
 import { contractText, integer, utc } from './supply-demand-contracts.ts';
 
 export type OrganisationType = 'DONOR' | 'RECIPIENT';
@@ -20,6 +20,8 @@ export type Organisation = {
   verified_at: string | null;
 };
 export type Membership = { organisation: Organisation; membership_role: 'OWNER' | 'MEMBER'; location_review?: LocationReview };
+export type OrganisationContact = { name: string | null; phone: string | null; email: string | null; share_phone: boolean };
+export type SavedPrimaryLocation = { label: string; point: GeoPoint | null };
 export type VerificationSubmission = {
   fixture: LocationAssignment; expected_verification_version: number;
   label?: string; location_id?: string; publish_coarse_area: boolean;
@@ -95,6 +97,16 @@ function decodeMembership(payload: unknown): Membership | null {
     ...(location_review === undefined ? {} : { location_review: review(location_review) }) };
 }
 
+function decodeContact(value: unknown): OrganisationContact & { primary_location_label: string | null } {
+  const { name, phone, email, share_phone, primary_location_label } = record(value);
+  if (typeof share_phone !== 'boolean' ||
+    (phone !== null && (typeof phone !== 'string' || !/^\+[1-9][0-9]{7,14}$/.test(phone))) ||
+    (share_phone && phone === null)) return malformed();
+  return { name: name === null ? null : contractText(name, 160), phone,
+    email: email === null ? null : contractText(email, 254), share_phone,
+    primary_location_label: primary_location_label === null ? null : contractText(primary_location_label, 120) };
+}
+
 function verificationQueue(payload: unknown, offset: number) {
   const { items, next_offset } = record(payload);
   const next = offset + verificationPageSize;
@@ -141,19 +153,35 @@ export function createAuthApi(
     }, json('POST', { refresh_token }, access)),
     currentUser: (access: string) => client().request('/users/me', decodeAccount, bearer(access)),
     ownOrganisation: (access: string) => client().request('/users/me/organisation', decodeMembership, bearer(access)),
+    organisationContact: (access: string, id: string) => {
+      if (!isId(id)) return malformed();
+      return client().request(`/organisations/${id}/contact`, decodeContact, bearer(access));
+    },
+    saveOrganisationContact: (access: string, id: string, contact: OrganisationContact) => {
+      if (!isId(id)) return malformed();
+      return client().request(`/organisations/${id}/contact`, decodeContact, json('PATCH', contact, access));
+    },
+    primaryLocation: (access: string, id: string) => {
+      if (!isId(id)) return malformed();
+      return client().request(`/organisations/${id}/primary-location`, (payload): SavedPrimaryLocation | null => {
+        if (payload === null) return null;
+        const { label, point } = record(payload);
+        return { label: contractText(label, 120), point: point === null ? null : geoPoint(point) };
+      }, bearer(access));
+    },
     verificationQueue: (access: string, offset = 0) => client().request(
       `/organisations/verification-queue?limit=${verificationPageSize}&offset=${integer(offset, 0, 10_000)}`,
       (payload) => verificationQueue(payload, offset), bearer(access),
     ),
-    approveOrganisation: (access: string, item: VerificationQueueItem, key: string) => {
+    approveOrganisation: (access: string, item: VerificationQueueItem, key: string, action: 'APPROVE' | 'REJECT' = 'APPROVE') => {
       if (!isId(item.id) || !/^[A-Za-z0-9._~-]{1,128}$/.test(key)) return malformed();
-      const request = json('POST', { action: 'APPROVE', reason: 'REVIEW_COMPLETED',
+      const request = json('POST', { action, reason: action === 'APPROVE' ? 'REVIEW_COMPLETED' : 'INCOMPLETE_INFORMATION',
         expected_status: item.verification_status, expected_version: item.verification_version }, access);
       const headers = new Headers(request.headers);
       headers.set('Idempotency-Key', key);
       return client().request(`/organisations/${item.id}/verify`, (payload) => {
         const result = record(payload);
-        if (result.id !== item.id || result.verification_status !== 'VERIFIED' ||
+        if (result.id !== item.id || result.verification_status !== (action === 'APPROVE' ? 'VERIFIED' : 'REJECTED') ||
             result.verification_version !== item.verification_version + 1) return malformed();
         return result.id;
       }, { ...request, headers });

@@ -228,6 +228,12 @@ test('showcase posts an ordered item list and discovers only the safe listing pr
   f.respond({ ...row, id: other });
   await assert.rejects(f.donations.discoverOne(scope, id, geographic), malformed);
   assert.equal(new URL(f.calls.at(-1).url).searchParams.get('radius_km'), '5');
+  const photo = '/9j/';
+  f.respond({ id, lifecycle: 'OPEN', created_at: prepared }, 201, createHeaders('donations'));
+  await execute(f.donations.postFood(scope, input, photo));
+  assert.deepEqual(JSON.parse(f.calls.at(-1).body), { ...input, photo_base64: photo });
+  f.respond({ ...row, photo_base64: photo });
+  assert.equal((await f.donations.discoverOne(scope, id, geographic)).photo_base64, photo);
 });
 
 test('owner reads handle whole donations with no serving fields and reject missing declared metadata', async () => {

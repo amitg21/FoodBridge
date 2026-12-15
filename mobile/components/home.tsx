@@ -1,27 +1,22 @@
 import { useRouter } from 'expo-router';
 import { useCallback } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { colors, spacing } from '../constants/theme';
 import { isOrganisationRole } from '../services/auth-api';
 import type { Membership, OrganisationType } from '../services/auth-api';
+import { foodItemNames } from '../services/donation-display';
 import { verificationLabels } from '../services/form-policy';
 import { useSession } from '../services/session-provider';
+import { displayLocalTime } from '../services/workflow-screen-policy';
 import { AdminVerification } from './admin-verification';
-import { Brand, Busy, Button, Card, Copy, Heading, Message, Screen } from './form';
+import { Busy, Button, Card, Copy, Heading, Message, Screen, SectionLabel, Tag } from './form';
+import { ListingRow } from './showcase';
 import { useWorkflowAccess, useWorkflowDetail } from './use-workflow';
 import type { ScopedView } from './use-workflow';
 
-function Metric({ value, label }: { value: number; label: string }) {
-  return <View accessible accessibilityLabel={`${value.toLocaleString()} ${label.toLowerCase()}`} style={styles.metric}>
-    <Text style={styles.metricValue}>{value.toLocaleString()}</Text>
-    <Text style={styles.metricLabel}>{label}</Text>
-  </View>;
-}
-
 function Dashboard({ view, membership, role }: { view: ScopedView; membership: Membership; role: OrganisationType }) {
   const router = useRouter();
-  const { width, fontScale } = useWindowDimensions();
   const { scope, supplyDemand, lookup } = view;
   const read = useCallback(() => supplyDemand.home(scope, role), [scope, supplyDemand, role]);
   const summary = useWorkflowDetail(view, 'home', read);
@@ -30,49 +25,71 @@ function Dashboard({ view, membership, role }: { view: ScopedView; membership: M
   const online = lookup.fresh && !summary.readOnly;
   const stale = data && !online;
   const verified = membership.organisation.verification_status === 'VERIFIED';
-  const actionsAvailable = verified && online;
+  const donorReady = role === 'DONOR' && membership.organisation.verification_status === 'PENDING';
+  const actionsAvailable = (verified || donorReady) && online;
   const status = verificationLabels[membership.organisation.verification_status];
-  const compact = width < 365 || fontScale > 1.25;
+  const active = data?.active_pickup;
+  const donor = role === 'DONOR';
+  const pending = !donor && membership.organisation.verification_status === 'PENDING';
 
   return <>
     <View style={styles.identity}>
+      {!donorReady && (!donor || !verified) && <Tag tone={verified ? 'success' : 'neutral'}>
+        {verified ? 'Verified organisation' : pending ? 'Pending approval' : status.title}
+      </Tag>}
       <Heading>{membership.organisation.name}</Heading>
-      <Text accessibilityLiveRegion="polite" style={styles.status}>{status.title}</Text>
     </View>
-    {!verified && <Card>
+    {!verified && !donorReady && <Card style={styles.highlight}>
+      <SectionLabel>{pending ? 'Verification in review' : status.title}</SectionLabel>
       <Copy>{membership.location_review?.review_state === 'NOT_SUBMITTED'
         ? 'Confirm a primary map pin to request verification.' : status.detail}</Copy>
-      <Button label="Manage organisation" secondary onPress={() => router.push('/manage-organisation')} />
+      <Button label="Review primary location" secondary onPress={() => router.push('/primary-location')} />
     </Card>}
+    {pending && <>
+      <Button label="Browse food" disabled icon="lock-outline" onPress={() => undefined} />
+      <Button label="View pickups" secondary icon="inventory-2" onPress={() => router.navigate('/pickups')} />
+      <SectionLabel>Verification steps</SectionLabel>
+      <Card>
+        <Copy>{membership.location_review?.review_state === 'NOT_SUBMITTED' ? 'Confirm your primary location' : 'Organisation and primary location saved'}</Copy>
+        <Copy>Administrator verification</Copy>
+        <Copy>Browse and reserve nearby food after approval</Copy>
+      </Card>
+    </>}
     {failure && <Message tone="error">{failure}</Message>}
     {stale && <Message>Showing last confirmed data from {new Date(data.server_time).toLocaleString()}.</Message>}
     {!data && !failure && <Busy label="Loading your Home summary." />}
-    {data && <>
-      <Card>
-        <Heading>Confirmed handovers</Heading>
-        <View style={[styles.metrics, compact && styles.stacked]}>
-          <Metric value={data.confirmed_pickups} label="Confirmed pickups" />
-        </View>
-        {data.confirmed_pickups === 0 && <Copy>No pickups have been confirmed yet.</Copy>}
-      </Card>
-      <Card>
-        <Heading>Current activity</Heading>
-        <View style={[styles.metrics, compact && styles.stacked]}>
-          {data.role === 'DONOR' && <Metric value={data.activity.active_listings} label="Active showcase listings" />}
-          <Metric value={data.activity.active_pickups} label="Active pickups" />
-        </View>
-        <Button label={role === 'DONOR' ? 'Manage donations' : 'View pickups'} secondary
-          onPress={() => router.navigate(role === 'DONOR' ? '/donations' : '/pickups')} />
-      </Card>
-    </>}
-    {actionsAvailable && <Card>
-      <Heading>{role === 'DONOR' ? 'Share food' : 'Find food'}</Heading>
-      {role === 'DONOR' ? <>
-        {view.access.canWriteDonations && <Button label="Post food" onPress={() => router.push('/donations/new')} />}
-        <Button label="Discover recipient organisations" secondary={view.access.canWriteDonations}
-          onPress={() => router.push('/recipient-discovery')} />
-      </> : <Button label="Browse food" onPress={() => router.navigate('/browse')} />}
+    {data && !pending && <Card style={styles.highlight}>
+      <View style={styles.between}><SectionLabel>Current activity</SectionLabel><Tag>{data.activity.active_pickups} active</Tag></View>
+      {active ? <>
+        <Text style={styles.partner}>{active.organisation_name}</Text>
+        <Copy>{foodItemNames(active.items)} · Pickup by {displayLocalTime(active.expires_at)}</Copy>
+      </> : <Copy>{data.role === 'DONOR' && data.activity.active_listings ?
+        `${data.activity.active_listings} donation${data.activity.active_listings === 1 ? '' : 's'} available` : 'No upcoming pickups.'}</Copy>}
     </Card>}
+    {actionsAvailable && (donor ? <>
+      {view.access.canWriteDonations && <Button label="Post food" icon="add-circle-outline" onPress={() => router.push('/donations/new')} />}
+      <Button label="Discover recipient organisations" icon="explore" secondary onPress={() => router.push('/recipient-discovery')} />
+    </> : <>
+      <Button label="Browse food" icon="search" onPress={() => router.navigate('/browse')} />
+      <Button label="View pickups" icon="inventory-2" secondary onPress={() => router.navigate('/pickups')} />
+    </>)}
+    {data && !pending && <>
+      <Card style={styles.between}>
+        <View style={styles.metricText}><SectionLabel>Confirmed pickups</SectionLabel><Copy>Completed handovers</Copy></View>
+        <Text style={styles.metricValue}>{data.confirmed_pickups.toLocaleString()}</Text>
+      </Card>
+      <View style={styles.between}>
+        <SectionLabel>Recent handovers</SectionLabel>
+        <Pressable accessibilityRole="button" style={styles.link} onPress={() => router.navigate(donor ? '/donations/history' : '/pickups')}>
+          <Text style={styles.linkText}>See all</Text>
+        </Pressable>
+      </View>
+      {data.recent_handovers?.length ? data.recent_handovers.map((pickup) =>
+        <ListingRow key={pickup.id} title={foodItemNames(pickup.items)} badge="Completed"
+          onPress={() => router.push(donor ? `/donations/${pickup.donation_id}` : `/pickups/${pickup.id}`)}>
+          {pickup.organisation_name} · {displayLocalTime(pickup.ended_at ?? pickup.expires_at)}
+        </ListingRow>) : <Copy>No pickups have been confirmed yet.</Copy>}
+    </>}
     <Button label={failure ? 'Retry Home summary' : 'Refresh Home'} secondary
       disabled={!failure && !online} onPress={() => void view.refresh()} />
   </>;
@@ -91,9 +108,10 @@ function OrganisationHome({ role }: { role: OrganisationType }) {
   </Card>;
   if (!lookup.fresh) return <Busy label="Checking your organisation." />;
   return <Card>
-    <Heading>Set up your organisation</Heading>
-      <Copy>Add your organisation and confirm its primary location to request verification.</Copy>
-    <Button label="Set up organisation" onPress={() => router.push('/manage-organisation')} />
+    <Heading>{role === 'DONOR' ? 'Set up your donor profile' : 'Set up your organisation'}</Heading>
+    <Copy>{role === 'DONOR' ? 'Set a display name and pickup location to share food.' :
+      'Add your organisation and confirm its primary location to request verification.'}</Copy>
+    <Button label={role === 'DONOR' ? 'Set up donor profile' : 'Set up organisation'} onPress={() => router.push('/manage-organisation')} />
   </Card>;
 }
 
@@ -104,13 +122,12 @@ export function Home() {
   const role = account.role;
   const organisationRole = isOrganisationRole(role);
   if (role === 'ADMIN') return <Screen>
-    <Brand compact />
+    <Heading>Administrator</Heading>
     <AdminVerification key={account.id} accountId={account.id} />
     <Button label="Sign out" secondary onPress={() => void session.logout()} />
   </Screen>;
   return <Screen aboveTabs={organisationRole}>
-    <Brand compact />
-    <Heading>Home</Heading>
+    <Text style={styles.screenLabel}>Home</Text>
     {organisationRole ? <OrganisationHome key={`${account.id}/${role}`} role={role} /> : <Card>
       <Copy>Collection features are planned for a later phase.</Copy>
       <Button label="Sign out" secondary onPress={() => void session.logout()} />
@@ -120,11 +137,11 @@ export function Home() {
 
 const styles = StyleSheet.create({
   identity: { gap: spacing.small, alignItems: 'flex-start' },
-  status: { color: colors.primaryDark, backgroundColor: colors.soft, paddingHorizontal: 12, paddingVertical: 5,
-    borderRadius: 16, fontSize: 14, fontWeight: '700' },
-  metrics: { flexDirection: 'row', gap: spacing.small },
-  stacked: { flexDirection: 'column' },
-  metric: { flex: 1, minWidth: 0, padding: spacing.medium, gap: 4, backgroundColor: colors.soft, borderRadius: 14 },
-  metricValue: { color: colors.primaryDark, fontSize: 28, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  metricLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  screenLabel: { fontSize: 20, color: colors.muted, fontWeight: '700' },
+  highlight: { backgroundColor: colors.soft, borderColor: colors.primary, padding: spacing.large },
+  between: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.small },
+  metricText: { flexShrink: 1, gap: 3 },
+  metricValue: { color: colors.primaryDark, fontSize: 36, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  partner: { color: colors.text, fontSize: 16, fontWeight: '600' },
+  link: { minHeight: 48, justifyContent: 'center' }, linkText: { color: colors.primaryDark, fontSize: 14, fontWeight: '600' },
 });

@@ -21,11 +21,17 @@ from app.schemas.donations import (
     SyntheticDonationCreate,
 )
 from app.schemas.supply_demand import DonationCreate
+from app.services.donation_photos import MAX_PHOTO_BASE64
 from app.services.donations import DonationService, invalid_input
 
 
 class DonationRoute(AuthRoute):
     unavailable_message = "Donation service is unavailable."
+
+    def body_limit(self) -> int:
+        if self.endpoint is create_synthetic_donation:
+            return MAX_PHOTO_BASE64 + super().body_limit()
+        return super().body_limit()
 
 
 router = APIRouter(prefix="/donations", tags=["donations"], route_class=DonationRoute)

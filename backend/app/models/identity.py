@@ -80,6 +80,9 @@ class Organisation(UpdatedRecord, Base):
     )
 
     name: Mapped[str] = mapped_column(String(160))
+    pickup_contact: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON(none_as_null=True), deferred=True
+    )
     type: Mapped[str] = mapped_column(String(9, collation=EXACT_COLLATION))
     verification_status: Mapped[str] = mapped_column(
         String(9, collation=EXACT_COLLATION), server_default=text("'PENDING'")

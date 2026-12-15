@@ -77,6 +77,8 @@ TABLES_BY_REVISION = {
     | GEO_TABLES,
 }
 TABLES_BY_REVISION["0011"] = TABLES_BY_REVISION["0010"]
+TABLES_BY_REVISION["0012"] = TABLES_BY_REVISION["0011"]
+TABLES_BY_REVISION["0013"] = TABLES_BY_REVISION["0012"]
 VERSION_TABLE = "alembic_version"
 EXPIRES = datetime(2035, 1, 1)
 
@@ -266,7 +268,7 @@ def migrated_database():
         command.downgrade(config, "0002")
         assert_schema(database, "0002")
         command.upgrade(config, "head")
-        assert_schema(database, "0011")
+        assert_schema(database, "0013")
 
         command.downgrade(config, "base")
         with database.engine.begin() as connection:
@@ -280,9 +282,9 @@ def migrated_database():
             assert not inspect(connection).get_table_names()
 
         command.upgrade(config, "head")
-        assert_schema(database, "0011")
+        assert_schema(database, "0013")
         command.upgrade(config, "head")
-        assert_schema(database, "0011")
+        assert_schema(database, "0013")
         command.check(config)
         yield database
     finally:
@@ -764,9 +766,11 @@ def include_revision_0009_object(obj, name, kind, reflected, compare_to) -> bool
     if kind == "column" and (
         (
             obj.table.name == "donations"
-            and name in {"food_items", "food_name", "category", "total_servings"}
+            and name
+            in {"food_items", "food_name", "category", "total_servings", "photo_jpeg"}
         )
         or (obj.table.name == "reservations" and name in {"servings", "whole_slot"})
+        or (obj.table.name == "organisations" and name == "pickup_contact")
     ):
         return False
     if name in {"ck_donations_content_mode", "uq_reservations_whole_slot"}:
@@ -905,6 +909,26 @@ def check_geography_migration(database: Database, config: Config) -> None:
                 ).scalar_one()
                 is None
             )
+        command.upgrade(config, "0012")
+        assert_schema(database, "0012")
+        assert snapshot_rows(database, original) == before
+        with database.engine.connect() as connection:
+            assert (
+                connection.exec_driver_sql(
+                    "SELECT photo_jpeg FROM donations WHERE id = %s", (donation,)
+                ).scalar_one()
+                is None
+            )
+        command.upgrade(config, "0013")
+        assert_schema(database, "0013")
+        assert snapshot_rows(database, original) == before
+        with database.engine.connect() as connection:
+            assert (
+                connection.exec_driver_sql(
+                    "SELECT pickup_contact FROM organisations WHERE id = %s", (org,)
+                ).scalar_one()
+                is None
+            )
         command.check(config)
         command.downgrade(config, "0009")
         assert snapshot_rows(database, original) == before
@@ -951,6 +975,10 @@ def assert_schema(database: Database, revision: str) -> None:
                 columns -= {"geo_fixture_site_id", "publish_coarse_area"}
             if revision < "0011":
                 columns -= {"food_items", "whole_slot"}
+            if revision < "0012":
+                columns.discard("photo_jpeg")
+            if revision < "0013":
+                columns.discard("pickup_contact")
             assert set(reflected) == columns
             for column_name in columns:
                 column = table.columns[column_name]
@@ -1098,7 +1126,7 @@ def assert_schema(database: Database, revision: str) -> None:
 
 
 def test_alembic_upgrade_on_isolated_mysql(migrated_database) -> None:
-    assert_schema(migrated_database, "0011")
+    assert_schema(migrated_database, "0013")
 
 
 @pytest.fixture

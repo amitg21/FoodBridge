@@ -1,17 +1,29 @@
 # FoodBridge
-**Bridging surplus and need.** FoodBridge is an Android portfolio showcase connecting verified food donors with nearby verified recipient organisations for simulated direct pickup of fictional surplus food.
+**Bridging surplus and need.** FoodBridge is an Android portfolio showcase connecting food donors with nearby verified recipient organisations for simulated direct pickup of fictional surplus food.
 
 **Checkpoint 4 accepted on 2026-12-12.** Both roles configure a validated primary location, discover eligible organisations or donations in map and list views, and use authorised directions tied to the original pickup. The Android walkthrough passed and both MySQL schemas reached `0010`. The development migration preserved 417 rows across 13 original tables. [Checkpoint 4 acceptance](docs/SHOWCASE_CHECKPOINT_4.md)
 
 **Checkpoint 3 accepted and frozen on 2026-12-11.** Verified donor owners issue OTPs and verified recipient owners confirm simulated pickup exactly once. Donors manage actionable listings in Donations and view completed, expired, cancelled and closed listings in History. A valid donor OTP can return after backgrounding or switching back to the issuing account once the server confirms it is current. Both MySQL schemas reached `0009`, the latest mobile regression passed 124 tests, and all ten final Android retention checks passed. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Checkpoint 3 acceptance](docs/SHOWCASE_CHECKPOINT_3.md) · [Checkpoint 2 acceptance](docs/SHOWCASE_CHECKPOINT_2.md)
 
-**Next milestone is Checkpoint 5.** Plan role-specific Home dashboards, backend-derived synthetic statistics, the final UI redesign and portfolio preparation. Home becomes the default authenticated root. [Checkpoint 5 handoff](docs/CHECKPOINT_5_HANDOFF.md) · [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+**Checkpoint 5 passed the Android walkthrough.** The redesigned app opens on role-specific Home dashboards with confirmed pickup totals and recent activity. Profile supports inline primary-location editing and optional phone sharing with the assigned pickup partner. [Checkpoint 5 acceptance](docs/SHOWCASE_CHECKPOINT_5.md) · [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 ## Showcase walkthrough
 
 FoodBridge opens on the signed-in organisation's Home. A donor lists one or more fictional food items with one pickup place and deadline. One verified recipient organisation reserves the whole donation and confirms pickup with a donor-issued in-app code. Home shows confirmed pickups from committed handovers, with current activity shown separately.
 
 Use Windows PowerShell 5.1, native MySQL and a physical Android 13 phone with Expo Go `58.0.5` over USB. The walkthrough covers setup, reserving a multi-item donation, OTP confirmation, screenshot capture and acceptance. [Windows and Android walkthrough](docs/SHOWCASE_CHECKPOINT_5.md) · [Architecture diagrams](docs/ARCHITECTURE.md)
+
+## Android showcase screenshots
+
+| Donor discovery | Recipient browse | Pickup history |
+| --- | --- | --- |
+| ![Donor map and list of nearby recipient organisations](docs/screenshots/01-donor-discovery.png) | ![Recipient map and nearby available donations](docs/screenshots/02-recipient-browse.png) | ![Recipient pickup history with completed handovers](docs/screenshots/03-pickup-confirmed.png) |
+
+| Donor Home | Recipient Home |
+| --- | --- |
+| ![Donor Home with confirmed pickups and recent handovers](docs/screenshots/04-donor-home.png) | ![Recipient Home with confirmed pickups and recent handovers](docs/screenshots/05-recipient-home-confirmed.png) |
+
+Each Home screen shows the organisation's own confirmed pickup total.
 
 ## Run the mobile app on Windows
 

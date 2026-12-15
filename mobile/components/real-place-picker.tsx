@@ -11,8 +11,8 @@ import { GeographyMap } from './geography-map';
 
 type Place = ReturnType<typeof placeResults>[number];
 
-export function RealPlacePicker({ centre, disabled, point, onMove }: {
-  centre: GeoPoint; disabled?: boolean; point?: GeoPoint; onMove: (point: GeoPoint) => void;
+export function RealPlacePicker({ centre, disabled, point, onMove, zoomSpan = 20 }: {
+  centre: GeoPoint; disabled?: boolean; point?: GeoPoint; onMove: (point: GeoPoint) => void; zoomSpan?: number;
 }) {
   const { api, session } = useSession();
   const [query, setQuery] = useState('');
@@ -70,7 +70,7 @@ export function RealPlacePicker({ centre, disabled, point, onMove }: {
     <Button label="Search" secondary busy={busy} disabled={disabled || term.length < 2} onPress={() => void search()} />
     {error && <Message tone="error">{error}</Message>}
     <GeographyMap key={`${mapCentre.latitude}/${mapCentre.longitude}`} centre={mapCentre} pins={pins}
-      zoomSpan={focusedPlace ? 0.045 : 20} onSelect={!disabled && !busy ? (id) => selectPlace(results[Number(id)]) : undefined}
+      zoomSpan={focusedPlace ? 0.045 : zoomSpan} onSelect={!disabled && !busy ? (id) => selectPlace(results[Number(id)]) : undefined}
       pin={{ point, label: pinLabel, onMove: disabled || busy ? undefined : (coordinates) => {
         setPinLabel(undefined);
         onMove(coordinates);

@@ -22,6 +22,7 @@ from app.models import (
 )
 from app.schemas.geography import REAL_GEOGRAPHY_ID, GeoPoint, PickupDirections
 from app.schemas.reservations import (
+    PartnerReservationDetail,
     PickupPlace,
     ReservationCancelled,
     ReservationCreated,
@@ -38,7 +39,12 @@ from app.services.geography_places import (
     REAL_PIN_PREFIX,
     matches_fixture,
 )
-from app.services.organisations import active_actor, forbidden, not_found
+from app.services.organisations import (
+    DONOR_ACTIVE_STATUSES,
+    active_actor,
+    forbidden,
+    not_found,
+)
 from app.services.reservation_expiry import (
     invalidate_issuance,
     release_pickups,
@@ -76,6 +82,11 @@ def require_verified(organisation: Organisation) -> None:
             "ORGANISATION_STATE_CONFLICT",
             "The recipient organisation must be verified.",
         )
+
+
+def shared_phone(organisation: Organisation) -> str | None:
+    contact = organisation.pickup_contact or {}
+    return contact.get("phone") if contact.get("share_phone") else None
 
 
 def require_scope(
@@ -273,7 +284,7 @@ class ReservationService:
                 session, target, org_id, lock_place=True
             )
             require_verified(recipient)
-            if donor.verification_status != "VERIFIED":
+            if donor.verification_status not in DONOR_ACTIVE_STATUSES:
                 raise not_found()
             if donation.food_items is None:
                 raise not_found()
@@ -440,12 +451,13 @@ class ReservationService:
             reveal = (
                 item.status == "ACTIVE"
                 and donation.lifecycle == "OPEN"
-                and recipient.verification_status
-                == donor.verification_status
-                == "VERIFIED"
+                and recipient.verification_status == "VERIFIED"
+                and donor.verification_status in DONOR_ACTIVE_STATUSES
             )
             return ReservationDetail(
-                **item.model_dump(), pickup=donation.pickup_snapshot if reveal else None
+                **item.model_dump(),
+                pickup=donation.pickup_snapshot if reveal else None,
+                pickup_phone=shared_phone(donor) if reveal else None,
             )
 
     def directions(self, actor_id: str, pickup_id: UUID) -> PickupDirections:
@@ -462,9 +474,8 @@ class ReservationService:
                 and row.expires_at > self._now()
                 and donation.lifecycle == "OPEN"
                 and donation.pickup_snapshot is not None
-                and recipient.verification_status
-                == donor.verification_status
-                == "VERIFIED"
+                and recipient.verification_status == "VERIFIED"
+                and donor.verification_status in DONOR_ACTIVE_STATUSES
             ):
                 raise not_found()
             snapshot = session.get(PickupGeoSnapshot, donation_id)
@@ -552,7 +563,7 @@ class ReservationService:
 
     def donor_detail(
         self, actor_id: str, donation_id: UUID, pickup_id: UUID
-    ) -> ReservationSummary:
+    ) -> PartnerReservationDetail:
         self._require_demo()
         with self.database.sessions.begin() as session:
             session.connection(execution_options={"isolation_level": "READ COMMITTED"})
@@ -564,11 +575,21 @@ class ReservationService:
             if donor.id != org_id:
                 raise not_found()
             row = pickup_row(session, str(pickup_id), recipient_id, target)
-            return summary(
+            item = summary(
                 row,
                 donation.food_items,
                 donation.food_name,
                 donation.category,
                 recipient.name,
                 self._now(),
+            )
+            reveal = (
+                item.status == "ACTIVE"
+                and donation.lifecycle == "OPEN"
+                and donor.verification_status in DONOR_ACTIVE_STATUSES
+                and recipient.verification_status == "VERIFIED"
+            )
+            return PartnerReservationDetail(
+                **item.model_dump(),
+                pickup_phone=shared_phone(recipient) if reveal else None,
             )

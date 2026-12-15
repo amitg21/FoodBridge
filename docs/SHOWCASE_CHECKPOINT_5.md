@@ -1,6 +1,76 @@
 # Checkpoint 5 - final showcase release
 
-Implementation candidate on `develop`. The current acceptance covers multi-item whole donations, exclusive reservations and OTP confirmation. It requires MySQL revision `0011` and uses the existing Expo Go stack. The earlier evidence below records the serving-based candidate and its refinements. Checkpoints 1–4 retain their recorded acceptance.
+Implementation candidate on `develop`. The current acceptance covers multi-item whole donations, exclusive reservations, OTP confirmation and the Stitch redesign. It requires MySQL revision `0013` and uses Expo Go SDK 58. The earlier evidence below records accepted behaviour and its refinements. Checkpoints 1-4 retain their recorded acceptance.
+
+## Stitch Android acceptance
+
+Windows checks passed 716 backend tests (including the disposable MySQL upgrade and active-pickup contact restrictions), 138 mobile tests, Ruff, TypeScript, ESLint and Android bundle export. The disposable schema was at `0013` with a clean Alembic comparison. The backend suite emitted 24 warnings from the existing SQLAlchemy `Result.tuples()` call. Development was verified at `0012` during that run.
+
+The inline primary-location update passed 717 backend tests, 139 mobile tests, Ruff, TypeScript, ESLint and Android bundle export. The development and disposable schemas both report `0013`. Amit confirmed the on-device primary-location check passed, including the saved map preview, inline pin change and separate Pickup locations tile.
+
+On 2026-12-15, Amit confirmed the final Android walkthrough passed. It covered the standard Post food form reached from Discover, a verified recipient finding and reserving the donation, enabling and revoking pickup phone sharing, OTP completion, both Home counts, the completed handover in history and removal of private directions after completion. Five portfolio screenshots are linked in the README.
+
+Prepare the development schema with the backup and upgrade commands below. Start Uvicorn and Metro using the Windows and Android setup section. Use fictional accounts, food and phone numbers.
+
+1. Sign in as donor, verified recipient and administrator. Compare the screen hierarchy and role tabs with the Stitch export, then check Android Back and large text. Confirm a pending recipient can view status and location while Browse stays locked.
+2. From donor Home, open Discover and tap **Post food** on a recipient card. Confirm the standard posting form opens. Check both the live map and nearby list. Publish a multi-item donation and reserve it from a verified recipient's Browse screen.
+3. On Profile, edit the contact card and save. Confirm the name, phone and email persist after leaving and returning. Open **Primary location** and check the saved label and map pin. Change the location on that screen and confirm that the preview updates after saving. Open the donor's **Pickup locations** from its separate Profile tile. With sharing off, confirm the pickup partner has no call action. Enable sharing, refresh the partner's active pickup and open the dialer without placing a call. Switch sharing off and confirm the action goes away on refresh.
+4. Issue and submit the six-digit code. Check the donor and recipient Home counts, recent handovers and terminal history. Confirm the call action and private directions disappear. Check the loading/error recovery when the app is offline.
+
+## Donor posting and photo acceptance
+
+Revision `0012` adds a nullable photo column. Install the locked runtime and mobile dependencies, rehearse the upgrade in the disposable schema, then upgrade the development schema using the dedicated migration account and verified backup procedure below. Use `upgrade head`, `current --check-heads`, and `check` against the selected schema.
+
+Windows verification passed 715 backend tests, including native MySQL migration, donor posting with a photo, recipient access and OTP confirmation. The disposable schema is at `0012` with a clean Alembic comparison. The suite reported 21 existing SQLAlchemy `Result.tuples()` warnings. All 138 mobile tests, TypeScript, ESLint and Android bundle export passed.
+
+On 2026-12-15, Amit confirmed that the Android walkthrough worked. A fresh donor posted with a photo before admin approval, an approved recipient viewed the photo and reserved the donation, and the donor's six-digit code confirmed pickup. Posting without a photo also worked. A read-only MySQL check confirmed that the development schema is at `0012`.
+
+### Prepare the development schema for Android
+
+Stop Uvicorn and leave MySQL running. Paste the entire block into an interactive PowerShell window. It uses the existing private `FoodBridgeBackups` directory. Type the local `foodbridge_migrate` password at both prompts. The MySQL prompt hides your typing. If it reports `using password: NO`, the client received no password. The block stops if the dump fails or the file is empty, before it hashes the backup or runs Alembic.
+
+```powershell
+& {
+    Set-Location 'C:\Users\amitg\Projects\FoodBridge\backend' -ErrorAction Stop
+    $python = '.\.venv\Scripts\python.exe'
+    $dumpTool = 'C:\Program Files\MySQL\MySQL Server 26.10\bin\mysqldump.exe'
+    $backupRoot = Get-Item -LiteralPath 'C:\Users\amitg\FoodBridgeBackups' -ErrorAction Stop
+    $backupFile = Join-Path $backupRoot.FullName ('foodbridge-dev-before-0013-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.sql')
+
+    & $dumpTool --no-defaults --no-login-paths --protocol=TCP --host=127.0.0.1 --port=3306 `
+        --user=foodbridge_migrate --password --single-transaction --quick --no-tablespaces `
+        --set-gtid-purged=OFF --skip-triggers --skip-masking-policies --skip-column-statistics `
+        --hex-blob "--result-file=$backupFile" foodbridge_dev
+    if ($LASTEXITCODE -ne 0) { throw 'Backup command failed. Migration stopped.' }
+    if ((Get-Item -LiteralPath $backupFile -ErrorAction Stop).Length -eq 0) {
+        throw 'Backup file is empty. Migration stopped.'
+    }
+    Get-FileHash -Algorithm SHA256 -LiteralPath $backupFile -ErrorAction Stop
+
+    $previousDbUser = $env:DB_USER
+    $previousDbPassword = $env:DB_PASSWORD
+    $migrationPassword = Read-Host 'Enter the same foodbridge_migrate password' -AsSecureString
+    try {
+        if ($migrationPassword.Length -eq 0) { throw 'Password is empty. Migration stopped.' }
+        $env:DB_USER = 'foodbridge_migrate'
+        $env:DB_PASSWORD = [Net.NetworkCredential]::new('', $migrationPassword).Password
+        & $python -m alembic -x target=app upgrade 0013
+        if ($LASTEXITCODE -ne 0) { throw 'Development migration failed.' }
+        & $python -m alembic -x target=app current --check-heads
+        if ($LASTEXITCODE -ne 0) { throw 'Development migration head check failed.' }
+        & $python -m alembic -x target=app check
+        if ($LASTEXITCODE -ne 0) { throw 'Development schema comparison failed.' }
+    } finally {
+        $env:DB_USER = $previousDbUser
+        $env:DB_PASSWORD = $previousDbPassword
+        $migrationPassword.Dispose()
+    }
+}
+```
+
+Restart Uvicorn in demo mode and use `npm --prefix 'C:\Users\amitg\Projects\FoodBridge\mobile' run android:usb` from a separate window.
+
+On Android, use a fresh fictional donor account. Create a donor profile, confirm a pickup location and post a multi-item donation with a fictional food photo before any admin action. A pending recipient should have restricted Browse and reservation access. Approve the recipient and check that Browse details display the photo and the active pickup alone shows the frozen destination. Generate and confirm the pickup code. Finally check that **Post food** also succeeds with the photo omitted.
 
 ## Whole-donation verification
 
@@ -57,7 +127,7 @@ try {
 } finally { Pop-Location }
 ```
 
-Use `.env.example` to configure an ignored root `.env`. Use the dedicated runtime and test accounts and generate the separate JWT and OTP secrets into `.env`. Upgrade existing `0010` schemas before starting the updated backend. [MySQL account setup](../README.md#provision-dedicated-local-accounts) · [JWT setup](../README.md#configure-local-authentication) · [OTP setup](SHOWCASE_CHECKPOINT_3.md#provision-the-otp-secret)
+Use `.env.example` to configure an ignored root `.env`. Use the dedicated runtime and test accounts and generate the separate JWT and OTP secrets into `.env`. Upgrade both schemas to `0013` before starting the updated backend. [MySQL account setup](../README.md#provision-dedicated-local-accounts) · [JWT setup](../README.md#configure-local-authentication) · [OTP setup](SHOWCASE_CHECKPOINT_3.md#provision-the-otp-secret)
 
 For a fresh pair of empty schemas, use the dedicated Alembic accounts and build the schema in revision order. The app target uses the migration account supplied in the PowerShell process. The test target uses the `TEST_DB_*` settings in `.env`. In the table below, apply the listed `ALTER` grant to the newly available table in each schema, for that schema’s migration or test account, before continuing. The runtime account retains its data-only grants. For existing data and earlier revisions, follow the corresponding guarded migration records. [Alembic target guards](../backend/alembic/env.py) · [Checkpoint 4 migration record](SHOWCASE_CHECKPOINT_4.md#stage-1---disposable-mysql-and-revision-0010)
 
@@ -66,7 +136,7 @@ For a fresh pair of empty schemas, use the dedicated Alembic accounts and build 
 | `0002` | `organisations` and `locations` |
 | `0005` | `donations` |
 | `0008` | `reservations` |
-| `0011` | Confirm the revision and clean schema with `current --check-heads` and `check`. |
+| `0013` | Confirm the revision and clean schema with `current --check-heads` and `check`. |
 
 From `backend/`, a test upgrade command is `.\.venv\Scripts\python.exe -m alembic -x target=test upgrade 0002`. For development, use the PowerShell 5.1 block below with the account and revision appropriate to the current empty-schema bootstrap step.
 
@@ -108,7 +178,7 @@ Keep the launcher open while testing. It opens `exp://127.0.0.1:8081` in Expo Go
 ## Android 13 walkthrough
 
 1. Register one donor owner and two recipient owners using fictional details. Sign in to each and confirm Home opens without a prior session's data. From Home, open Manage organisation, create the fictional organisation and use **Confirm location** to set a primary pin near the same public place for all three. Opt in to approximate area sharing on both recipients. Use a search result on one account and tap or drag the pin on another.
-2. As administrator, approve all three organisations from **Verification requests**. On each owner account, refresh Home and verify the role tabs, status and zero confirmed pickups. Relaunch one signed-in account to verify SecureStore restoration. [Synthetic administrator setup](../README.md#provision-a-synthetic-administrator)
+2. As administrator, approve the two recipient organisations from **Verification requests**. On each owner account, refresh Home and verify the role tabs, status and zero confirmed pickups. Relaunch one signed-in account to verify SecureStore restoration. [Synthetic administrator setup](../README.md#provision-a-synthetic-administrator)
 3. As the donor, compare nearby map markers and list results at a 5 km radius. Verify that a distant recipient is excluded. Post one fictional donation with rice, dal and mixed vegetables, one owned pickup place and a future deadline. Opening the donor donation should show **No upcoming pickup**. Check that the Browse card shows the donor name above the three food items.
 4. Recipient A selects **Reserve**. Recipient B should no longer find the donation in Browse or be able to reserve it from an already-open detail. As A, tap **Directions** and check Google Maps opens the pinned pickup place. Back in FoodBridge, verify the pickup card displays the location label without placeholder text or coordinates. Cancel as A, confirm the donation reappears, and reserve it as B. Verify sender and recipient active counts and the immutable pickup place after a saved-place edit.
 5. As the donor, open the awaiting-pickup donation, or pull down to refresh if it is already open. Generate one code from the inline handover panel. Confirm from recipient B's pickup. Refresh all three Home screens and compare the counts below. Confirm the listing moves to donor History and precise pickup details disappear from both sides' history.
@@ -138,7 +208,7 @@ The final state should have one group for the confirmed pickup and a count of on
 
 ## Portfolio screenshots
 
-Capture the final app on Android 13 with a consistent display size. Use Android’s screenshot gesture and review the images before adding them under `docs/screenshots/`. Capture donor discovery Map and List, recipient Browse, pickup confirmation after the code screen closes, and reconciled Home totals for the donor and both recipients. Crop system notifications and device details. Review that the images contain fictional content and omit credentials, OTP digits, exact pickup addresses, coordinates, directions and tokens. Give every image concise alternative text in the README. See the [system and handover diagrams](ARCHITECTURE.md).
+The five Android captures in `docs/screenshots/` show donor Discover with the map and list, recipient Browse, recipient pickup history with completed handovers, donor Home and recipient Home. The Home captures show each organisation's own confirmed pickup total. The captures use fictional organisation and donation details and show approximate discovery only. [Screenshot gallery](../README.md#android-showcase-screenshots) · [System and handover diagrams](ARCHITECTURE.md)
 
 ## Consolidated verification
 
@@ -147,7 +217,7 @@ Use the dedicated disposable schema exclusively for the test run. From `backend/
 ```powershell
 $python = '.\.venv\Scripts\python.exe'
 & $python -m alembic -x target=test current --check-heads
-if ($LASTEXITCODE) { throw 'Expected the disposable schema at revision 0011.' }
+if ($LASTEXITCODE) { throw 'Expected the disposable schema at the current migration head.' }
 & $python -m pytest -x --tb=short
 if ($LASTEXITCODE) { throw 'Backend regression failed.' }
 & $python -m alembic -x target=test current --check-heads
@@ -162,7 +232,7 @@ if ($LASTEXITCODE) { throw 'Backend format check failed.' }
 if ($LASTEXITCODE) { throw 'Backend dependency check failed.' }
 ```
 
-Confirm the development schema is at `0011` with `alembic current --check-heads` and `alembic check` using the dedicated migration account. From `mobile/`, run the mobile acceptance block.
+Confirm the development schema is at `0013` with `alembic current --check-heads` and `alembic check` using the dedicated migration account. From `mobile/`, run the mobile acceptance block.
 
 ```powershell
 npm test

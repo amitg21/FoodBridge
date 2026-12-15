@@ -1,7 +1,8 @@
 from typing import Literal
 
-from pydantic import AwareDatetime, NonNegativeInt
+from pydantic import AwareDatetime, Field, NonNegativeInt
 
+from app.schemas.reservations import ReservationSummary
 from app.schemas.supply_demand import SupplyDemandContract
 
 
@@ -16,6 +17,12 @@ class DonorActivity(PickupActivity):
 class HomeTotals(SupplyDemandContract):
     confirmed_pickups: NonNegativeInt
     server_time: AwareDatetime
+    active_pickup: ReservationSummary | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    recent_handovers: list[ReservationSummary] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
 
 
 class DonorHome(HomeTotals):

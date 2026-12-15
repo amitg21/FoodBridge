@@ -1,15 +1,31 @@
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors } from '../constants/theme';
-import { Brand, Button, Copy, Heading } from './form';
+import { Button, Copy, Heading, Tag } from './form';
 
-export function DemoHeading({ title }: { title: string }) {
+export function DemoHeading({ title, subtitle }: { title: string; subtitle?: string }) {
   return <View style={styles.header}>
-    <Brand compact />
     <Heading>{title}</Heading>
+    {subtitle && <Copy>{subtitle}</Copy>}
+  </View>;
+}
+
+export function FilterChips<T extends string>({ label, value, options, onChange, disabled }: {
+  label: string; value: T; options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void; disabled?: boolean;
+}) {
+  return <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.chips}>
+    {options.map((option) => {
+      const checked = value === option.value;
+      return <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ checked, disabled }}
+        style={[styles.chip, checked && styles.activeChip]} disabled={disabled} onPress={() => onChange(option.value)}>
+        <Text style={checked ? styles.brand : styles.filterLabel}>{option.label}</Text>
+      </Pressable>;
+    })}
   </View>;
 }
 
@@ -28,7 +44,7 @@ export function Dropdown<T extends string>({ label, value, options, disabled, on
         <Text style={styles.filterLabel}>{label}</Text>
         {shown && <Text style={styles.label}>{shown}</Text>}
       </View>
-      <Text accessible={false} importantForAccessibility="no" style={styles.brand}>⌄</Text>
+      <MaterialIcons accessible={false} importantForAccessibility="no" name="expand-more" size={23} color={colors.primaryDark} />
     </Pressable>
     <Modal visible={visible && !disabled} transparent animationType="fade" onRequestClose={() => setVisible(false)}>
       <View style={styles.overlay}>
@@ -46,12 +62,20 @@ export function Dropdown<T extends string>({ label, value, options, disabled, on
   </>;
 }
 
-export function ListingRow({ title, children, onPress }: { title: string; children: ReactNode; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" onPress={onPress}
-    style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
-    <Text style={styles.title}>{title}</Text>
+export function ListingRow({ title, children, onPress, badge, action }: {
+  title: string; children: ReactNode; onPress: () => void; badge?: string; action?: ReactNode;
+}) {
+  return <View style={styles.row}>
+    <Pressable accessibilityRole="button" onPress={onPress}
+      style={({ pressed }) => [styles.rowBody, pressed && styles.rowPressed]}>
+    <View style={styles.rowHeading}>
+      <Text style={styles.title}>{title}</Text>
+      {badge && <Tag tone={badge === 'Completed' || badge === 'Available' ? 'success' : 'neutral'}>{badge}</Tag>}
+    </View>
     <Copy>{children}</Copy>
-  </Pressable>;
+    </Pressable>
+    {action && <View style={styles.rowAction}>{action}</View>}
+  </View>;
 }
 
 export function ShowcaseList<T extends { id: string }>({ items, header, footer, aboveTabs = true, refreshing, refresh, row }: {
@@ -72,11 +96,18 @@ const styles = StyleSheet.create({
   brand: { color: colors.primaryDark, fontWeight: '700', fontSize: 15 },
   filterLabel: { color: colors.muted, fontWeight: '600', fontSize: 14 },
   label: { color: colors.text, fontWeight: '600', fontSize: 15 },
-  list: { width: '100%', maxWidth: 548, alignSelf: 'center', padding: 20 },
-  row: { minHeight: 48, padding: 14, marginBottom: 8, gap: 3, borderWidth: 1,
-    borderRadius: 14, borderColor: colors.border, backgroundColor: colors.surface },
+  list: { width: '100%', maxWidth: 448, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 24, paddingBottom: 16 },
+  row: { minHeight: 48, marginBottom: 8, borderWidth: 1, overflow: 'hidden',
+    borderRadius: 16, borderColor: colors.border, backgroundColor: colors.surface },
+  rowBody: { padding: 14, gap: 3, minHeight: 48 },
+  rowAction: { paddingHorizontal: 14, paddingBottom: 14 },
   rowPressed: { backgroundColor: colors.soft, borderColor: colors.primary },
-  title: { color: colors.text, fontSize: 18, fontWeight: '700' },
+  rowHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap', justifyContent: 'space-between' },
+  title: { color: colors.text, fontSize: 16, fontWeight: '600', flexShrink: 1 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { minHeight: 48, justifyContent: 'center', borderRadius: 999, paddingHorizontal: 14,
+    borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  activeChip: { backgroundColor: colors.soft, borderColor: colors.primary },
   footer: { paddingTop: 12 },
   select: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48,
     borderWidth: 1, borderRadius: 12, borderColor: colors.inputBorder, backgroundColor: colors.surface, gap: 8, padding: 10 },

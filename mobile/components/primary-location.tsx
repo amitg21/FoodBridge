@@ -3,18 +3,23 @@ import { useFocusEffect } from 'expo-router';
 import { AppState } from 'react-native';
 
 import { ApiError } from '../services/api';
-import type { Membership, VerificationSubmission } from '../services/auth-api';
+import type { Membership, SavedPrimaryLocation, VerificationSubmission } from '../services/auth-api';
 import { authMessage } from '../services/form-policy';
 import type { FixtureSelection } from '../services/geography-contracts';
 import { generateOperationKey } from '../services/secure-operation-key';
 import { useSession } from '../services/session-provider';
-import { Button, Checks, Copy, Field, Heading, Message } from './form';
+import { Button, Checks, Copy, Field, Heading, Message, SectionLabel } from './form';
 import { PickupLocationPicker } from './geography-fields';
+import { GeographyMap } from './geography-map';
 
-export function PrimaryLocation({ membership, refreshed }: { membership: Membership; refreshed: () => Promise<void> }) {
+export function PrimaryLocation({ membership, refreshed, disabled = false, saved }: {
+  membership: Membership; refreshed: () => Promise<void>; disabled?: boolean; saved?: SavedPrimaryLocation | null;
+}) {
   const { api, session } = useSession();
   const { organisation, membership_role, location_review } = membership;
   const state = location_review?.review_state ?? 'NOT_SUBMITTED';
+  const needsReview = organisation.type === 'RECIPIENT' ||
+    organisation.verification_status === 'SUSPENDED' || organisation.verification_status === 'REJECTED';
   const [editing, setEditing] = useState(state === 'NOT_SUBMITTED');
   const [selection, setSelection] = useState<FixtureSelection | null>(null);
   const [label, setLabel] = useState('');
@@ -30,9 +35,16 @@ export function PrimaryLocation({ membership, refreshed }: { membership: Members
     return () => { change.current += 1; listener.remove(); };
   }, []));
 
+  function closeEditor() {
+    setEditing(false);
+    setSelection(null);
+    setPublished(false);
+    setError('');
+  }
+
   async function submit() {
     const version = organisation.verification_version;
-    if (!selection || version === undefined || saving.current || membership_role !== 'OWNER') return;
+    if (disabled || !selection || version === undefined || saving.current || membership_role !== 'OWNER') return;
     const cleaned = label.trim();
     if (!cleaned || Array.from(cleaned).length > 120 || /[\p{Cc}\p{Cs}]/u.test(cleaned)) {
       setError('Enter a location label with 1-120 characters.');
@@ -54,7 +66,7 @@ export function PrimaryLocation({ membership, refreshed }: { membership: Members
       });
       if (ticket === change.current) {
         retry.current = undefined;
-        setEditing(false);
+        closeEditor();
         await refreshed();
       }
     } catch (failure) {
@@ -69,24 +81,35 @@ export function PrimaryLocation({ membership, refreshed }: { membership: Members
   return <>
     <Heading>Primary location</Heading>
     {state === 'LEGACY_UNMAPPED' && <Copy>Set a real primary location to use nearby discovery.</Copy>}
-    {state === 'NOT_SUBMITTED' && <Copy>Confirm your primary location to request verification.</Copy>}
-    {state === 'APPROVED' && <Copy>{location_review?.primary?.marker ? 'Primary location approved.' : 'Set a real primary location to use nearby discovery.'}</Copy>}
-    {state === 'SUBMITTED' && <Copy>Primary location submitted for review.</Copy>}
+    {state === 'NOT_SUBMITTED' && <Copy>{needsReview ? 'Confirm your primary location to request verification.' :
+      'Confirm a primary location to find nearby recipients.'}</Copy>}
+    {state === 'APPROVED' && <Copy>{location_review?.primary?.marker ? 'Primary location saved.' : 'Set a real primary location to use nearby discovery.'}</Copy>}
+    {state === 'SUBMITTED' && <Copy>{needsReview ? 'Primary location submitted for review.' : 'Confirm your map pin to use nearby discovery.'}</Copy>}
     {state === 'REJECTED' && <Copy>Correct your primary location and resubmit it for review.</Copy>}
+    {!editing && saved && <>
+      <SectionLabel>Saved location</SectionLabel>
+      <Copy>{saved.label}</Copy>
+      {saved.point && <GeographyMap key={`${saved.point.latitude}/${saved.point.longitude}`}
+        centre={saved.point} pins={[]} pin={{ point: saved.point, label: saved.label }} />}
+    </>}
     {membership_role === 'OWNER' && !editing && <Button label={state === 'LEGACY_UNMAPPED' ? 'Set primary location' : 'Change primary location'}
-      secondary onPress={() => setEditing(true)} />}
+      secondary disabled={disabled} onPress={() => {
+        setLabel(saved?.label ?? '');
+        setEditing(true);
+      }} />}
     {membership_role === 'OWNER' && editing && <>
       {organisation.verification_status === 'SUSPENDED' && <Copy>You can submit a correction while your organisation remains suspended.</Copy>}
-      <Field label="Location label" value={label} maxLength={120} editable={!busy} onChangeText={setLabel} />
-      <PickupLocationPicker value={selection} onChange={setSelection} disabled={busy} />
+      {saved?.point && <Copy>Search for a place or move the pin to choose a new location.</Copy>}
+      <PickupLocationPicker value={selection} initialPoint={saved?.point ?? undefined} onChange={setSelection} disabled={busy || disabled} />
+      <Field label="Saved location label" value={label} maxLength={120} editable={!busy && !disabled} onChangeText={setLabel} />
       {organisation.type === 'RECIPIENT' && <Checks label="Discovery visibility" values={published ? ['publish'] : []}
-        options={[{ value: 'publish', label: 'Share this approximate area with verified donors' }]}
-        onChange={(values) => setPublished(values.length > 0)} disabled={busy} />}
+        disabled={busy || disabled}
+        options={[{ value: 'publish', label: 'Share this approximate area with donors' }]}
+        onChange={(values) => setPublished(values.length > 0)} />}
       {error && <Message tone="error">{error}</Message>}
-      <Button label="Confirm location" busy={busy} disabled={!selection || !label.trim()} onPress={() => void submit()} />
-      {state !== 'NOT_SUBMITTED' && <Button label="Cancel location changes" secondary disabled={busy} onPress={() => {
-        setEditing(false); setLabel(''); setSelection(null); setError('');
-      }} />}
+      <Button label="Confirm location" icon="check-circle" busy={busy}
+        disabled={disabled || !selection || !label.trim()} onPress={() => void submit()} />
+      {state !== 'NOT_SUBMITTED' && <Button label="Cancel location changes" secondary disabled={busy} onPress={closeEditor} />}
     </>}
   </>;
 }

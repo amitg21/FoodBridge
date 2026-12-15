@@ -8,13 +8,15 @@ export function supplyDemandAccess(account: Account | null, membership: Membersh
     (membership.membership_role === 'OWNER' || membership.membership_role === 'MEMBER');
   const owner = fresh && matching && membership.membership_role === 'OWNER';
   const status = membership?.organisation.verification_status;
+  const donorActive = matching && role === 'DONOR' && (status === 'PENDING' || status === 'VERIFIED');
   return {
+    canDiscoverRecipients: fresh && donorActive,
     canOnboard: fresh && (role === 'DONOR' || role === 'RECIPIENT') && membership === null,
     canReadLocations: matching,
     canCreateLocation: owner && (status === 'PENDING' || status === 'VERIFIED'),
     canReadDonations: matching && role === 'DONOR',
     canReadRequests: matching && role === 'RECIPIENT',
-    canWriteDonations: owner && status === 'VERIFIED' && role === 'DONOR',
+    canWriteDonations: owner && donorActive,
     canWriteRequests: owner && status === 'VERIFIED' && role === 'RECIPIENT',
   };
 }

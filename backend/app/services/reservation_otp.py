@@ -27,7 +27,12 @@ from app.schemas.reservation_otp import (
     ReservationOtpStatus,
     VerifyReservationOtp,
 )
-from app.services.organisations import active_actor, forbidden, not_found
+from app.services.organisations import (
+    DONOR_ACTIVE_STATUSES,
+    active_actor,
+    forbidden,
+    not_found,
+)
 from app.services.reservation_expiry import (
     outstanding_issuance,
     release_pickups,
@@ -171,11 +176,11 @@ class ReservationOtpService:
             raise not_found()
         row = pickup_row(session, target, recipient_id, donation_id)
         if (
-            donor.verification_status != "VERIFIED"
+            donor.verification_status not in DONOR_ACTIVE_STATUSES
             or recipient.verification_status != "VERIFIED"
         ):
             raise conflict(
-                "ORGANISATION_STATE_CONFLICT", "Both organisations must be verified."
+                "ORGANISATION_STATE_CONFLICT", "The pickup participants are ineligible."
             )
         if self.key is None:
             raise reservation_unavailable()

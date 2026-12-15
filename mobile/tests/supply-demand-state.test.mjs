@@ -179,7 +179,8 @@ for (const role of ['DONOR', 'RECIPIENT']) {
       const write = role === 'DONOR' ? 'canWriteDonations' : 'canWriteRequests';
       assert.equal(owner[read], true);
       assert.equal(member[read], true);
-      assert.equal(owner[write], status === 'VERIFIED');
+      assert.equal(owner[write], status === 'VERIFIED' || (role === 'DONOR' && status === 'PENDING'));
+      assert.equal(member.canDiscoverRecipients, role === 'DONOR' && ['PENDING', 'VERIFIED'].includes(status));
       assert.equal(member[write], false);
       assert.equal(owner.canCreateLocation, ['PENDING', 'VERIFIED'].includes(status));
       assert.equal(member.canCreateLocation, false);

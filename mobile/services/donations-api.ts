@@ -6,7 +6,7 @@ import type { SupplyDemandTransport } from './supply-demand-api.ts';
 import {
   categories, code, decodePage, donationCreate, donationDetail, donationPatch, donationSummary, donationViews,
   lifecycles, pagination, uuid, readFields, object, partialFields, syntheticDonationFields,
-  bool, contractText, foodItems, utc,
+  bool, contractText, donationPhoto, foodItems, showcaseStatuses, utc,
 } from './supply-demand-contracts.ts';
 import type { Category, DonationCreate, DonationFilters, DonationPatch, Pagination, SyntheticDonation } from './supply-demand-contracts.ts';
 import type { OrganisationScope } from './supply-demand-session.ts';
@@ -17,6 +17,7 @@ function discoveryListing(value: unknown, cityId: string) {
     id: uuid(row.id), items: foodItems(row.items), donor_display_name: contractText(row.donor_display_name, 160),
     collection_deadline: utc(row.collection_deadline),
     geography: discoveryArea(row.geography, cityId),
+    ...(row.photo_base64 === undefined ? {} : { photo_base64: donationPhoto(row.photo_base64) }),
     ...(row.has_active_reservation === undefined ? {} : { has_active_reservation: bool(row.has_active_reservation) }),
   };
 }
@@ -52,9 +53,10 @@ export function createDonationsApi(request: SupplyDemandTransport) {
         return listing;
       });
     },
-    postFood(scope: OrganisationScope, data: SyntheticDonation) {
+    postFood(scope: OrganisationScope, data: SyntheticDonation, photo?: string) {
       const path = '/donations/synthetic';
-      const payload = JSON.stringify(readFields(syntheticDonationFields, object(data)));
+      const payload = JSON.stringify({ ...readFields(syntheticDonationFields, object(data)),
+        ...(photo === undefined ? {} : { photo_base64: donationPhoto(photo) }) });
       return mutationIntent(scope, 'donations', 'create', path, payload, (body, key, check) =>
         request(scope, path, (value, meta) => creation(value, meta, base), 'POST', body, key, check));
     },
@@ -75,6 +77,7 @@ export function createDonationsApi(request: SupplyDemandTransport) {
         ...(filters.lifecycle === undefined ? {} : { lifecycle: code(filters.lifecycle, lifecycles) }),
         ...(filters.category === undefined ? {} : { category: code(filters.category, categories) }),
         ...(filters.view === undefined ? {} : { view: code(filters.view, donationViews) }),
+        ...(filters.status === undefined ? {} : { status: code(filters.status, showcaseStatuses) }),
       };
       return request(scope, queryPath(base, params), (value, meta) => {
         requireStatus(meta);

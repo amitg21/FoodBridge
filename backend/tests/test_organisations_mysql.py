@@ -173,20 +173,23 @@ def test_primary_submission_gates_approval_and_replays_exactly(
     assert repeat.headers["Idempotency-Replayed"] == "true"
     queue = client.get(queue_path, headers=headers(admin))
     assert queue.headers["Cache-Control"] == "no-store"
-    (item,) = queue.json()["items"]
-    assert item == {
-        "id": org_id,
-        "name": "Synthetic Board",
-        "type": role,
-        "verification_status": "PENDING",
-        "verification_version": 1,
-        "submitted_at": item["submitted_at"],
-        "primary": {
-            "city_id": "lake-city",
-            "area_id": "lake-west",
-            "area_label": "West Landing",
-        },
-    }
+    if role == "DONOR":
+        assert queue.json()["items"] == []
+    else:
+        (item,) = queue.json()["items"]
+        assert item == {
+            "id": org_id,
+            "name": "Synthetic Board",
+            "type": role,
+            "verification_status": "PENDING",
+            "verification_version": 1,
+            "submitted_at": item["submitted_at"],
+            "primary": {
+                "city_id": "lake-city",
+                "area_id": "lake-west",
+                "area_label": "West Landing",
+            },
+        }
     assert decide(client, org_id, headers(admin, "stale"), version=0).status_code == 409
     assert (
         decide(client, org_id, headers(admin, "approved"), version=1).status_code == 200
@@ -259,12 +262,16 @@ def test_primary_submission_gates_approval_and_replays_exactly(
     assert corrected.status_code == 200
     assert corrected.json()["verification_status"] == "SUSPENDED"
     assert corrected.json()["verification_version"] == 5
-    (suspended,) = client.get(queue_path, headers=headers(admin)).json()["items"]
-    assert (
-        suspended["id"],
-        suspended["verification_status"],
-        suspended["verification_version"],
-    ) == (org_id, "SUSPENDED", 5)
+    items = client.get(queue_path, headers=headers(admin)).json()["items"]
+    if role == "DONOR":
+        assert items == []
+    else:
+        (suspended,) = items
+        assert (
+            suspended["id"],
+            suspended["verification_status"],
+            suspended["verification_version"],
+        ) == (org_id, "SUSPENDED", 5)
     assert (
         decide(
             client, org_id, headers(admin, "corrected"), expected="SUSPENDED", version=5

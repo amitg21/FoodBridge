@@ -2,16 +2,18 @@ import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 
 import { pinGuidance, pinPoint, radii, realGeographyId } from '../services/geography-contracts';
-import type { FixtureSelection, Geography, LocationReview } from '../services/geography-contracts';
-import { Button, Choice, Copy } from './form';
+import type { FixtureSelection, GeoPoint, Geography, LocationReview } from '../services/geography-contracts';
+import { Button, Copy, SectionLabel } from './form';
 import { RealPlacePicker } from './real-place-picker';
+import { FilterChips } from './showcase';
 
 const startingCentre = { latitude: 20.6, longitude: 78.9 };
 
-export function PickupLocationPicker({ value, onChange, disabled }: {
-  value: FixtureSelection | null; onChange: (value: FixtureSelection | null) => void; disabled?: boolean;
+export function PickupLocationPicker({ value, onChange, disabled, initialPoint }: {
+  value: FixtureSelection | null; onChange: (value: FixtureSelection | null) => void; disabled?: boolean; initialPoint?: GeoPoint;
 }) {
-  return <RealPlacePicker centre={startingCentre} disabled={disabled} point={value?.point} onMove={(coordinates) => {
+  return <RealPlacePicker centre={initialPoint ?? startingCentre} disabled={disabled} point={value?.point ?? initialPoint}
+    zoomSpan={initialPoint ? 0.045 : undefined} onMove={(coordinates) => {
     const point = pinPoint(coordinates);
     onChange({ fixture: { source: 'real', ...point }, address_private: pinGuidance, point });
   }} />;
@@ -36,12 +38,15 @@ export function DiscoveryFilters({ settings, disabled }: {
   const router = useRouter();
   const { filters, setRadius } = settings;
   if (!filters) return <>
-    <Copy>Set an approved primary map pin to find nearby listings and organisations.</Copy>
-    <Button label="Manage organisation" secondary onPress={() => router.push('/manage-organisation')} />
+    <Copy>Set your primary location to see nearby food and organisations.</Copy>
+    <Button label="Set primary location" secondary onPress={() => router.push('/primary-location')} />
   </>;
-  return <Choice label="Nearby radius" value={String(filters.radius_km)} disabled={disabled}
+  return <>
+    <SectionLabel>Nearby radius</SectionLabel>
+    <FilterChips label="Nearby radius" value={String(filters.radius_km)} disabled={disabled}
     options={radii.map((km) => ({ value: String(km), label: `${km} km` }))} onChange={(value) => {
       const radius = radii.find((km) => String(km) === value);
       if (radius) setRadius(radius);
-    }} />;
+    }} />
+  </>;
 }

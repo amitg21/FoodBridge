@@ -33,7 +33,12 @@ from app.services.geography_places import (
     real_cell_id,
     real_marker,
 )
-from app.services.organisations import active_actor, forbidden, not_found
+from app.services.organisations import (
+    DONOR_ACTIVE_STATUSES,
+    active_actor,
+    forbidden,
+    not_found,
+)
 
 EARTH_RADIUS_KM = 6371.0088
 
@@ -48,7 +53,9 @@ def discovery_organisation(session: Session, actor_id: str, role: str) -> Organi
         .where(
             OrganisationMember.user_id == actor.id,
             Organisation.type == role,
-            Organisation.verification_status == "VERIFIED",
+            Organisation.verification_status.in_(
+                DONOR_ACTIVE_STATUSES if role == "DONOR" else ("VERIFIED",)
+            ),
         )
     )
     if organisation is None:

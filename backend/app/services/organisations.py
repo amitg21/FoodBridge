@@ -33,10 +33,13 @@ from app.schemas.organisations import (
     LocationPatch,
     LocationSummary,
     LocationView,
+    OrganisationContact,
+    OrganisationContactDetails,
     OrganisationCreate,
     OrganisationPatch,
     OrganisationView,
     OwnOrganisationView,
+    SavedPrimaryLocation,
     VerificationQueue,
     VerificationQueueItem,
     VerificationRequest,
@@ -51,6 +54,7 @@ from app.services.geography_places import (
     invalid_geography,
     location_assignment,
     matches_fixture,
+    point,
     primary_area,
     primary_geography,
     resolve_location,
@@ -69,6 +73,7 @@ VERIFICATION_TRANSITIONS = {
 VERIFICATION_EVENT = "ORGANISATION_VERIFICATION"
 SUBMIT_VERIFICATION = "organisation.verification.submit"
 SUBMISSION_EVENT = "ORGANISATION_VERIFICATION_SUBMITTED"
+DONOR_ACTIVE_STATUSES = ("PENDING", "VERIFIED")
 
 
 def forbidden() -> AuthError:
@@ -273,6 +278,64 @@ class OrganisationService:
             row.name = data.name
             return organisation_view(row)
 
+    def contact(
+        self,
+        actor_id: str,
+        organisation_id: UUID,
+        data: OrganisationContact | None = None,
+    ) -> OrganisationContactDetails:
+        with self.database.sessions.begin() as session:
+            actor = active_actor(session, actor_id, lock=data is not None)
+            row = scoped_organisation(
+                session, actor, str(organisation_id), write=data is not None
+            )
+            if data is not None:
+                row.pickup_contact = data.model_dump()
+            label = session.scalar(
+                select(Location.label)
+                .join(
+                    OrganisationPrimaryLocation,
+                    OrganisationPrimaryLocation.location_id == Location.id,
+                )
+                .where(
+                    OrganisationPrimaryLocation.organisation_id == row.id,
+                    Location.organisation_id == row.id,
+                )
+            )
+            return OrganisationContactDetails(
+                **(row.pickup_contact or {}), primary_location_label=label
+            )
+
+    def get_primary_location(
+        self, actor_id: str, organisation_id: UUID
+    ) -> SavedPrimaryLocation | None:
+        with self.database.sessions() as session:
+            actor = active_actor(session, actor_id)
+            organisation = scoped_organisation(session, actor, str(organisation_id))
+            row = session.execute(
+                select(Location.label, GeoFixtureSite)
+                .select_from(Location)
+                .join(
+                    OrganisationPrimaryLocation,
+                    OrganisationPrimaryLocation.location_id == Location.id,
+                )
+                .outerjoin(
+                    GeoFixtureSite,
+                    (GeoFixtureSite.id == Location.geo_fixture_site_id)
+                    & canonical_location_matches(),
+                )
+                .where(
+                    OrganisationPrimaryLocation.organisation_id == organisation.id,
+                    Location.organisation_id == organisation.id,
+                )
+            ).one_or_none()
+            if row is None:
+                return None
+            label, site = row
+            return SavedPrimaryLocation(
+                label=label, point=point(site) if site is not None else None
+            )
+
     def verify(
         self,
         actor_id: str,
@@ -425,6 +488,7 @@ class OrganisationService:
                 .join(GeoFixtureSite, GeoFixtureSite.id == Location.geo_fixture_site_id)
                 .join(GeoArea, GeoArea.id == GeoFixtureSite.area_id)
                 .where(
+                    Organisation.type == "RECIPIENT",
                     Organisation.verification_status.in_(("PENDING", "SUSPENDED")),
                     OrganisationPrimaryLocation.review_state == "SUBMITTED",
                     OrganisationPrimaryLocation.review_version
@@ -527,9 +591,15 @@ class OrganisationService:
             ):
                 material = True
             already_verified = row.verification_status == "VERIFIED"
+            donor_pin = (
+                row.type == "DONOR"
+                and row.verification_status in DONOR_ACTIVE_STATUSES
+                and site.id.startswith(REAL_PIN_PREFIX)
+            )
             if (
                 material
                 and not already_verified
+                and not donor_pin
                 and primary_has_active_pickups(session, row.id, now)
             ):
                 raise AuthError(
@@ -550,18 +620,30 @@ class OrganisationService:
             session.flush()
 
             primary_changed = (
-                material or primary is None or primary.review_state == "REJECTED"
+                material
+                or primary is None
+                or primary.review_state == "REJECTED"
+                or (donor_pin and primary.review_state != "APPROVED")
             )
             if primary_changed:
                 row.verification_version += 1
-                if not already_verified and row.verification_status != "SUSPENDED":
+                donor_restricted = (
+                    row.type == "DONOR" and row.verification_status == "REJECTED"
+                )
+                if (
+                    not already_verified
+                    and not donor_restricted
+                    and row.verification_status != "SUSPENDED"
+                ):
                     row.verification_status = "PENDING"
                     row.verified_at = None
                     row.verified_by = None
                 if primary is None:
                     primary = OrganisationPrimaryLocation(organisation_id=row.id)
                     session.add(primary)
-                primary.review_state = "APPROVED" if already_verified else "SUBMITTED"
+                primary.review_state = (
+                    "APPROVED" if already_verified or donor_pin else "SUBMITTED"
+                )
                 primary.review_version = row.verification_version
                 primary.submitted_at = now
             primary.location_id = location.id

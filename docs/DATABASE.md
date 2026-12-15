@@ -16,6 +16,10 @@ The service locks the listing before reserving, cancelling or completing it, whi
 
 The migration updates the schema without rewriting existing rows. Old synthetic listings remain outside new discovery. Their already-booked pickups retain their original OTP, cancellation and history behaviour. Existing declaration and request contracts retain their fields. Development downgrade is blocked. Disposable downgrade also stops if whole-donation rows are present. [Upgrade and acceptance](SHOWCASE_CHECKPOINT_5.md#upgrade-existing-schemas-to-0011)
 
+Revision `0012` adds nullable `donations.photo_jpeg` (`MEDIUMBLOB`) for the sanitised JPEG attached at publication. The database has one photo per donation. The ORM defers the column to keep list and history queries lightweight. The disposable downgrade stops when photos are present.
+
+Revision `0013` adds nullable `organisations.pickup_contact` (`JSON`) for the optional contact name, international phone, email and phone-sharing preference. Existing organisations start with no contact settings and sharing off. Profile writes replace the settings in one transaction under the organisation lock. The ORM loads this value only during contact and authorised pickup detail reads. The disposable downgrade stops when contact settings exist.
+
 ## Checkpoint 3 direct handover transactions
 
 Revision `0009` keeps `reservations.status` at `VARCHAR(9)` with its existing collation and expands the lifecycle check. A completed row requires `created_at <= ended_at < expires_at`. The active-slot calculation and historical cancellation and expiry constraints still apply. The new issuance table holds the code HMAC, reservation-scoped repeat tag, issuer, verification versions, validity window and terminal markers. A generated nullable slot permits one outstanding issuance. Attempts reference the issuance and reservation and record a mismatch or completion. Completed attempts reference the completion audit event. Directed indexes bound the rolling-budget queries. Existing idempotency rows reference issue or attempt records and contain only protected request digests and safe IDs.

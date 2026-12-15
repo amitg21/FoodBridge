@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field
 
 from app.schemas.donations import FoodItems, QueryInteger
-from app.schemas.organisations import Address, LocationLabel
+from app.schemas.organisations import Address, LocationLabel, PickupPhone
 from app.schemas.supply_demand import SupplyDemandContract
 
 ReservationStatus = Literal["ACTIVE", "CANCELLED", "EXPIRED", "COMPLETED"]
@@ -37,7 +37,13 @@ class ReservationSummary(SupplyDemandContract):
     ended_at: AwareDatetime | None
 
 
-class ReservationDetail(ReservationSummary):
+class PartnerReservationDetail(ReservationSummary):
+    pickup_phone: PickupPhone | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
+class ReservationDetail(PartnerReservationDetail):
     pickup: PickupPlace | None
 
 

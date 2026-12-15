@@ -12,7 +12,7 @@ const otpStates = ['NOT_ISSUED', 'CURRENT', 'EXPIRED', 'INVALIDATED'] as const;
 const views = ['active', 'history'] as const;
 export type PickupView = typeof views[number];
 
-function summary(value: unknown) {
+export function pickupSummary(value: unknown) {
   const row = object(value);
   const status = code(row.status, statuses);
   const ended_at = row.ended_at === null ? null : utc(row.ended_at);
@@ -24,10 +24,18 @@ function summary(value: unknown) {
   };
 }
 
-export type PickupSummary = ReturnType<typeof summary>;
+export type PickupSummary = ReturnType<typeof pickupSummary>;
+
+function partnerDetail(value: unknown): PickupSummary & { pickup_phone?: string } {
+  const pickup = pickupSummary(value);
+  const { pickup_phone } = object(value);
+  if (pickup_phone === undefined) return pickup;
+  if (pickup.status !== 'ACTIVE' || typeof pickup_phone !== 'string' || !/^\+[1-9][0-9]{7,14}$/.test(pickup_phone)) return invalidContract();
+  return { ...pickup, pickup_phone };
+}
 
 function detail(value: unknown) {
-  const record = summary(value);
+  const record = partnerDetail(value);
   const { pickup } = object(value);
   if (pickup === null) return { ...record, pickup: null };
   if (record.status !== 'ACTIVE') return invalidContract();
@@ -88,7 +96,7 @@ export function createReservationsApi(request: SupplyDemandTransport) {
       return request(scope, queryPath(path, { ...page, view: code(view, views) }), (value, meta) => {
         requireStatus(meta);
         return decodePage(value, (entry) => {
-          const item = summary(entry);
+          const item = pickupSummary(entry);
           if (target) identity(item.donation_id, target);
           if ((view === 'active') !== (item.status === 'ACTIVE')) return invalidContract();
           return item;
@@ -109,7 +117,7 @@ export function createReservationsApi(request: SupplyDemandTransport) {
       const donation = uuid(donationId);
       return request(scope, `/donations/${donation}/reservations/${target}`, (value, meta) => {
         requireStatus(meta);
-        const item = summary(value);
+        const item = partnerDetail(value);
         identity(item.id, target);
         identity(item.donation_id, donation);
         return item;

@@ -6,6 +6,7 @@ const responses = {
   FORBIDDEN: [403, 'This action is unavailable for your account.', 'refresh-access'],
   NOT_FOUND: [404, 'This item is unavailable.', 'refresh-access'],
   INVALID_INPUT: [422, 'Check the entered values and try again.', 'review'],
+  INVALID_DONATION_PHOTO: [422, 'Choose another photo within the size limit.', 'review'],
   REQUEST_TOO_LARGE: [413, 'Shorten the submitted text and try again.', 'review'],
   ORGANISATION_STATE_CONFLICT: [409, 'Refresh your organisation status before continuing.', 'refresh-access'],
   DONATION_STATE_CONFLICT: [409, 'Refresh the donation to check its current state.', 'refresh-detail'],

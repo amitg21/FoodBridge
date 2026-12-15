@@ -424,7 +424,7 @@ def migration_config(*arguments: str) -> Config:
 
 def test_offline_upgrade_renders_only_supply_demand_tables():
     config = migration_config()
-    assert ScriptDirectory.from_config(config).get_current_head() == "0011"
+    assert ScriptDirectory.from_config(config).get_current_head() == "0013"
     command.upgrade(config, "0004:0005", sql=True)
     ddl = config.output_buffer.getvalue()
     assert ddl.count("CREATE TABLE") == 3

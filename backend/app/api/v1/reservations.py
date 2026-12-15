@@ -17,12 +17,12 @@ from app.schemas.reservation_otp import (
     VerifyReservationOtp,
 )
 from app.schemas.reservations import (
+    PartnerReservationDetail,
     ReservationCancelled,
     ReservationCreated,
     ReservationDetail,
     ReservationFilters,
     ReservationPage,
-    ReservationSummary,
     ReserveFood,
 )
 from app.services.reservation_otp import ReservationOtpService
@@ -116,7 +116,7 @@ def donation_pickups(
 @router.get("/donations/{donation_id}/reservations/{pickup_id}")
 def donation_pickup(
     donation_id: UUID, pickup_id: UUID, user: CurrentUser, service: Reservations
-) -> ReservationSummary:
+) -> PartnerReservationDetail:
     return service.donor_detail(user.id, donation_id, pickup_id)
 
 

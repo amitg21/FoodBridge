@@ -41,6 +41,7 @@ from app.schemas.donations import (
 )
 from app.schemas.geography import REAL_GEOGRAPHY_ID
 from app.schemas.supply_demand import SUPPLY_DEMAND_AUDIT, DonationCreate
+from app.services.donation_photos import encode_photo, sanitise_photo
 from app.services.geography_discovery import (
     discovery_organisation,
     discovery_origin,
@@ -56,7 +57,12 @@ from app.services.geography_places import (
     REAL_PIN_PREFIX,
     canonical_location_matches,
 )
-from app.services.organisations import active_actor, forbidden, not_found
+from app.services.organisations import (
+    DONOR_ACTIVE_STATUSES,
+    active_actor,
+    forbidden,
+    not_found,
+)
 from app.services.supply_demand import (
     as_utc,
     key_conflict,
@@ -204,7 +210,11 @@ def scoped_location_id(session: Session, org_id: str, donation_id: str) -> str |
 
 
 def write_scope(
-    session: Session, actor_id: str, donation_id: str | None = None
+    session: Session,
+    actor_id: str,
+    donation_id: str | None = None,
+    *,
+    allow_pending: bool = False,
 ) -> tuple[str, str | None]:
     actor = active_actor(session, actor_id, lock=True)
     if actor.role != "DONOR":
@@ -227,11 +237,19 @@ def write_scope(
         raise not_found()
     if membership.membership_role != "OWNER":
         raise forbidden()
-    if organisation.verification_status != "VERIFIED":
+    statuses = DONOR_ACTIVE_STATUSES if allow_pending else ("VERIFIED",)
+    if organisation.verification_status not in statuses or (
+        organisation.verification_status == "PENDING"
+        and donation_id is not None
+        and session.scalar(
+            select(Donation.listing_kind).where(Donation.id == donation_id)
+        )
+        != "SYNTHETIC"
+    ):
         raise AuthError(
             409,
             "ORGANISATION_STATE_CONFLICT",
-            "The donor organisation must be verified.",
+            "The donor organisation cannot make this change.",
         )
     return organisation.id, location_id
 
@@ -290,10 +308,13 @@ def donation_fields(donation: Donation, now: datetime) -> dict:
     }
 
 
-def showcase_donation(donation, now, tracked_pickup, status) -> ShowcaseDonation:
+def showcase_donation(
+    donation, now, tracked_pickup, status, *, include_photo=False
+) -> ShowcaseDonation:
     return ShowcaseDonation(
         **record_fields(donation, now),
         items=food_items(donation.food_items, donation.food_name, donation.category),
+        photo_base64=encode_photo(donation.photo_jpeg) if include_photo else None,
         legacy_listing=donation.food_items is None,
         status=status,
         has_reservation_history=tracked_pickup,
@@ -420,7 +441,10 @@ def request_digest(
         payload = data.model_dump(mode="json")
         payload["safety"]["allergen_codes"] = sorted(data.safety.allergen_codes)
     elif isinstance(data, SyntheticDonationCreate):
-        payload = data.model_dump(mode="json") | {"listing_kind": "SYNTHETIC"}
+        exclude = {"photo_base64"} if data.photo_base64 is None else set()
+        payload = data.model_dump(mode="json", exclude=exclude) | {
+            "listing_kind": "SYNTHETIC"
+        }
     else:
         payload = {"donation_id": data}
     return sha256(
@@ -589,7 +613,7 @@ class DonationService:
                 Donation.preparation_at.is_(None),
                 ~Donation.safety_record.has(),
                 Organisation.type == "DONOR",
-                Organisation.verification_status == "VERIFIED",
+                Organisation.verification_status.in_(DONOR_ACTIVE_STATUSES),
                 eligible_area,
             )
         )
@@ -600,7 +624,9 @@ class DonationService:
                 distance
             )
         if include_reservation:
-            query = query.add_columns(own.label("has_active_reservation"))
+            query = query.add_columns(
+                own.label("has_active_reservation"), Donation.photo_jpeg
+            )
         return query
 
     @staticmethod
@@ -611,6 +637,7 @@ class DonationService:
             donor_display_name=row["donor_display_name"],
             collection_deadline=as_utc(row["collection_deadline"]),
             geography=geography_view(row),
+            photo_base64=encode_photo(row.get("photo_jpeg")),
             has_active_reservation=row.get("has_active_reservation", False),
         )
 
@@ -672,6 +699,9 @@ class DonationService:
                     )
                 )
             now = self._now()
+            status_expression = showcase_status(now)
+            if filters.status is not None:
+                scope.append(status_expression == filters.status)
             if filters.view is not None:
                 actionable = actionable_listing(now)
                 scope.append(actionable if filters.view == "active" else ~actionable)
@@ -682,7 +712,7 @@ class DonationService:
                 select(
                     Donation,
                     Donation.pickup_snapshot.is_not(None),
-                    showcase_status(now),
+                    status_expression,
                 )
                 .options(
                     joinedload(Donation.safety_record).defer(
@@ -733,7 +763,13 @@ class DonationService:
             donation, tracked_pickup, status = row
             if donation.listing_kind == "SYNTHETIC":
                 require_declaration_consistency(donation, donation.safety_record)
-                return showcase_donation(donation, now, tracked_pickup, status)
+                return showcase_donation(
+                    donation,
+                    now,
+                    tracked_pickup,
+                    status,
+                    include_photo=not administrator,
+                )
             return detail(
                 donation,
                 donation.safety_record,
@@ -749,7 +785,7 @@ class DonationService:
         if synthetic:
             self.require_demo()
         with self.database.sessions.begin() as session:
-            org_id, _ = write_scope(session, actor_id)
+            org_id, _ = write_scope(session, actor_id, allow_pending=synthetic)
             fingerprint = request_digest(org_id, data)
             digest = sha256(key.encode("ascii")).digest()
             saved = saved_key(session, actor_id, CREATE, digest)
@@ -782,6 +818,7 @@ class DonationService:
                     raise invalid_input()
                 values = {
                     "food_items": [item.model_dump() for item in data.items],
+                    "photo_jpeg": sanitise_photo(data.photo_base64),
                     "location_id": str(data.location_id),
                     "collection_deadline": data.collection_deadline.replace(
                         tzinfo=None
@@ -814,7 +851,9 @@ class DonationService:
     ) -> DonationDetail | ShowcaseDonation:
         with self.database.sessions.begin() as session:
             target = str(donation_id)
-            org_id, location_id = write_scope(session, actor_id, target)
+            org_id, location_id = write_scope(
+                session, actor_id, target, allow_pending=self.demo_mode
+            )
             lock_locations(
                 session, org_id, location_id, str(patch.location_id or location_id)
             )
@@ -885,7 +924,9 @@ class DonationService:
     ) -> tuple[DonationCancelled, bool]:
         with self.database.sessions.begin() as session:
             target = str(donation_id)
-            org_id, location_id = write_scope(session, actor_id, target)
+            org_id, location_id = write_scope(
+                session, actor_id, target, allow_pending=self.demo_mode
+            )
             lock_locations(session, org_id, location_id)
             donation, _ = lock_donation(session, org_id, target, location_id)
             if donation.listing_kind == "SYNTHETIC":
