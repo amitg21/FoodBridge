@@ -35,6 +35,31 @@ function sessionHarness(owner = account()) {
   };
 }
 
+test('Home can refresh after a handover and clears stale totals when its scope changes', async () => {
+  const manager = scopeHarness();
+  const query = createScopedQuery(manager, null);
+  const before = { completed_servings: 0, confirmed_pickups: 0 };
+  const after = { completed_servings: 3, confirmed_pickups: 1 };
+  await query.load(scope, 'home', async () => before);
+  await query.load(scope, 'home', async () => { throw network(); });
+  assert.deepEqual(query.getSnapshot().data, before);
+  assert.equal(query.getSnapshot().readOnly, true);
+  await query.load(scope, 'home', async () => after);
+  assert.deepEqual(query.getSnapshot().data, after);
+  assert.equal(query.getSnapshot().readOnly, false);
+  const pending = deferred();
+  const oldRead = query.load(scope, 'home', () => pending.promise);
+  const next = { ...scope, accountId: site, epoch: 1 };
+  manager.change(next);
+  await query.load(next, 'home', async () => before);
+  pending.resolve(after);
+  await oldRead;
+  assert.deepEqual(query.getSnapshot().data, before);
+  await query.load(next, 'home', async () => { throw denied(); });
+  assert.equal(query.getSnapshot().data, null);
+  query.dispose();
+});
+
 test('backgrounding and uncertain connectivity hide the OTP until fresh status confirms the original receipt', async (t) => {
   const session = sessionHarness();
   let fail = false;
@@ -154,7 +179,8 @@ for (const role of ['DONOR', 'RECIPIENT']) {
       const write = role === 'DONOR' ? 'canWriteDonations' : 'canWriteRequests';
       assert.equal(owner[read], true);
       assert.equal(member[read], true);
-      assert.equal(owner[write], status === 'VERIFIED');
+      assert.equal(owner[write], status === 'VERIFIED' || (role === 'DONOR' && status === 'PENDING'));
+      assert.equal(member.canDiscoverRecipients, role === 'DONOR' && ['PENDING', 'VERIFIED'].includes(status));
       assert.equal(member[write], false);
       assert.equal(owner.canCreateLocation, ['PENDING', 'VERIFIED'].includes(status));
       assert.equal(member.canCreateLocation, false);

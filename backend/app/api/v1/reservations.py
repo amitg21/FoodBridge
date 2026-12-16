@@ -3,8 +3,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
+from app.api.v1 import local_demo
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
-from app.api.v1.donations import DonationKey, local_demo
+from app.api.v1.donations import DonationKey
 from app.core.auth_security import AuthError
 from app.schemas.donations import CancelDonation
 from app.schemas.geography import PickupDirections
@@ -16,12 +17,12 @@ from app.schemas.reservation_otp import (
     VerifyReservationOtp,
 )
 from app.schemas.reservations import (
+    PartnerReservationDetail,
     ReservationCancelled,
     ReservationCreated,
     ReservationDetail,
     ReservationFilters,
     ReservationPage,
-    ReservationSummary,
     ReserveFood,
 )
 from app.services.reservation_otp import ReservationOtpService
@@ -115,7 +116,7 @@ def donation_pickups(
 @router.get("/donations/{donation_id}/reservations/{pickup_id}")
 def donation_pickup(
     donation_id: UUID, pickup_id: UUID, user: CurrentUser, service: Reservations
-) -> ReservationSummary:
+) -> PartnerReservationDetail:
     return service.donor_detail(user.id, donation_id, pickup_id)
 
 

@@ -76,6 +76,9 @@ TABLES_BY_REVISION = {
     | OTP_TABLES
     | GEO_TABLES,
 }
+TABLES_BY_REVISION["0011"] = TABLES_BY_REVISION["0010"]
+TABLES_BY_REVISION["0012"] = TABLES_BY_REVISION["0011"]
+TABLES_BY_REVISION["0013"] = TABLES_BY_REVISION["0012"]
 VERSION_TABLE = "alembic_version"
 EXPIRES = datetime(2035, 1, 1)
 
@@ -265,7 +268,7 @@ def migrated_database():
         command.downgrade(config, "0002")
         assert_schema(database, "0002")
         command.upgrade(config, "head")
-        assert_schema(database, "0010")
+        assert_schema(database, "0013")
 
         command.downgrade(config, "base")
         with database.engine.begin() as connection:
@@ -279,9 +282,9 @@ def migrated_database():
             assert not inspect(connection).get_table_names()
 
         command.upgrade(config, "head")
-        assert_schema(database, "0010")
+        assert_schema(database, "0013")
         command.upgrade(config, "head")
-        assert_schema(database, "0010")
+        assert_schema(database, "0013")
         command.check(config)
         yield database
     finally:
@@ -760,6 +763,18 @@ def check_otp_migration(database: Database, config: Config) -> None:
 
 def include_revision_0009_object(obj, name, kind, reflected, compare_to) -> bool:
     # Compare the OTP-era schema without asking Alembic to treat it as the current head.
+    if kind == "column" and (
+        (
+            obj.table.name == "donations"
+            and name
+            in {"food_items", "food_name", "category", "total_servings", "photo_jpeg"}
+        )
+        or (obj.table.name == "reservations" and name in {"servings", "whole_slot"})
+        or (obj.table.name == "organisations" and name == "pickup_contact")
+    ):
+        return False
+    if name in {"ck_donations_content_mode", "uq_reservations_whole_slot"}:
+        return False
     if reflected:
         return True
     if kind == "table":
@@ -782,7 +797,10 @@ def check_geography_migration(database: Database, config: Config) -> None:
     with database.engine.begin() as connection:
         original = reflect_revision(connection, TABLES_BY_REVISION["0009"])
         org = str(uuid4())
+        recipient = str(uuid4())
         place = str(uuid4())
+        donation = str(uuid4())
+        pickup = str(uuid4())
         connection.execute(
             original["organisations"]
             .insert()
@@ -806,10 +824,58 @@ def check_geography_migration(database: Database, config: Config) -> None:
                 longitude=0,
             )
         )
+        connection.execute(
+            original["organisations"]
+            .insert()
+            .values(
+                id=recipient,
+                name="Synthetic legacy recipient",
+                type="RECIPIENT",
+                verification_status="VERIFIED",
+            )
+        )
+        connection.execute(
+            original["donations"]
+            .insert()
+            .values(
+                id=donation,
+                donor_org_id=org,
+                location_id=place,
+                food_name="Fictional soup",
+                category="COOKED_VEG",
+                listing_kind="SYNTHETIC",
+                total_servings=10,
+                reserved_servings=4,
+                pickup_snapshot={
+                    "label": "Legacy fictional place",
+                    "address": "Legacy fictional address",
+                },
+                collection_deadline=EXPIRES,
+            )
+        )
+        connection.execute(
+            original["reservations"]
+            .insert()
+            .values(
+                id=pickup,
+                donation_id=donation,
+                recipient_org_id=recipient,
+                servings=4,
+                status="ACTIVE",
+                created_at=datetime(2034, 12, 31),
+                expires_at=EXPIRES,
+            )
+        )
     with cleanup_migration_fixture(
         database,
+        original["reservations"]
+        .delete()
+        .where(original["reservations"].c.id == pickup),
+        original["donations"].delete().where(original["donations"].c.id == donation),
         original["locations"].delete().where(original["locations"].c.id == place),
-        original["organisations"].delete().where(original["organisations"].c.id == org),
+        original["organisations"]
+        .delete()
+        .where(original["organisations"].c.id.in_([org, recipient])),
     ):
         before = snapshot_rows(database, original)
         command.upgrade(config, "0010")
@@ -827,6 +893,42 @@ def check_geography_migration(database: Database, config: Config) -> None:
                 assert connection.scalar(
                     select(func.count()).select_from(table)
                 ) == CATALOG_ROWS.get(name, 0)
+        command.upgrade(config, "0011")
+        assert_schema(database, "0011")
+        assert snapshot_rows(database, original) == before
+        with database.engine.connect() as connection:
+            assert (
+                connection.exec_driver_sql(
+                    "SELECT food_items FROM donations WHERE id = %s", (donation,)
+                ).scalar_one()
+                is None
+            )
+            assert (
+                connection.exec_driver_sql(
+                    "SELECT whole_slot FROM reservations WHERE id = %s", (pickup,)
+                ).scalar_one()
+                is None
+            )
+        command.upgrade(config, "0012")
+        assert_schema(database, "0012")
+        assert snapshot_rows(database, original) == before
+        with database.engine.connect() as connection:
+            assert (
+                connection.exec_driver_sql(
+                    "SELECT photo_jpeg FROM donations WHERE id = %s", (donation,)
+                ).scalar_one()
+                is None
+            )
+        command.upgrade(config, "0013")
+        assert_schema(database, "0013")
+        assert snapshot_rows(database, original) == before
+        with database.engine.connect() as connection:
+            assert (
+                connection.exec_driver_sql(
+                    "SELECT pickup_contact FROM organisations WHERE id = %s", (org,)
+                ).scalar_one()
+                is None
+            )
         command.check(config)
         command.downgrade(config, "0009")
         assert snapshot_rows(database, original) == before
@@ -871,11 +973,25 @@ def assert_schema(database: Database, revision: str) -> None:
                 columns.remove("pickup_snapshot")
             if name == "locations" and revision < "0010":
                 columns -= {"geo_fixture_site_id", "publish_coarse_area"}
+            if revision < "0011":
+                columns -= {"food_items", "whole_slot"}
+            if revision < "0012":
+                columns.discard("photo_jpeg")
+            if revision < "0013":
+                columns.discard("pickup_contact")
             assert set(reflected) == columns
             for column_name in columns:
                 column = table.columns[column_name]
                 actual = reflected[column.name]
                 nullable = column.nullable
+                if revision < "0011" and (
+                    (
+                        name == "donations"
+                        and column_name in {"food_name", "category", "total_servings"}
+                    )
+                    or (name == "reservations" and column_name == "servings")
+                ):
+                    nullable = False
                 if (
                     name == "donations"
                     and column.name == "preparation_at"
@@ -918,6 +1034,9 @@ def assert_schema(database: Database, revision: str) -> None:
                     revision >= "0010"
                     or not constraint.name.startswith("ck_locations_publish")
                 )
+                and (
+                    revision >= "0011" or constraint.name != "ck_donations_content_mode"
+                )
             } | (
                 {"ck_reservations_status"}
                 if name == "reservations" and revision == "0008"
@@ -956,6 +1075,16 @@ def assert_schema(database: Database, revision: str) -> None:
                         assert actual["default"].strip("'") == "OPEN"
                     elif column.name == "listing_kind":
                         assert actual["default"].strip("'") == "DECLARED"
+                    elif column.name == "whole_slot":
+                        generated = actual["computed"]
+                        assert generated["persisted"] is False
+                        normalized = sub(
+                            r"[\s()`]|_utf8mb[34]", "", generated["sqltext"]
+                        ).upper()
+                        assert (
+                            normalized
+                            == "CASEWHENSERVINGSISNULLANDSTATUSIN'ACTIVE','COMPLETED'THEN1ELSENULLEND"
+                        )
                     elif column.name in {"open_slot", "active_slot"}:
                         generated = actual["computed"]
                         assert generated["persisted"] is False
@@ -980,6 +1109,8 @@ def assert_schema(database: Database, revision: str) -> None:
                     for key in table.constraints
                     if isinstance(key, UniqueConstraint)
                 }
+                if revision < "0011" and name == "reservations":
+                    expected_indexes.pop("uq_reservations_whole_slot")
                 assert {
                     index["name"]: (index["column_names"], bool(index["unique"]))
                     for index in inspector.get_indexes(name)
@@ -995,7 +1126,7 @@ def assert_schema(database: Database, revision: str) -> None:
 
 
 def test_alembic_upgrade_on_isolated_mysql(migrated_database) -> None:
-    assert_schema(migrated_database, "0010")
+    assert_schema(migrated_database, "0013")
 
 
 @pytest.fixture

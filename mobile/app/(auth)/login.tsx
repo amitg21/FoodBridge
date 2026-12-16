@@ -1,8 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 
-import { ConnectionStatusPanel } from '../../components/ConnectionStatusPanel';
-import { Button, Card, Copy, Field, Heading, Message, Screen } from '../../components/form';
+import { Brand, Button, Copy, Field, Heading, Message, Screen } from '../../components/form';
 import { authMessage, credentialsFields } from '../../services/form-policy';
 import { useSession } from '../../services/session-provider';
 
@@ -36,23 +35,20 @@ export default function LoginScreen() {
     }
   }
 
-  return <Screen centered>
-    <Heading large>FoodBridge</Heading>
-    <Copy>Bridging surplus and need.</Copy>
-    <Card>
-      <Heading>Sign in</Heading>
-      {params.registered === '1' && <Message>Account created. Sign in to continue.</Message>}
-      {state.status === 'signed-out' && state.notice && <Message>{state.notice}</Message>}
-      {error ? <Message tone="error">{error}</Message> : null}
-      <Field label="Email" value={email} onChangeText={setEmail} editable={!busy} autoCapitalize="none"
-        autoCorrect={false} keyboardType="email-address" autoComplete="email" maxLength={320}
-        error={submitted ? fields.email : undefined} />
-      <Field label="Password" value={password} onChangeText={setPassword} editable={!busy} password
-        autoCapitalize="none" autoCorrect={false} returnKeyType="go"
-        onSubmitEditing={() => void submit()} error={submitted ? fields.password : undefined} />
-      <Button label={busy ? 'Signing in…' : 'Sign in'} busy={busy} onPress={() => void submit()} />
-      <Button label="Create an account" secondary disabled={busy} onPress={() => router.push('/register')} />
-    </Card>
-    {__DEV__ && <ConnectionStatusPanel />}
+  return <Screen>
+    <Brand compact />
+    <Heading>Sign in</Heading>
+    <Copy>Share surplus food with nearby organisations.</Copy>
+    {params.registered === '1' && <Message>Account created. Sign in to continue.</Message>}
+    {state.status === 'signed-out' && state.notice && <Message>{state.notice}</Message>}
+    {error ? <Message tone="error">{error}</Message> : null}
+    <Field label="Email" placeholder="you@example.com" value={email} onChangeText={setEmail} editable={!busy} autoCapitalize="none"
+      autoCorrect={false} keyboardType="email-address" autoComplete="email" maxLength={320}
+      error={submitted ? fields.email : undefined} />
+    <Field label="Password" placeholder="Enter your password" value={password} onChangeText={setPassword} editable={!busy} password
+      autoCapitalize="none" autoCorrect={false} returnKeyType="go"
+      onSubmitEditing={() => void submit()} error={submitted ? fields.password : undefined} />
+    <Button label={busy ? 'Signing in…' : 'Sign in'} busy={busy} onPress={() => void submit()} />
+    <Button label="Create an account" secondary disabled={busy} onPress={() => router.push('/register')} />
   </Screen>;
 }

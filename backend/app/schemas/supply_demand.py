@@ -259,6 +259,7 @@ class FoodRequestCreate(SupplyDemandContract):
 
 DonationEditField = Literal[
     "location_id",
+    "items",
     "food_name",
     "category",
     "total_servings",
@@ -269,6 +270,7 @@ DonationEditField = Literal[
     "allergen_codes",
     "allergens_known",
     "attested",
+    "photo",
 ]
 FoodRequestEditField = Literal[
     "location_id",

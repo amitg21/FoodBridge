@@ -1,12 +1,16 @@
 # FoodBridge approved vision and requirements traceability
 
-**Bridging surplus and need.** FoodBridge connects verified synthetic food donors with nearby verified food distribution organisations. Donors and recipients discover each other through geography, while recipients reserve servings from open listings and confirm a simulated direct pickup using an in-app OTP.
+**Bridging surplus and need.** FoodBridge connects donors with nearby verified food distribution organisations in the showcase. Each new multi-item donation can be reserved by one recipient organisation and collected in one simulated pickup confirmed with an in-app OTP.
 
 **Approved 2026-12-09.** This is the permanent reference for the approved 38-requirement matrix, five-checkpoint roadmap and final screen inventory. Reference the applicable rows in future checkpoint planning and final release acceptance. Geographic requirements and preliminary settings are approved. Detailed implementation design and provider choices remain subject to the decisions recorded below.
 
-The accepted implementation baseline is `amitg21/FoodBridge` on `develop` at `b356a2b9ab8135c9211d4cb2ffad7f687807836a`. Checkpoints 1 and 2 remain frozen. The accepted evidence is 666 backend tests, 116 mobile tests, 25/25 physical Android checks, both MySQL schemas at `0008 (head)`, and 244 development rows preserved across ten application tables. Backup restoration remains untested, the original Android Back failure cause remains unconfirmed, and dependency updates remain deferred. [Checkpoint 1](SHOWCASE_CHECKPOINT_1.md) · [Checkpoint 2](SHOWCASE_CHECKPOINT_2.md)
+When this vision was approved, the implementation baseline was `amitg21/FoodBridge` on `develop` at `b356a2b9ab8135c9211d4cb2ffad7f687807836a`. Checkpoints 1 and 2 had been accepted and frozen. The accepted evidence was 666 backend tests, 116 mobile tests, 25/25 physical Android checks, both MySQL schemas at `0008 (head)`, and 244 development rows preserved across ten application tables. Backup restoration remained untested, the original Android Back failure cause remained unconfirmed, and dependency updates were deferred. [Checkpoint 1](SHOWCASE_CHECKPOINT_1.md) · [Checkpoint 2](SHOWCASE_CHECKPOINT_2.md)
+
+The current accepted baseline includes Checkpoints 1 through 4. The handoff records the branch tips, schema revision and verification evidence for Checkpoint 5 planning. [Checkpoint 5 handoff](CHECKPOINT_5_HANDOFF.md)
 
 ## Requirements traceability matrix
+
+The Checkpoint 5 scope amendment changes rows **5, 7–8, 10, 15–16, 18, 20, 28 and 36** for new showcase work. Each synthetic listing accepts multiple food items and one recipient organisation reserves the whole donation. OTP completes that pickup exactly once. Home reports confirmed pickups and current activity. Existing privacy and OTP requirements in rows **17 and 19**, compatibility in rows **6 and 21**, and verification in rows **32 and 34** still apply. For rows **3–4, 8, 10–11 and 26**, donors can post and discover nearby recipients after confirming their location. Verification requests and badges apply to recipient organisations. Each organisation manages one location. The original matrix text below records the earlier approvals. [Current decision](DECISIONS.md#checkpoint-5-whole-donations) · [Acceptance criteria](SHOWCASE_CHECKPOINT_5.md#requirements-acceptance)
 
 | Requirement and origin | Disposition | Accepted behaviour or proposed destination |
 | --- | --- | --- |
@@ -82,7 +86,7 @@ FoodBridge connects donors and nearby verified recipient organisations for simul
 | Recipient | Verified organisation browses and reads scoped pickups. Verified owner reserves, cancels an eligible hold and, in Checkpoint 3, submits the donor's OTP for its own reservation. Distributor denotes an existing recipient organisation. |
 | Administrator | Existing scoped verification and suspension via the authenticated API, with audit. Expanded administrator operations and collector workflow remain deferred. |
 
-The final demo opens geographically scoped views and shows a verified donor narrowly finding recipients, two recipient organisations sharing a listing, and one confirmed pickup at a time with accurate serving counts. A recipient can recover from provider unavailability by using the list and manual city/location controls. Pending, rejected and suspended organisations cannot bypass discovery or transaction guards. Fictional fixtures, loopback/USB support, five-field donations, retained compatibility APIs and private location projections are release invariants. OTP confirms the simulated handover. Metrics describe only the synthetic demo.
+The final demo shows a donor finding nearby recipients, posting several food items in one donation, and one of two eligible recipients successfully reserving the listing. OTP confirms the pickup and both participating Home screens count it once. The discovery list remains available during a map outage. Fictional fixtures, loopback/USB support, retained compatibility APIs and private location projections remain release invariants.
 
 Retain the original FR01-FR10, P3-P9 phases, previous ADRs and all acceptance records as historical material. The [scope amendment](DECISIONS.md#approved-scope-amendment-2026-12-09) governs active work. Update `API.md` and `DATABASE.md` with approved contracts when their implementations are accepted. Keep `npm` and `npx`, Windows PowerShell 5.1 and the USB ADB workflow in active instructions.
 

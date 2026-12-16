@@ -1,13 +1,12 @@
-import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
 import { Busy, Button, Card, Copy, Field, Heading, Message, Screen } from '../../components/form';
-import { PrimaryLocation } from '../../components/primary-location';
 import { colors } from '../../constants/theme';
 import { isOrganisationRole } from '../../services/auth-api';
 import type { Account, Membership, OrganisationType } from '../../services/auth-api';
-import { authMessage, organisationMode, verificationLabels } from '../../services/form-policy';
+import { authMessage, organisationMode, recipientVerification } from '../../services/form-policy';
 import { useSession } from '../../services/session-provider';
 
 type OrganisationState =
@@ -15,7 +14,7 @@ type OrganisationState =
   | { kind: 'failed'; message: string }
   | { kind: 'ready'; membership: Membership | null };
 
-function OrganisationPanel({ account, role, manage }: { account: Account; role: OrganisationType; manage: boolean }) {
+function OrganisationPanel({ account, role }: { account: Account; role: OrganisationType }) {
   const { api, session } = useSession();
   const router = useRouter();
   const [data, setData] = useState<OrganisationState>({ kind: 'loading' });
@@ -87,42 +86,39 @@ function OrganisationPanel({ account, role, manage }: { account: Account; role: 
   }
 
   if (!membership) return <Card>
-    <Heading>Set up your organisation</Heading>
-    <Copy>Create a fictional {role.toLowerCase()} organisation to request verification.</Copy>
-    <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={160}
+    <Heading>{role === 'DONOR' ? 'Set up your donor profile' : 'Set up your organisation'}</Heading>
+    <Copy>{role === 'DONOR' ? 'Choose the name recipients will see on your donations.' :
+      'Create your recipient organisation to request verification.'}</Copy>
+    <Field label={role === 'DONOR' ? 'Donor display name' : 'Organisation name'} value={name} onChangeText={setName} editable={!busy} maxLength={160}
       error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
     {error ? <Message tone="error">{error} Check whether an organisation already exists before resubmitting.</Message> : null}
-    <Button label={busy ? 'Creating…' : 'Create organisation'} busy={busy} onPress={() => void save()} />
+    <Button label={busy ? 'Creating…' : role === 'DONOR' ? 'Create donor profile' : 'Create organisation'} busy={busy} onPress={() => void save()} />
     {error ? <Button label="Check for an existing organisation" secondary disabled={busy} onPress={() => void load()} /> : null}
   </Card>;
 
-  const verification = membership.organisation.verification_status;
-  const status = verificationLabels[verification];
-  const verified = verification === 'VERIFIED';
-  if (!manage && verified) {
-    return <Redirect href={role === 'DONOR' ? '/donations' : '/browse'} />;
-  }
+  const verification = recipientVerification(membership.organisation);
+  const verified = verification?.state === 'VERIFIED';
+  const needsLocation = !membership.location_review || membership.location_review.review_state === 'NOT_SUBMITTED';
   return <Card>
     <Heading>{membership.organisation.name}</Heading>
-    {verified ? <Text accessibilityLabel="Organisation verified" accessibilityLiveRegion="polite" style={styles.verified}>
-      {'\u2713'} {status.title}
+    {verification && (verified ? <Text accessibilityLabel="Organisation verified" accessibilityLiveRegion="polite" style={styles.verified}>
+      {'\u2713'} {verification.title}
     </Text> : <>
-      <Message>{verification === 'PENDING' && (!membership.location_review || membership.location_review.review_state === 'NOT_SUBMITTED')
-        ? 'Verification setup required' : status.title}</Message>
-      {(verification !== 'PENDING' || membership.location_review?.review_state === 'SUBMITTED') && <Copy>{status.detail}</Copy>}
-    </>}
-    <PrimaryLocation key={membership.organisation.id} membership={membership} refreshed={load} />
-    {manage && role === 'DONOR' && <Button label="Manage pickup locations" secondary onPress={() => router.push('/locations')} />}
+      <Message>{verification.state === 'PENDING' && needsLocation ? 'Verification setup required' : verification.title}</Message>
+      {!(verification.state === 'PENDING' && needsLocation) && <Copy>{verification.detail}</Copy>}
+    </>)}
+    <Button label={needsLocation && mode === 'owner' ? 'Set location' : 'View location'} secondary
+      onPress={() => router.push('/primary-location')} />
     {mode === 'owner' && <>
-      <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={160}
+      <Field label={role === 'DONOR' ? 'Donor display name' : 'Organisation name'} value={name} onChangeText={setName} editable={!busy} maxLength={160}
         error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
       <Button label={busy ? 'Saving…' : 'Save name'} busy={busy}
         disabled={name.trim() === membership.organisation.name} onPress={() => void save()} />
     </>}
     {error ? <Message tone="error">{error}</Message> : null}
-    {!verified && <>
+    {verification && !verified && <>
       <Button label="Refresh verification status" secondary disabled={busy} onPress={() => void load()} />
-      <Copy>Verification is required to publish or manage records.</Copy>
+      <Copy>Verification is required to browse and reserve food.</Copy>
     </>}
   </Card>;
 }
@@ -134,20 +130,14 @@ const styles = StyleSheet.create({
   },
 });
 
-export default function HomeScreen() {
-  const { manage } = useLocalSearchParams<{ manage?: string }>();
-  const { session, state } = useSession();
+export default function ManageOrganisationScreen() {
+  const { state } = useSession();
   if (state.status !== 'signed-in') return null;
   const { account } = state;
   const { role } = account;
-  return <Screen>
-    <Heading large>FoodBridge</Heading>
-    <Copy>{role === 'DONOR' ? 'Donor home' : role === 'RECIPIENT' ? 'Recipient home' : 'Account home'} · {account.display_name}</Copy>
-    {isOrganisationRole(role)
-      ? <OrganisationPanel key={account.id} account={account} role={role} manage={manage === '1'} />
-      : <Card><Copy>{role === 'ADMIN'
-          ? 'Use the documented backend workflow to verify organisations.'
-          : 'Collection features are planned for a later phase.'}</Copy></Card>}
-    <Button label="Sign out" secondary onPress={() => void session.logout()} />
+  if (!isOrganisationRole(role)) return null;
+  return <Screen underHeader>
+    <Heading>Manage organisation</Heading>
+    <OrganisationPanel key={account.id} account={account} role={role} />
   </Screen>;
 }

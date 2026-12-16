@@ -424,7 +424,7 @@ def migration_config(*arguments: str) -> Config:
 
 def test_offline_upgrade_renders_only_supply_demand_tables():
     config = migration_config()
-    assert ScriptDirectory.from_config(config).get_current_head() == "0010"
+    assert ScriptDirectory.from_config(config).get_current_head() == "0013"
     command.upgrade(config, "0004:0005", sql=True)
     ddl = config.output_buffer.getvalue()
     assert ddl.count("CREATE TABLE") == 3
@@ -447,9 +447,20 @@ def test_offline_upgrade_renders_only_supply_demand_tables():
             if isinstance(check, CheckConstraint) and check.name not in {
                 "ck_donations_listing_kind",
                 "ck_donations_pickup_snapshot",
+                "ck_donations_content_mode",
             }:
                 expected = f"CONSTRAINT {check.name} CHECK ({check.sqltext})"
                 assert sub(r"\s+", "", expected) in flattened
+
+
+def test_whole_donation_migration_keeps_rows_and_adds_an_exclusive_slot():
+    config = migration_config()
+    command.upgrade(config, "0010:0011", sql=True)
+    ddl = config.output_buffer.getvalue()
+    assert "ADD COLUMN food_items JSON NULL" in ddl
+    assert "UNIQUE (donation_id, whole_slot)" in ddl
+    assert "servings IS NULL AND status IN ('ACTIVE', 'COMPLETED')" in ddl
+    assert "DROP TABLE" not in ddl and "DELETE FROM" not in ddl
 
 
 @pytest.mark.parametrize("arguments", [(), ("target=test", "disposable=yes")])

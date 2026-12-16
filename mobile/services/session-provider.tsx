@@ -9,12 +9,12 @@ import { createSecureSessionStorage } from './secure-session-storage';
 import { createSession } from './session';
 import { createDonationsApi } from './donations-api';
 import { createDonorOtpMemory } from './donor-otp-memory';
-import { createFoodRequestsApi } from './food-requests-api';
 import { createGeographyApi } from './geography-api';
-import { createLocationsApi } from './locations-api';
+import { createHomeApi } from './home-api';
 import { createReservationsApi } from './reservations-api';
 import { createMutationController } from './mutation-controller';
 import { generateOperationKey } from './secure-operation-key';
+import { isDonorActive } from './supply-demand-access';
 import { createSupplyDemandTransport } from './supply-demand-api';
 import { createOrganisationScope } from './supply-demand-session';
 
@@ -31,9 +31,8 @@ function createProviderValue(url: string | undefined) {
       scope,
       donorOtp,
       donations: createDonationsApi(transport),
-      requests: createFoodRequestsApi(transport),
       geography: createGeographyApi(transport),
-      locations: createLocationsApi(transport),
+      home: createHomeApi(transport),
       reservations: createReservationsApi(transport),
       mutations: createMutationController(scope, generateOperationKey),
     },
@@ -51,9 +50,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const detachAccess = scope.subscribeAccessChange(donorOtp.hide);
     const detachMembership = scope.subscribeMembership((accountId, membership) => {
       const organisation = membership?.organisation;
-      const verifiedOwner = membership?.membership_role === 'OWNER' &&
-        organisation?.type === 'DONOR' && organisation.verification_status === 'VERIFIED';
-      donorOtp.retainOrganisation(accountId, verifiedOwner ? organisation.id : undefined);
+      const eligibleOwner = membership?.membership_role === 'OWNER' && isDonorActive(organisation);
+      donorOtp.retainOrganisation(accountId, eligibleOwner ? organisation?.id : undefined);
     });
     donorOtp.setForeground(AppState.currentState === 'active');
     const appState = AppState.addEventListener('change', (state) => donorOtp.setForeground(state === 'active'));

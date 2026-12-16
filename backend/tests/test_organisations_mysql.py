@@ -11,7 +11,7 @@ from sqlalchemy import delete, event, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.auth import handle_auth_error
-from app.api.v1.organisations import router
+from app.api.v1.organisations import legacy_locations_router, router
 from app.cli.create_admin import provision_admin
 from app.core.auth_security import AuthError, sign_access, utc_now
 from app.core.config import AuthSettings
@@ -46,6 +46,7 @@ def world(auth_database, configured_auth_secret):
     settings = AuthSettings()
     app.state.auth = AuthService(auth_database, settings)
     app.include_router(router, prefix="/api/v1")
+    app.include_router(legacy_locations_router, prefix="/api/v1")
     ids = []
 
     def actor(role, active=True):
@@ -132,20 +133,21 @@ def seed_submitted_location(database, org_id):
         )
 
 
-@pytest.mark.parametrize("role", ["DONOR", "RECIPIENT"])
-def test_primary_submission_gates_approval_and_replays_exactly(
-    world, auth_database, role
-):
+def test_primary_submission_gates_approval_and_replays_exactly(world, auth_database):
     client, actor, headers, _, _ = world
-    owner, admin = actor(role), actor("ADMIN")
-    org_id = onboard(client, headers(owner), role).json()["id"]
+    owner, admin = actor("RECIPIENT"), actor("ADMIN")
+    org_id = onboard(client, headers(owner), "RECIPIENT").json()["id"]
+    queue_path = f"{ORG_PATH}/verification-queue"
+    assert client.get(queue_path).status_code == 401
+    assert client.get(queue_path, headers=headers(owner)).status_code == 403
+    assert client.get(queue_path, headers=headers(admin)).json()["items"] == []
     path = f"{ORG_PATH}/{org_id}/verification-submissions"
     fixture = {"city_id": "lake-city", "area_id": "lake-west", "site_id": "lake-west-a"}
     body = {
         "fixture": fixture,
         "label": "Synthetic primary",
         "expected_verification_version": 0,
-        "publish_coarse_area": role == "RECIPIENT",
+        "publish_coarse_area": True,
     }
     assert decide(client, org_id, headers(admin, "unsubmitted")).status_code == 409
     assert (
@@ -167,10 +169,27 @@ def test_primary_submission_gates_approval_and_replays_exactly(
     repeat = client.post(path, headers=headers(owner, "key"), json=body)
     assert repeat.json() == submitted.json()
     assert repeat.headers["Idempotency-Replayed"] == "true"
+    queue = client.get(queue_path, headers=headers(admin))
+    assert queue.headers["Cache-Control"] == "no-store"
+    (item,) = queue.json()["items"]
+    assert item == {
+        "id": org_id,
+        "name": "Synthetic Board",
+        "type": "RECIPIENT",
+        "verification_status": "PENDING",
+        "verification_version": 1,
+        "submitted_at": item["submitted_at"],
+        "primary": {
+            "city_id": "lake-city",
+            "area_id": "lake-west",
+            "area_label": "West Landing",
+        },
+    }
     assert decide(client, org_id, headers(admin, "stale"), version=0).status_code == 409
     assert (
         decide(client, org_id, headers(admin, "approved"), version=1).status_code == 200
     )
+    assert client.get(queue_path, headers=headers(admin)).json()["items"] == []
     refreshed = client.get(OWN_ORG_PATH, headers=headers(owner)).json()[
         "location_review"
     ]
@@ -186,16 +205,41 @@ def test_primary_submission_gates_approval_and_replays_exactly(
     with auth_database.sessions() as session:
         primary = session.get(OrganisationPrimaryLocation, org_id)
         location_id = primary.location_id
-        assert session.get(Location, location_id).publish_coarse_area == int(
-            role == "RECIPIENT"
-        )
+        assert session.get(Location, location_id).publish_coarse_area
     edits = client.patch(
         f"{LOC_PATH}/{location_id}", headers=headers(owner), json={"latitude": 0}
     )
     assert edits.status_code == 422
+    moved_body = body | {
+        "fixture": fixture | {"area_id": "lake-east", "site_id": "lake-east-a"},
+        "expected_verification_version": 2,
+    }
+    moved = client.post(path, headers=headers(owner, "move"), json=moved_body)
+    assert moved.status_code == 200
+    assert moved.json() == {
+        "id": org_id,
+        "review_state": "APPROVED",
+        "verification_status": "VERIFIED",
+        "verification_version": 3,
+    }
+    replayed = client.post(path, headers=headers(owner, "move"), json=moved_body)
+    assert replayed.headers["Idempotency-Replayed"] == "true"
+    assert replayed.json() == moved.json()
+    assert client.get(queue_path, headers=headers(admin)).json()["items"] == []
     assert (
         decide(
-            client, org_id, headers(admin, "suspend"), "SUSPEND", "VERIFIED", version=2
+            client,
+            org_id,
+            headers(admin, "stale-suspend"),
+            "SUSPEND",
+            "VERIFIED",
+            version=2,
+        ).status_code
+        == 409
+    )
+    assert (
+        decide(
+            client, org_id, headers(admin, "suspend"), "SUSPEND", "VERIFIED", version=3
         ).status_code
         == 200
     )
@@ -205,12 +249,25 @@ def test_primary_submission_gates_approval_and_replays_exactly(
         json=body
         | {
             "fixture": fixture | {"site_id": "lake-west-b"},
-            "expected_verification_version": 3,
+            "expected_verification_version": 4,
         },
     )
     assert corrected.status_code == 200
     assert corrected.json()["verification_status"] == "SUSPENDED"
-    assert corrected.json()["verification_version"] == 4
+    assert corrected.json()["verification_version"] == 5
+    (suspended,) = client.get(queue_path, headers=headers(admin)).json()["items"]
+    assert (
+        suspended["id"],
+        suspended["verification_status"],
+        suspended["verification_version"],
+    ) == (org_id, "SUSPENDED", 5)
+    assert (
+        decide(
+            client, org_id, headers(admin, "corrected"), expected="SUSPENDED", version=5
+        ).status_code
+        == 200
+    )
+    assert client.get(queue_path, headers=headers(admin)).json()["items"] == []
 
 
 def test_donor_discovery_uses_opt_in_deduplicates_and_uses_shared_detail_scope(
@@ -438,10 +495,50 @@ def test_scope_hides_other_organisations_and_limits_writes(world, auth_database)
     )
 
 
-def test_verification_roles_and_state_transitions(world, auth_database):
+def test_active_verification_api_cannot_approve_or_decline_donors(world, auth_database):
     client, actor, headers, _, _ = world
     donor, recipient, admin = actor("DONOR"), actor("RECIPIENT"), actor("ADMIN")
     org_id = onboard(client, headers(donor)).json()["id"]
+    recipient_org_id = onboard(client, headers(recipient), "RECIPIENT").json()["id"]
+    seed_submitted_location(auth_database, org_id)
+    seed_submitted_location(auth_database, recipient_org_id)
+
+    for action in ("APPROVE", "REJECT"):
+        rejected = decide(
+            client, org_id, headers(admin, action), action, "PENDING", version=0
+        )
+        assert rejected.status_code == 403
+    profile = client.get(OWN_ORG_PATH, headers=headers(donor)).json()["organisation"]
+    assert profile["verification_status"] == "PENDING"
+    assert profile["verification_version"] == 0
+    assert profile["verified_at"] is None
+    queue = client.get(f"{ORG_PATH}/verification-queue", headers=headers(admin)).json()
+    assert [(item["id"], item["type"]) for item in queue["items"]] == [
+        (recipient_org_id, "RECIPIENT")
+    ]
+
+    suspended = decide(
+        client, org_id, headers(admin, "pause"), "SUSPEND", "PENDING", version=0
+    )
+    assert suspended.status_code == 200
+    assert suspended.json()["verification_status"] == "SUSPENDED"
+    restored = decide(
+        client, org_id, headers(admin, "restore"), "APPROVE", "SUSPENDED", version=1
+    )
+    assert restored.status_code == 200
+    assert restored.json()["verification_status"] == "PENDING"
+    assert (
+        client.get(OWN_ORG_PATH, headers=headers(donor)).json()["organisation"][
+            "verified_at"
+        ]
+        is None
+    )
+
+
+def test_verification_roles_and_state_transitions(world, auth_database):
+    client, actor, headers, _, _ = world
+    donor, recipient, admin = actor("DONOR"), actor("RECIPIENT"), actor("ADMIN")
+    org_id = onboard(client, headers(recipient), "RECIPIENT").json()["id"]
     for unauthorized in (donor, recipient):
         assert (
             decide(client, org_id, headers(unauthorized, "unauthorized")).status_code
@@ -506,7 +603,7 @@ def test_verification_roles_and_state_transitions(world, auth_database):
 
     renamed = client.patch(
         f"{ORG_PATH}/{org_id}",
-        headers=headers(donor),
+        headers=headers(recipient),
         json={"name": "Synthetic Renamed"},
     )
     assert renamed.status_code == 200
@@ -544,7 +641,7 @@ def test_verification_roles_and_state_transitions(world, auth_database):
 def test_idempotency_replays_original_result_and_isolates_scope(world, auth_database):
     client, actor, headers, _, _ = world
     first, second = actor("ADMIN"), actor("ADMIN")
-    org_id = onboard(client, headers(actor("DONOR"))).json()["id"]
+    org_id = onboard(client, headers(actor("RECIPIENT")), "RECIPIENT").json()["id"]
     seed_submitted_location(auth_database, org_id)
     key = "synthetic-retry"
     with auth_database.sessions.begin() as session:
@@ -697,7 +794,7 @@ def test_verification_rechecks_current_admin_authority_before_idempotent_replay(
 ):
     client, actor, headers, _, _ = world
     admin = actor("ADMIN")
-    org_id = onboard(client, headers(actor("DONOR"))).json()["id"]
+    org_id = onboard(client, headers(actor("RECIPIENT")), "RECIPIENT").json()["id"]
     seed_submitted_location(auth_database, org_id)
     approval = headers(admin, "original-approval")
     suspension = {**approval, "Idempotency-Key": "new-suspension"}
@@ -767,7 +864,9 @@ def test_concurrent_verification_commits_one_decision(world, auth_database, dupl
     client, actor, headers, _, _ = world
     admin = actor("ADMIN")
     other = admin if duplicate else actor("ADMIN")
-    org_id = UUID(onboard(client, headers(actor("DONOR"))).json()["id"])
+    org_id = UUID(
+        onboard(client, headers(actor("RECIPIENT")), "RECIPIENT").json()["id"]
+    )
     seed_submitted_location(auth_database, org_id)
     service = OrganisationService(auth_database)
     results = parallel_call(
@@ -828,7 +927,7 @@ def test_onboarding_rolls_back_after_membership_write_fails(world, auth_database
 def test_verification_rolls_back_state_audit_and_key_together(world, auth_database):
     client, actor, headers, _, _ = world
     admin = actor("ADMIN")
-    org_id = onboard(client, headers(actor("DONOR"))).json()["id"]
+    org_id = onboard(client, headers(actor("RECIPIENT")), "RECIPIENT").json()["id"]
     seed_submitted_location(auth_database, org_id)
     auth = headers(admin, "rollback-key")
 
@@ -934,11 +1033,9 @@ def test_location_creation_validation_and_privacy(world, auth_database):
         ).status_code
         == 422
     )
-    seed_submitted_location(auth_database, org_id)
-    assert decide(client, org_id, headers(admin, "approve")).status_code == 200
     assert (
         decide(
-            client, org_id, headers(admin, "suspend"), "SUSPEND", "VERIFIED", version=1
+            client, org_id, headers(admin, "suspend"), "SUSPEND", "PENDING"
         ).status_code
         == 200
     )
@@ -947,7 +1044,7 @@ def test_location_creation_validation_and_privacy(world, auth_database):
         == 409
     )
     profile = client.get(f"{ORG_PATH}/{org_id}", headers=headers(admin)).json()
-    assert profile["verification_version"] == 2
+    assert profile["verification_version"] == 1
     assert not {"address_private", "latitude", "longitude"} & profile.keys()
 
 

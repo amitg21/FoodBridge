@@ -37,10 +37,10 @@ def reservation_event(
     return event
 
 
-def release_servings(donation: Donation, servings: int, now: datetime) -> None:
-    if donation.reserved_servings < servings:
+def release_pickups(donation: Donation, legacy_servings: int, now: datetime) -> None:
+    if donation.reserved_servings < legacy_servings:
         raise reservation_unavailable()
-    donation.reserved_servings -= servings
+    donation.reserved_servings -= legacy_servings
     stamp_update(donation, now)
 
 
@@ -93,7 +93,7 @@ def sweep_expired(database: Database, now: datetime) -> int:
         ).all()
         if not rows:
             return 0
-        release_servings(donation, sum(row.servings for row in rows), now)
+        release_pickups(donation, sum(row.servings or 0 for row in rows), now)
         for row in rows:
             invalidate_issuance(session, row.id, now)
             row.status = "EXPIRED"

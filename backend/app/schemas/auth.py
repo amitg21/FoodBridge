@@ -46,7 +46,7 @@ class Credentials(BaseModel):
 
 
 class NewAccount(Credentials):
-    password: Annotated[SecretStr, Field(min_length=15, max_length=128)]
+    password: Annotated[SecretStr, Field(min_length=8, max_length=128)]
     display_name: Annotated[str, Field(max_length=128)]
 
     @field_validator("display_name")

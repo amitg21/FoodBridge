@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
+from app.api.v1 import local_demo
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
 from app.api.v1.organisations import IdempotencyHeader
 from app.schemas.donations import (
@@ -16,31 +17,36 @@ from app.schemas.donations import (
     DonationFilters,
     DonationPage,
     DonationPatch,
+    ShowcaseDonation,
     SyntheticDonationCreate,
 )
 from app.schemas.supply_demand import DonationCreate
+from app.services.donation_photos import MAX_PHOTO_BASE64
 from app.services.donations import DonationService, invalid_input
 
 
 class DonationRoute(AuthRoute):
     unavailable_message = "Donation service is unavailable."
 
+    def body_limit(self) -> int:
+        if self.endpoint in (create_synthetic_donation, patch_donation):
+            return MAX_PHOTO_BASE64 + super().body_limit()
+        return super().body_limit()
+
 
 router = APIRouter(prefix="/donations", tags=["donations"], route_class=DonationRoute)
-
-
-def local_demo(request: Request) -> bool:
-    local_request = request.client is not None and request.client.host in {
-        "127.0.0.1",
-        "::1",
-    }
-    return local_request and getattr(request.app.state, "demo_mode", False)
+legacy_donation_router = APIRouter(
+    prefix="/donations",
+    tags=["archived donation compatibility"],
+    route_class=DonationRoute,
+)
 
 
 def get_donations(auth: Authentication, request: Request) -> DonationService:
     return DonationService(
         auth.database,
         demo_mode=local_demo(request),
+        allow_legacy_writes=False,
     )
 
 
@@ -54,7 +60,7 @@ Donations = Annotated[DonationService, Depends(get_donations)]
 DonationKey = Annotated[str, Depends(donation_key)]
 
 
-@router.post("", status_code=201)
+@legacy_donation_router.post("", status_code=201)
 def create_donation(
     body: DonationCreate,
     user: CurrentUser,
@@ -75,7 +81,8 @@ def list_donations(
     return service.list(user.id, filters)
 
 
-@router.post("/synthetic", status_code=201)
+@router.post("", status_code=201)
+@router.post("/synthetic", status_code=201, include_in_schema=False)
 def create_synthetic_donation(
     body: SyntheticDonationCreate,
     user: CurrentUser,
@@ -121,14 +128,14 @@ def discover_one_donation(
 @router.get("/{donation_id}")
 def get_donation(
     donation_id: UUID, user: CurrentUser, service: Donations
-) -> DonationDetail:
+) -> DonationDetail | ShowcaseDonation:
     return service.get(user.id, donation_id)
 
 
 @router.patch("/{donation_id}")
 def patch_donation(
     donation_id: UUID, body: DonationPatch, user: CurrentUser, service: Donations
-) -> DonationDetail:
+) -> DonationDetail | ShowcaseDonation:
     return service.update(user.id, donation_id, body)
 
 

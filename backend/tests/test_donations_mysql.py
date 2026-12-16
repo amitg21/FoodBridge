@@ -15,21 +15,23 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.v1.auth import handle_auth_error
-from app.api.v1.donations import get_donations, router
+from app.api.v1.donations import get_donations, legacy_donation_router, router
 from app.core.auth_security import AuthError, sign_access
 from app.core.config import AuthSettings
 from app.models import (
     AuditLog,
     Donation,
     FoodSafetyRecord,
+    GeoFixtureSite,
     IdempotencyKey,
     Location,
     Organisation,
     OrganisationMember,
+    OrganisationPrimaryLocation,
     User,
 )
 from app.schemas.donations import DonationFilters, DonationPatch
-from app.schemas.organisations import VerificationRequest
+from app.schemas.organisations import VerificationRequest, VerificationSubmission
 from app.schemas.supply_demand import DonationCreate
 from app.services.auth import AuthService
 from app.services.donations import DonationService
@@ -46,6 +48,7 @@ def world(auth_database, configured_auth_secret):
     settings = AuthSettings()
     app.state.auth = AuthService(auth_database, settings)
     app.add_exception_handler(AuthError, handle_auth_error)
+    app.include_router(legacy_donation_router, prefix="/api/v1")
     app.include_router(router, prefix="/api/v1")
     db = auth_database
     time = [NOW]
@@ -136,6 +139,12 @@ def world(auth_database, configured_auth_secret):
     finally:
         with db.sessions.begin() as session:
             org_ids = [own, other]
+            owned_pins = session.scalars(
+                select(Location.geo_fixture_site_id).where(
+                    Location.organisation_id.in_(org_ids),
+                    Location.geo_fixture_site_id.startswith("pin-"),
+                )
+            ).all()
             donation_ids = select(Donation.id).where(Donation.donor_org_id.in_(org_ids))
             session.execute(
                 delete(FoodSafetyRecord).where(
@@ -152,7 +161,15 @@ def world(auth_database, configured_auth_secret):
                 delete(AuditLog).where(AuditLog.actor_user_id.in_(actors.values()))
             )
             session.execute(
+                delete(OrganisationPrimaryLocation).where(
+                    OrganisationPrimaryLocation.organisation_id.in_(org_ids)
+                )
+            )
+            session.execute(
                 delete(Location).where(Location.organisation_id.in_(org_ids))
+            )
+            session.execute(
+                delete(GeoFixtureSite).where(GeoFixtureSite.id.in_(owned_pins))
             )
             session.execute(
                 delete(OrganisationMember).where(
@@ -191,10 +208,14 @@ def post(world, key="new", *, actor="owner", body=None):
 
 def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
     body = payload(world.loc)
+    items = [
+        {"name": "Fictional stew", "category": "COOKED_VEG"},
+        {"name": "Rice", "category": "COOKED_VEG"},
+    ]
     synthetic = {
-        field: value
-        for field, value in body.items()
-        if field not in {"preparation_at", "safety"}
+        "location_id": world.loc,
+        "items": items,
+        "collection_deadline": body["collection_deadline"],
     }
     path = f"{PATH}/synthetic"
     feed = f"{PATH}/discovery"
@@ -214,6 +235,27 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
         path, headers=headers, json=synthetic | {"location_id": world.foreign}
     )
     assert_error(wrong_location, 404, "NOT_FOUND")
+    assert_error(
+        world.client.post(path, headers=headers, json=synthetic),
+        409,
+        "PRIMARY_PICKUP_LOCATION_REQUIRED",
+    )
+    OrganisationService(world.db).submit_verification(
+        world.actors["owner"],
+        UUID(world.own),
+        "set-primary",
+        VerificationSubmission(
+            expected_verification_version=0,
+            location_id=world.loc,
+            fixture={
+                "city_id": "lake-city",
+                "area_id": "lake-west",
+                "source": "real",
+                "latitude": 23.24753,
+                "longitude": 77.33859,
+            },
+        ),
+    )
     created_response = world.client.post(path, headers=headers, json=synthetic)
     assert created_response.status_code == 201
     target = created_response.headers["Location"]
@@ -227,11 +269,12 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
         world.client.get(legacy, headers=headers).json()["listing_kind"] == "DECLARED"
     )
     own = world.client.get(target, headers=headers).json()
-    assert (own["listing_kind"], own["preparation_at"], own["safety"]) == (
+    assert (own["listing_kind"], own["items"], own["status"]) == (
         "SYNTHETIC",
-        None,
-        None,
+        items,
+        "AVAILABLE",
     )
+    assert {"total_servings", "safety", "preparation_at"}.isdisjoint(own)
     assert_error(
         world.client.patch(target, headers=headers, json={"preparation_at": None}),
         422,
@@ -242,12 +285,10 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
         422,
         "INVALID_INPUT",
     )
-    assert (
-        world.client.patch(
-            target, headers=headers, json={"food_name": "Fictional soup"}
-        ).status_code
-        == 200
-    )
+    items[0]["name"] = "Fictional soup"
+    updated = world.client.patch(target, headers=headers, json={"items": items})
+    assert updated.status_code == 200
+    assert updated.json()["items"] == items
     assert_error(world.client.get(feed, headers=headers), 422, "INVALID_INPUT")
     assert_error(
         world.client.get(f"{feed}?{context}", headers=headers), 403, "FORBIDDEN"
@@ -273,30 +314,14 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
             )
         )
     try:
-        assert (
-            world.client.get(f"{feed}?{context}", headers=recipient_headers).json()[
-                "total"
-            ]
-            == 0
-        )
-        with world.db.sessions.begin() as session:
-            from app.models import GeoFixtureSite
-            from app.services.geography_places import assign_fixture
-
-            assign_fixture(
-                session.get(Location, world.loc),
-                session.get(GeoFixtureSite, "lake-west-a"),
-            )
         listing = world.client.get(
             f"{feed}?{context}&limit=1&category=COOKED_VEG", headers=recipient_headers
         ).json()
         assert listing["total"] == 1
         assert listing["items"][0] == {
             "id": donation_id,
-            "food_name": "Fictional soup",
-            "category": "COOKED_VEG",
+            "items": items,
             "donor_display_name": "Synthetic donor 1",
-            "available_servings": 10,
             "collection_deadline": "2035-01-01T14:00:00.123456Z",
             "geography": {
                 "city_id": "lake-city",
@@ -331,17 +356,25 @@ def test_showcase_publication_and_discovery_preserve_legacy_scope(world):
         )
         with world.db.sessions.begin() as session:
             row = session.get(Donation, donation_id)
-            assert row.safety_record is None
-            row.reserved_servings = row.total_servings
+            assert row.safety_record is None and row.total_servings is None
+        mixed = items + [
+            {"name": "Fictional chicken", "category": "COOKED_NON_VEG"},
+            {"name": "Bread"},
+        ]
         assert (
-            world.client.get(f"{feed}?{context}", headers=recipient_headers).json()[
-                "total"
-            ]
+            world.client.patch(
+                target, headers=headers, json={"items": mixed}
+            ).status_code
+            == 200
+        )
+        assert (
+            world.client.get(
+                f"{feed}?{context}&category=COOKED_VEG", headers=recipient_headers
+            ).json()["total"]
             == 0
         )
         with world.db.sessions.begin() as session:
             row = session.get(Donation, donation_id)
-            row.reserved_servings = 0
             row.lifecycle = "CLOSED"
         assert_error(
             world.client.get(
@@ -834,7 +867,18 @@ def test_validation_envelope_and_stream_body_limits(world):
     url = created(world)
     headers = world.headers(key="oversized") | {"Content-Type": "application/json"}
     for method, target in (("POST", PATH), ("PATCH", url)):
-        chunks = (part for part in (b" " * 4096, b" " * 4096, b" "))
+        from app.services.donation_photos import MAX_PHOTO_BASE64
+
+        chunks = (
+            part
+            for part in (
+                b" " * (MAX_PHOTO_BASE64 if method == "PATCH" else 0),
+                b" " * 4096,
+                b" " * 4096,
+                b" ",
+            )
+            if part
+        )
         assert_error(
             world.client.request(method, target, headers=headers, content=chunks),
             413,

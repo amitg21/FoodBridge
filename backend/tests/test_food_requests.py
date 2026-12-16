@@ -285,7 +285,10 @@ def test_chunked_body_cap_applies_before_parsing(contract):
 
 
 def test_openapi_describes_the_actual_wire_contract():
-    spec = app.openapi()
+    assert PATH not in app.openapi()["paths"]
+    archive = FastAPI()
+    archive.include_router(router, prefix="/api/v1")
+    spec = archive.openapi()
     paths = spec["paths"]
     assert {
         path: set(verbs) for path, verbs in paths.items() if path.startswith(PATH)

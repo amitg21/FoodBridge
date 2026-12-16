@@ -67,7 +67,7 @@ export function createSupplyDemandTransport(url: string | undefined, options: Tr
     const resource = path.split('?')[0].split('/')[1];
     const workflow = resource === 'donations' || resource === 'requests' || resource === 'locations' ||
       resource === 'reservations' ? resource : undefined;
-    if (!workflow && !(resource === 'discovery' && !method)) return invalidContract();
+    if (!workflow && !(resource === 'discovery' && !method) && !(path === '/users/me/home' && !method)) return invalidContract();
     return session.authorized(scope, (token) => {
       beforeDispatch?.();
       return createApiClient(url, {

@@ -3,16 +3,16 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field
 
-from app.schemas.donations import QueryInteger
-from app.schemas.organisations import Address, LocationLabel
-from app.schemas.supply_demand import Servings, SupplyDemandContract
+from app.schemas.donations import FoodItems, QueryInteger
+from app.schemas.organisations import Address, LocationLabel, PickupPhone
+from app.schemas.supply_demand import SupplyDemandContract
 
 ReservationStatus = Literal["ACTIVE", "CANCELLED", "EXPIRED", "COMPLETED"]
 
 
 class ReserveFood(SupplyDemandContract):
     donation_id: UUID
-    servings: Servings
+    radius_km: Literal[5, 10, 25, 50] = 50
 
 
 class ReservationFilters(SupplyDemandContract):
@@ -29,16 +29,22 @@ class PickupPlace(SupplyDemandContract):
 class ReservationSummary(SupplyDemandContract):
     id: UUID
     donation_id: UUID
-    food_name: str
+    items: FoodItems
     organisation_name: str
-    servings: Servings
+    legacy_pickup: bool
     status: ReservationStatus
     expires_at: AwareDatetime
     created_at: AwareDatetime
     ended_at: AwareDatetime | None
 
 
-class ReservationDetail(ReservationSummary):
+class PartnerReservationDetail(ReservationSummary):
+    pickup_phone: PickupPhone | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
+class ReservationDetail(PartnerReservationDetail):
     pickup: PickupPlace | None
 
 

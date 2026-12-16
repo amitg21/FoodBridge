@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select
 from sqlalchemy.orm import Session
 
 from app.core.database import Database
@@ -14,6 +14,7 @@ from app.models import (
     OrganisationPrimaryLocation,
 )
 from app.schemas.geography import (
+    REAL_GEOGRAPHY_ID,
     DiscoveryGeography,
     GeographicPageFilters,
     GeographyFilters,
@@ -21,8 +22,23 @@ from app.schemas.geography import (
     RecipientOrganisationCard,
     RecipientOrganisationPage,
 )
-from app.services.geography_places import invalid_geography, primary_area
-from app.services.organisations import active_actor, forbidden, not_found
+from app.services.geography_places import (
+    REAL_AREA_LABEL,
+    REAL_CELL_SCALE,
+    REAL_PIN_PREFIX,
+    canonical_location_matches,
+    invalid_geography,
+    primary_area,
+    primary_place,
+    real_cell_id,
+    real_marker,
+)
+from app.services.organisations import (
+    DONOR_ACTIVE_STATUSES,
+    active_actor,
+    forbidden,
+    not_found,
+)
 
 EARTH_RADIUS_KM = 6371.0088
 
@@ -37,7 +53,9 @@ def discovery_organisation(session: Session, actor_id: str, role: str) -> Organi
         .where(
             OrganisationMember.user_id == actor.id,
             Organisation.type == role,
-            Organisation.verification_status == "VERIFIED",
+            Organisation.verification_status.in_(
+                DONOR_ACTIVE_STATUSES if role == "DONOR" else ("VERIFIED",)
+            ),
         )
     )
     if organisation is None:
@@ -47,7 +65,18 @@ def discovery_organisation(session: Session, actor_id: str, role: str) -> Organi
 
 def discovery_origin(
     session: Session, organisation: Organisation, filters: GeographyFilters
-) -> GeoArea | GeoCity:
+) -> GeoArea | GeoCity | GeoPoint:
+    if filters.city_id == REAL_GEOGRAPHY_ID:
+        primary = session.get(OrganisationPrimaryLocation, organisation.id)
+        if (
+            primary
+            and primary.review_state == "APPROVED"
+            and primary.review_version == organisation.verification_version
+        ):
+            place = primary_place(session, primary)
+            if place is not None and place[1].id.startswith(REAL_PIN_PREFIX):
+                return real_marker(place[1].latitude, place[1].longitude)
+        raise invalid_geography()
     city = session.get(GeoCity, filters.city_id)
     if city is None:
         raise invalid_geography()
@@ -65,10 +94,14 @@ def discovery_origin(
     return city
 
 
-def distance_km(origin: GeoArea | GeoCity):
+def distance_km(
+    origin: GeoArea | GeoCity | GeoPoint,
+    target_latitude=GeoArea.latitude,
+    target_longitude=GeoArea.longitude,
+):
     latitude = func.radians(origin.latitude)
-    target = func.radians(GeoArea.latitude)
-    d_lon = func.radians(GeoArea.longitude - origin.longitude)
+    target = func.radians(target_latitude)
+    d_lon = func.radians(target_longitude - origin.longitude)
     angular = func.pow(func.sin((target - latitude) / 2), 2) + (
         func.cos(latitude) * func.cos(target) * func.pow(func.sin(d_lon / 2), 2)
     )
@@ -77,6 +110,25 @@ def distance_km(origin: GeoArea | GeoCity):
         * EARTH_RADIUS_KM
         * func.asin(func.sqrt(func.least(1, func.greatest(0, angular)))),
         6,
+    )
+
+
+def real_geography(origin: GeoArea | GeoCity | GeoPoint, latitude, longitude):
+    def centre(value, bound: int):
+        cell = func.least(
+            bound * 2 * REAL_CELL_SCALE - 1,
+            func.floor((value + bound) * REAL_CELL_SCALE),
+        )
+        return (cell + literal(0.5)) / REAL_CELL_SCALE - bound
+
+    lat, lon = centre(latitude, 90), centre(longitude, 180)
+    distance = distance_km(origin, lat, lon)
+    return distance, (
+        literal(REAL_GEOGRAPHY_ID).label("city_id"),
+        literal(REAL_AREA_LABEL).label("area_label"),
+        lat.label("marker_latitude"),
+        lon.label("marker_longitude"),
+        distance.label("distance_km"),
     )
 
 
@@ -105,13 +157,16 @@ def geography_view(row) -> DiscoveryGeography:
         ),
         "Over 50 km",
     )
+    marker = GeoPoint(
+        latitude=row["marker_latitude"], longitude=row["marker_longitude"]
+    )
     return DiscoveryGeography(
         city_id=row["city_id"],
-        area_id=row["area_id"],
+        area_id=real_cell_id(marker)
+        if row["city_id"] == REAL_GEOGRAPHY_ID
+        else row["area_id"],
         area_label=row["area_label"],
-        marker=GeoPoint(
-            latitude=row["marker_latitude"], longitude=row["marker_longitude"]
-        ),
+        marker=marker,
         distance_band=band,
     )
 
@@ -138,12 +193,25 @@ class RecipientDiscovery:
         with self.database.sessions() as session:
             session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
             donor = discovery_organisation(session, actor_id, "DONOR")
-            distance = distance_km(discovery_origin(session, donor, filters))
+            origin = discovery_origin(session, donor, filters)
+            if filters.city_id == REAL_GEOGRAPHY_ID:
+                distance, geography = real_geography(
+                    origin, Location.latitude, Location.longitude
+                )
+                eligible_area = (
+                    (Location.id == OrganisationPrimaryLocation.location_id)
+                    & GeoFixtureSite.id.startswith(REAL_PIN_PREFIX)
+                    & canonical_location_matches()
+                )
+            else:
+                distance = distance_km(origin)
+                geography = geography_columns(distance)
+                eligible_area = GeoArea.city_id == filters.city_id
             candidates = (
                 select(
                     Organisation.id,
                     Organisation.name.label("display_name"),
-                    *geography_columns(distance),
+                    *geography,
                     func.row_number()
                     .over(
                         partition_by=Organisation.id,
@@ -165,7 +233,7 @@ class RecipientDiscovery:
                     OrganisationPrimaryLocation.review_version
                     == Organisation.verification_version,
                     Location.publish_coarse_area == 1,
-                    GeoArea.city_id == filters.city_id,
+                    eligible_area,
                 )
             )
             if filters.mode == "nearby":

@@ -1,22 +1,38 @@
+from decimal import Decimal
 from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import create_engine, event, literal, select
 from sqlalchemy.dialects import mysql
 
 from app.cli import showcase_geography_migration
+from app.core.auth_security import AuthError
 from app.main import app
 from app.models import GeoArea, GeoCity, GeoFixtureSite, Location
 from app.schemas.donations import DiscoveryFilters
-from app.schemas.geography import GeographyFilters
+from app.schemas.geography import (
+    FixtureAssignment,
+    GeographyFilters,
+    PinAssignment,
+    RealPinAssignment,
+)
 from app.schemas.organisations import VerificationSubmission
 from app.services.geography_discovery import (
     distance_km,
     geography_columns,
     geography_view,
+    real_geography,
 )
-from app.services.geography_places import assign_fixture, matches_fixture
+from app.services.geography_places import (
+    assign_fixture,
+    fixture_for,
+    location_assignment,
+    matches_fixture,
+    real_marker,
+    resolve_location,
+)
+from app.services.place_search import decode_places
 
 
 @pytest.mark.parametrize("value", ["", "   ", "replace-me"])
@@ -62,7 +78,7 @@ def test_scope_rejects_missing_ambiguous_and_unsupported_filters(inputs):
         GeographyFilters.model_validate(inputs)
 
 
-def test_discovery_context_and_minimum_are_exposed_on_both_routes():
+def test_discovery_context_and_category_are_exposed_on_both_routes():
     schema = app.openapi()["paths"]
     for path in (
         "/api/v1/donations/discovery",
@@ -80,8 +96,8 @@ def test_discovery_context_and_minimum_are_exposed_on_both_routes():
             "origin_area_id",
             "radius_km",
             "category",
-            "min_available_servings",
         } <= query.keys()
+        assert "min_available_servings" not in query
     with pytest.raises(ValidationError):
         DiscoveryFilters(city_id="lake-city", min_available_servings=0)
 
@@ -134,6 +150,110 @@ def test_owned_mapping_only_matches_canonical_values():
     assert matches_fixture(location, site)
     location.address_private = "Another fictional address"
     assert not matches_fixture(location, site)
+
+
+def test_free_pin_is_area_validated_and_scoped_to_its_owner():
+    area = GeoArea(
+        id="lake-west",
+        city_id="lake-city",
+        latitude=Decimal("23.25"),
+        longitude=Decimal("77.35"),
+    )
+    session = Mock()
+    saved = {}
+    session.get.side_effect = lambda model, identifier: (
+        area if model is GeoArea and identifier == area.id else saved.get(identifier)
+    )
+    session.add.side_effect = lambda site: saved.update({site.id: site})
+    pin = PinAssignment(
+        city_id=area.city_id,
+        area_id=area.id,
+        source="demo",
+        latitude=Decimal("23.251234"),
+        longitude=Decimal("77.35"),
+    )
+    first = resolve_location(session, "donor-a", pin)
+    assert resolve_location(session, "donor-a", pin) is first
+    assert resolve_location(session, "donor-b", pin).id != first.id
+    assert location_assignment(area, first) == pin
+    assert not first.allow_handoff
+    beyond_demo = pin.model_copy(update={"latitude": Decimal("28.6")})
+    with pytest.raises(AuthError):
+        resolve_location(session, "donor-a", beyond_demo)
+    real = beyond_demo.model_copy(update={"source": "real"})
+    assert location_assignment(area, resolve_location(session, "donor-a", real)) == real
+    with pytest.raises(AuthError):
+        resolve_location(
+            session, "donor-a", pin.model_copy(update={"city_id": "other-city"})
+        )
+    with pytest.raises(AuthError):
+        fixture_for(
+            session,
+            FixtureAssignment(city_id=area.city_id, area_id=area.id, site_id=first.id),
+        )
+
+
+def test_place_search_projects_public_names_and_valid_coordinates_only():
+    place = {
+        "properties": {
+            "name": "Example City",
+            "city": "Example City",
+            "country": "Example Country",
+            "street": "Hidden field",
+        },
+        "geometry": {"type": "Point", "coordinates": [77.3, 23.2]},
+    }
+    invalid = place | {"geometry": {"type": "Point", "coordinates": [85, 92]}}
+    assert [
+        row.model_dump() for row in decode_places({"features": [invalid, place]})
+    ] == [
+        {
+            "label": "Example City, Example Country",
+            "point": {"latitude": 23.2, "longitude": 77.3},
+        }
+    ]
+    with pytest.raises(ValueError):
+        decode_places({"unexpected": "payload"})
+
+
+def test_real_discovery_uses_the_same_coarse_grid_for_filtering_and_markers():
+    pin = RealPinAssignment(
+        source="real", latitude=Decimal("23.256123"), longitude=Decimal("77.412345")
+    )
+    origin = real_marker(pin.latitude, pin.longitude)
+    assert origin.latitude == pytest.approx(23.25)
+    assert origin.longitude == pytest.approx(77.41)
+    assert GeographyFilters(city_id="real", radius_km=5).origin == "auto"
+    with pytest.raises(ValidationError):
+        GeographyFilters(city_id="real", mode="same_city")
+    engine = create_engine("sqlite://")
+
+    @event.listens_for(engine, "connect")
+    def add_functions(connection, _):
+        connection.create_function("least", -1, min)
+        connection.create_function("greatest", -1, max)
+
+    try:
+        with engine.connect() as connection:
+            for longitude, within_radius in ((77.438761, True), (77.810111, False)):
+                distance, columns = real_geography(
+                    origin, literal(23.257111), literal(longitude)
+                )
+                row = (
+                    connection.execute(
+                        select(*columns, (distance <= 5).label("nearby"))
+                    )
+                    .mappings()
+                    .one()
+                )
+                assert bool(row["nearby"]) == within_radius
+                view = geography_view(row)
+                assert view.city_id == "real"
+                assert view.area_id.startswith("real-")
+                assert view.marker.longitude != longitude
+                assert view.marker.latitude == pytest.approx(origin.latitude)
+    finally:
+        engine.dispose()
 
 
 def test_submission_requires_exactly_one_owned_or_new_location():

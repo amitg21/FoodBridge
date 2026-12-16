@@ -14,7 +14,10 @@ export type Geography = {
 };
 export type FixtureAssignment = { city_id: string; area_id: string; site_id: string };
 export type GeoPoint = { latitude: number; longitude: number };
-export type FixtureSelection = { fixture: FixtureAssignment; address_private: string; point: GeoPoint };
+export type PinAssignment = GeoPoint & { city_id: string; area_id: string; source: 'demo' | 'real' };
+export type RealPinAssignment = GeoPoint & { source: 'real' };
+export type LocationAssignment = FixtureAssignment | PinAssignment | RealPinAssignment;
+export const realGeographyId = 'real';
 
 export function geoId(value: unknown) {
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(value)) return invalidContract();
@@ -31,6 +34,21 @@ export function geoPoint(value: unknown): GeoPoint {
 export function fixtureAssignment(value: unknown): FixtureAssignment {
   const row = object(value);
   return { city_id: geoId(row.city_id), area_id: geoId(row.area_id), site_id: geoId(row.site_id) };
+}
+
+export function locationAssignment(value: unknown): LocationAssignment {
+  const row = object(value);
+  if (row.source === undefined) return fixtureAssignment(row);
+  if (row.source === 'real' && row.city_id === undefined && row.area_id === undefined) {
+    return { source: 'real', ...geoPoint(row) };
+  }
+  return { city_id: geoId(row.city_id), area_id: geoId(row.area_id),
+    source: code(row.source, ['demo', 'real'] as const), ...geoPoint(row) };
+}
+
+export function pinPoint(value: GeoPoint): GeoPoint {
+  const point = geoPoint(value);
+  return { latitude: Number(point.latitude.toFixed(6)), longitude: Number(point.longitude.toFixed(6)) };
 }
 
 export function geographyParams(value: Geography) {
@@ -73,7 +91,8 @@ export function review(value: unknown) {
   return {
     review_state: code(row.review_state, reviews),
     verification_version: integer(row.verification_version, 0, 0xffffffff),
-    primary: area ? { city_id: geoId(area.city_id), area_id: geoId(area.area_id), area_label: contractText(area.area_label, 120) } : null,
+    primary: area ? { city_id: geoId(area.city_id), area_id: geoId(area.area_id), area_label: contractText(area.area_label, 120),
+      ...(area.marker === undefined ? {} : { marker: geoPoint(area.marker) }) } : null,
   };
 }
 
@@ -82,30 +101,15 @@ function array(value: unknown): unknown[] {
   return value;
 }
 
-export function catalog(value: unknown) {
-  const row = object(value);
-  if (row.version !== 1) return invalidContract();
-  return array(row.cities).map((city) => {
-    const entry = object(city);
-    return {
-      id: geoId(entry.id), label: contractText(entry.label, 120), centre: geoPoint(entry.centre),
-      areas: array(entry.areas).map((area) => {
-        const item = object(area);
-        return { id: geoId(item.id), label: contractText(item.label, 120), anchor: geoPoint(item.anchor) };
-      }),
-    };
-  });
-}
-
-export function fixtureChoices(value: unknown) {
-  return array(value).map((item) => {
+export function placeResults(value: unknown) {
+  const entries = array(value);
+  if (entries.length > 6) return invalidContract();
+  return entries.map((item) => {
     const row = object(item);
-    return { id: geoId(row.id), label: contractText(row.label, 120), address_private: contractText(row.address_private, 255), point: geoPoint(row.point) };
+    return { label: contractText(row.label, 240), point: geoPoint(row.point) };
   });
 }
 
-export type GeographyCatalog = ReturnType<typeof catalog>;
-export type FixtureChoices = ReturnType<typeof fixtureChoices>;
 export type LocationReview = ReturnType<typeof review>;
 export function groupMarkers<T extends { geography: ReturnType<typeof discoveryArea> }>(items: readonly T[]) {
   const grouped = new Map<string, { id: string; label: string; point: GeoPoint; items: T[] }>();

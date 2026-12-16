@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { colors } from '../constants/theme';
 
 import { isPickupOtpRevoked } from '../services/donor-otp-memory';
 import { canPresentPickupCode, validPickupCode } from '../services/reservations-api';
@@ -15,8 +17,8 @@ function serverTime(observation: Observation) {
   return observation.estimatedServerTime + Math.max(0, performance.now() - observation.receivedAt);
 }
 
-export function PickupOtp({ view, id, donor, reconcile }: {
-  view: ScopedView; id: string; donor: boolean; reconcile: () => void;
+export function PickupOtp({ view, id, donor, reconcile, confirmed }: {
+  view: ScopedView; id: string; donor: boolean; reconcile: () => void; confirmed?: () => void;
 }) {
   const { scope, ticket, supplyDemand: { reservations, donorOtp } } = view;
   const [observation, setObservation] = useState<Observation>();
@@ -149,7 +151,7 @@ export function PickupOtp({ view, id, donor, reconcile }: {
           dispatched = true;
         });
         reservations.clearOtpRecovery(scope, id, key);
-        if (here()) reconcile();
+        if (here()) { confirmed?.(); reconcile(); }
       }
     } catch (error) {
       const safe = supplyDemandError(error);
@@ -176,7 +178,7 @@ export function PickupOtp({ view, id, donor, reconcile }: {
 
   const pending = !!status && reservations.otpRecovery(scope, id)?.issuanceId === status.issuance_id;
   return <Card>
-    <Heading>{donor ? 'Handover code' : 'Confirm simulated pickup'}</Heading>
+    <Heading>{donor ? 'Handover code' : 'Confirm pickup'}</Heading>
     {loading && <Busy label="Checking handover status" />}
     {notice ? <Message>{notice}</Message> : null}
     {attemptLimit && status?.attempt_limit_until && <Message>
@@ -185,7 +187,12 @@ export function PickupOtp({ view, id, donor, reconcile }: {
     {donor && issueLimit && status?.issue_limit_until && <Message>
       Another code can be issued after {displayLocalTime(status.issue_limit_until)}.
     </Message>}
-    {visibleCode && <><Heading>{visibleCode.code}</Heading><Copy>Valid until {displayLocalTime(visibleCode.expires_at)}.</Copy></>}
+    {visibleCode?.code && <>
+      <View accessible accessibilityLabel={visibleCode.code.split('').join(' ')} style={styles.digits}>
+        {visibleCode.code.split('').map((digit, index) => <Text accessible={false} key={index} style={styles.digit}>{digit}</Text>)}
+      </View>
+      <Copy>Valid until {displayLocalTime(visibleCode.expires_at)}.</Copy>
+    </>}
     {donor && status?.expires_at && !visibleCode && current && !attemptLimit && !sending && <Copy>
       A code is active until {displayLocalTime(status.expires_at)}. Its digits are unavailable on this device. Reissue if needed.
     </Copy>}
@@ -210,3 +217,9 @@ export function PickupOtp({ view, id, donor, reconcile }: {
     }} />
   </Card>;
 }
+
+const styles = StyleSheet.create({
+  digits: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  digit: { flexGrow: 1, minWidth: 32, textAlign: 'center', paddingVertical: 8, color: colors.primaryDark,
+    borderRadius: 10, backgroundColor: colors.soft, fontSize: 24, fontWeight: '700', fontVariant: ['tabular-nums'] },
+});

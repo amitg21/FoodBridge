@@ -80,10 +80,7 @@ export function WorkflowMutation({ view, workflow, canRetry, readSuccess, readRe
   });
 
   if (state.status === 'sending') return <Busy label="Sending the update." />;
-  if (state.status === 'rejected') return <Message tone="error">
-    {state.error.message}{state.error.code === 'OPEN_REQUEST_CONFLICT'
-      ? ' An elapsed request still occupies its location while it is marked Open.' : ''}
-  </Message>;
+  if (state.status === 'rejected') return <Message tone="error">{state.error.message}</Message>;
   if (state.status !== 'succeeded' && state.status !== 'ambiguous' && state.status !== 'reconcile') return null;
 
   return <Card>

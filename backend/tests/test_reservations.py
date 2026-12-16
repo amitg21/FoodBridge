@@ -26,7 +26,10 @@ def request(host: str, *, demo: bool, headers=()) -> Request:
             "type": "http",
             "app": SimpleNamespace(state=SimpleNamespace(demo_mode=demo)),
             "client": (host, 8000),
-            "headers": headers,
+            "headers": (
+                (b"host", (f"[{host}]" if ":" in host else host).encode()),
+                *headers,
+            ),
         }
     )
 
@@ -61,9 +64,9 @@ def test_direct_reservation_routes_are_wired_to_the_application():
     }
 
 
-def test_reserve_validates_quantity_key_and_safe_receipt():
+def test_reserve_rejects_quantities_and_preserves_key_and_safe_receipt():
     donation_id = str(uuid4())
-    for quantity in (True, 0, -1, 1.5, "3", 2**31):
+    for quantity in (True, 0, 4, -1, 1.5, "3", 2**31):
         with pytest.raises(ValidationError):
             ReserveFood.model_validate(
                 {"donation_id": donation_id, "servings": quantity}
@@ -81,10 +84,9 @@ def test_reserve_validates_quantity_key_and_safe_receipt():
     user = SimpleNamespace(id=str(uuid4()))
 
     def create(actor, payload, key):
-        assert (actor, str(payload.donation_id), payload.servings, key) == (
+        assert (actor, str(payload.donation_id), key) == (
             user.id,
             donation_id,
-            4,
             "fixture",
         )
         return ReservationCreated(
@@ -92,7 +94,7 @@ def test_reserve_validates_quantity_key_and_safe_receipt():
         ), False
 
     response = Response()
-    data = ReserveFood.model_validate({"donation_id": donation_id, "servings": 4})
+    data = ReserveFood.model_validate({"donation_id": donation_id})
     receipt = reserve(data, user, "fixture", SimpleNamespace(create=create), response)
     assert response.headers["Location"] == f"/api/v1/reservations/{reservation_id}"
     assert response.headers["Idempotency-Replayed"] == "false"

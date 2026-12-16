@@ -82,3 +82,25 @@ def test_health_is_live_when_auth_configuration_is_unavailable(
         response = client.get("/api/v1/users/me")
         assert response.status_code == 503
         assert response.json()["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
+
+
+def test_local_client_checks_schema_and_handover_readiness(
+    configured_app_database: None,
+    configured_auth_secret: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FOODBRIDGE_DEMO_MODE", "true")
+    monkeypatch.setenv("OTP_SECRET", "invalid-test-secret")
+    monkeypatch.setattr(Database, "is_ready", lambda self: True)
+    monkeypatch.setattr(Database, "schema_is_current", lambda self: False)
+    with TestClient(
+        app, base_url="http://localhost", client=("127.0.0.1", 50000)
+    ) as client:
+        assert_unavailable(client, "The database schema needs to be updated.")
+        monkeypatch.setattr(Database, "schema_is_current", lambda self: True)
+        assert_unavailable(client, "Pickup confirmation is unavailable.")
+        assert client.get("/api/v1/health").status_code == 200
+        forwarded = client.get(
+            "/api/v1/users/me", headers={"X-Forwarded-Host": "example.invalid"}
+        )
+        assert forwarded.status_code == 404

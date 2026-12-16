@@ -2,9 +2,9 @@
 
 ## Active architecture — direct pickup
 
-FoodBridge is a local synthetic portfolio showcase for verified donors and nearby verified recipient organisations. Checkpoints 1 through 4 are accepted and frozen. Verified donor owners publish five-field listings and issue pickup OTPs. Verified recipients browse available food, manage direct serving reservations and confirm pickup. Checkpoint 4 added required organisation location onboarding and geographic discovery for both roles. Checkpoint 5 adds role-specific Home dashboards and final release work. Existing request data and APIs remain for compatibility. Request-driven offers and scoring were superseded. Collector logistics and notifications remain deferred. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+FoodBridge is a local portfolio showcase for households and other donors and nearby verified recipient organisations. Donor owners publish multi-item donations, optionally attach a food photo, and issue pickup OTPs. One verified recipient organisation reserves each entire donation and confirms pickup. Checkpoint 5 counts committed pickups on organisation-scoped Home dashboards. Checkpoints 1-4 retain their accepted historical records and historical request and declared-donation data is preserved. The app router exposes the active pickup workflow. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
 
-Checkpoint 1 keeps the declared-donation path and uses a separate, loopback-only synthetic publication endpoint. Revision `0007` records listing kind and classifies pre-existing rows as `DECLARED`. Synthetic listings have neither a preparation timestamp nor a declaration record. Discovery exposes food, organisation display name, available servings and deadline through a verified-recipient projection. Precise locations and private records stay out of that response. Native pickers, verified ownership and mutation recovery reuse the accepted foundation. [Checkpoint 1 acceptance](SHOWCASE_CHECKPOINT_1.md)
+Synthetic publication uses the loopback-only route introduced in Checkpoint 1. It accepts food items and a deadline and binds each new donation to the donor's saved location. Discovery exposes the items, donor name, coarse geography and deadline through a verified-recipient projection. The booking transaction checks the same discovery scope before assigning the pickup. A location referenced by a published donation is immutable and a new saved location affects subsequent publications. Precise locations stay scoped to active authorised pickups. [Checkpoint 1 acceptance](SHOWCASE_CHECKPOINT_1.md)
 
 ## System boundaries
 ```mermaid
@@ -99,7 +99,33 @@ For P0.8, prefer USB `adb reverse` with Uvicorn and Metro bound to loopback. On 
 2. **Checkpoint 2, accepted 2026-12-09.** A verified recipient owner reserves part of a synthetic donation directly. Mutations check live access and availability under ordered locks. The reservation transition, serving delta, audit event and applicable idempotency receipt commit together. The first reservation permanently freezes the five donation fields and captures the existing fictional pickup label and address for later reservations on that listing. Cancellation or expiry releases the reserved servings once. Recipient pickup detail checks ownership, both organisations' current verification, active status and the deadline before disclosing the snapshot. [Reservation semantics](DATABASE.md#checkpoint-2-direct-reservation-transactions)
 3. **Checkpoint 3, accepted 2026-12-11.** A verified donor owner issues a short-lived OTP and a verified recipient owner confirms a reservation. OTP consumption, the move from reserved to completed servings, the audit event and the applicable receipt commit in one transaction. The donor list filters actionable and historical donations server-side before paging. Fully reserved donations stay active while awaiting pickup. The mobile app retains donor OTPs only in account-isolated process memory and requires fresh matching server status before redisplay. [Checkpoint 3 acceptance](SHOWCASE_CHECKPOINT_3.md)
 4. **Checkpoint 4, accepted.** The backend filters by city and distance and supplies one result set for maps and lists. The app uses coarse markers with native pins, a schematic and manual selection. Authorised pickups use an immutable destination, and legacy locations stay unmapped until explicitly assigned. Nearby discovery defaults to 10 km with 5, 10, 25 and 50 km presets. Same-city discovery uses the selected city. [Acceptance record](SHOWCASE_CHECKPOINT_4.md)
-5. **Checkpoint 5, approved scope.** Add backend-derived organisation dashboards and use Home as the default authenticated root. Keep the accepted three-tab layout during Checkpoints 3 and 4. Checkpoint 5 uses Home, Donations, History and Profile for donors, and Home, Browse, Pickups and Profile for recipients. [Finished screen inventory](FOODBRIDGE_VISION_PROPOSAL.md#finished-screen-inventory)
+5. **Checkpoint 5.** Home is the authenticated root. The donor tabs are Home, Donations, History and Profile. The recipient tabs are Home, Browse, Pickups and Profile. Manage organisation handles setup for both roles and verification for recipients. Profile opens the Location screen to view and edit the saved map pin. The Home read uses the current organisation scope and committed reservation rows on MySQL, with server deadlines for active counts. [Finished screen inventory](FOODBRIDGE_VISION_PROPOSAL.md#finished-screen-inventory) · [Home API](API.md#checkpoint-5-home-summary)
+
+Checkpoint 5 uses approved real primary pins as origins for both nearby feeds. An eligible donor sees opted-in recipients' coarse primary markers, and a verified recipient sees eligible listings' coarse pickup markers. The map and list appear together and use the same server-side radius filters. The list remains available during a map outage. Place search uses Photon, and owners can also place a pin directly on the map. Eligible donor owners and approved recipient owners can change their saved pin without a new review. Published donations keep their original pickup location, including after the first reservation. [Real-pin discovery contract](API.md#search-and-movable-pickup-pins)
+
+### Handover and Home totals
+
+```mermaid
+sequenceDiagram
+  participant D as Donor
+  participant R as Recipient
+  participant A as FastAPI
+  participant M as MySQL
+    R->>A: Reserve entire donation
+    A->>M: Commit exclusive reservation and freeze destination
+  D->>A: Issue a pickup code
+  A-->>D: Return current issuance and code
+  R->>A: Verify the code for the pickup
+    A->>M: Close donation, complete pickup and commit receipt
+  M-->>A: Commit succeeds
+  A-->>R: Return completion receipt
+  Note over D,R: Each organisation refreshes Home independently
+  D->>A: Read donor Home
+  R->>A: Read recipient Home
+  A->>M: Aggregate scoped committed reservation rows
+```
+
+The donor and recipient queries use the same completion records. Each Home request uses one repeatable-read snapshot for membership, completion totals and activity. Completion receipts preserve their existing retry semantics. Home reloads on tab focus, foreground return and explicit refresh. A transient failure can display the last safe counts for the same signed-in scope. Changing accounts or losing read access clears those counts.
 
 ## Failure handling
 - Validation: 422 for malformed data; 409 for business conflicts; 401/403/404 as defined in API.md. Never expose stack traces.

@@ -107,3 +107,12 @@ export function useWorkflowDetail<T>(
   }, [controller, retain, supplyDemand]);
   return snapshot;
 }
+
+export function useSavedPrimaryLocation(view: ScopedView, enabled = true) {
+  const { api, session } = useSession();
+  const { organisationId } = view.scope;
+  const read = useCallback(() => enabled
+    ? session.authorized((access) => api.primaryLocation(access, organisationId))
+    : Promise.resolve(null), [api, enabled, organisationId, session]);
+  return useWorkflowDetail(view, 'primary-location', read, false);
+}

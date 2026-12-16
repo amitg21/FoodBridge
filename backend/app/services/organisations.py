@@ -3,7 +3,7 @@ from hashlib import sha256
 from json import dumps
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.auth_security import AuthError, invalid_auth, utc_now
@@ -19,10 +19,10 @@ from app.models import (
     OrganisationMember,
     OrganisationPrimaryLocation,
     Reservation,
+    ReservationOtpIssuance,
     User,
 )
 from app.schemas.geography import (
-    FixtureAssignment,
     OwnedLocationGeography,
     VerificationSubmissionResult,
     VerificationSubmissionView,
@@ -34,23 +34,34 @@ from app.schemas.organisations import (
     LocationPatch,
     LocationSummary,
     LocationView,
+    OrganisationContact,
+    OrganisationContactDetails,
     OrganisationCreate,
     OrganisationPatch,
     OrganisationView,
     OwnOrganisationView,
+    SavedPrimaryLocation,
+    VerificationQueue,
+    VerificationQueueItem,
     VerificationRequest,
     VerificationResult,
     VerificationSubmission,
 )
 from app.services.geography_places import (
+    REAL_PIN_PREFIX,
     assign_fixture,
-    fixture_for,
+    canonical_location_matches,
+    discard_unused_pin,
     invalid_geography,
+    location_assignment,
     matches_fixture,
+    point,
     primary_area,
+    primary_geography,
+    resolve_location,
     verification_submission_view,
 )
-from app.services.supply_demand import key_conflict, remember, saved_key
+from app.services.supply_demand import as_utc, key_conflict, remember, saved_key
 
 VERIFICATION_OPERATION = "organisation.verify"
 VERIFICATION_TRANSITIONS = {
@@ -63,6 +74,58 @@ VERIFICATION_TRANSITIONS = {
 VERIFICATION_EVENT = "ORGANISATION_VERIFICATION"
 SUBMIT_VERIFICATION = "organisation.verification.submit"
 SUBMISSION_EVENT = "ORGANISATION_VERIFICATION_SUBMITTED"
+DONOR_ACTIVE_STATUSES = ("PENDING", "VERIFIED")
+DONOR_MODERATION_TRANSITIONS = {
+    ("PENDING", "SUSPEND"): "SUSPENDED",
+    ("VERIFIED", "SUSPEND"): "SUSPENDED",
+    ("REJECTED", "APPROVE"): "PENDING",
+    ("SUSPENDED", "APPROVE"): "PENDING",
+}
+
+
+def published_pickup_location(session: Session, location_id: str) -> bool:
+    return bool(
+        session.scalar(
+            select(
+                select(Donation.id)
+                .where(
+                    Donation.location_id == location_id,
+                    Donation.food_items.is_not(None),
+                )
+                .exists()
+            )
+        )
+    )
+
+
+def preserve_current_pickup_codes(
+    session: Session, organisation: Organisation, old_version: int, now: datetime
+) -> None:
+    if organisation.type == "DONOR":
+        pickups = (
+            select(Reservation.id)
+            .join(Donation, Donation.id == Reservation.donation_id)
+            .where(Donation.donor_org_id == organisation.id)
+        )
+        version = ReservationOtpIssuance.donor_version
+    else:
+        pickups = select(Reservation.id).where(
+            Reservation.recipient_org_id == organisation.id
+        )
+        version = ReservationOtpIssuance.recipient_version
+    pickups = pickups.where(
+        Reservation.status == "ACTIVE", Reservation.expires_at > now
+    )
+    session.execute(
+        update(ReservationOtpIssuance)
+        .where(
+            ReservationOtpIssuance.reservation_id.in_(pickups),
+            ReservationOtpIssuance.current_slot == 1,
+            ReservationOtpIssuance.expires_at > now,
+            version == old_version,
+        )
+        .values({version: organisation.verification_version})
+    )
 
 
 def forbidden() -> AuthError:
@@ -267,6 +330,72 @@ class OrganisationService:
             row.name = data.name
             return organisation_view(row)
 
+    def contact(
+        self,
+        actor_id: str,
+        organisation_id: UUID,
+        data: OrganisationContact | None = None,
+    ) -> OrganisationContactDetails:
+        with self.database.sessions.begin() as session:
+            actor = active_actor(session, actor_id, lock=data is not None)
+            row = scoped_organisation(
+                session, actor, str(organisation_id), write=data is not None
+            )
+            if data is not None:
+                row.pickup_contact = data.model_dump()
+            label = session.scalar(
+                select(Location.label)
+                .join(
+                    OrganisationPrimaryLocation,
+                    OrganisationPrimaryLocation.location_id == Location.id,
+                )
+                .where(
+                    OrganisationPrimaryLocation.organisation_id == row.id,
+                    Location.organisation_id == row.id,
+                )
+            )
+            return OrganisationContactDetails(
+                **(row.pickup_contact or {}), primary_location_label=label
+            )
+
+    def get_primary_location(
+        self, actor_id: str, organisation_id: UUID
+    ) -> SavedPrimaryLocation | None:
+        with self.database.sessions() as session:
+            actor = active_actor(session, actor_id)
+            organisation = scoped_organisation(session, actor, str(organisation_id))
+            row = session.execute(
+                select(
+                    Location.id,
+                    Location.label,
+                    Location.publish_coarse_area,
+                    GeoFixtureSite,
+                )
+                .select_from(Location)
+                .join(
+                    OrganisationPrimaryLocation,
+                    OrganisationPrimaryLocation.location_id == Location.id,
+                )
+                .outerjoin(
+                    GeoFixtureSite,
+                    (GeoFixtureSite.id == Location.geo_fixture_site_id)
+                    & canonical_location_matches(),
+                )
+                .where(
+                    OrganisationPrimaryLocation.organisation_id == organisation.id,
+                    Location.organisation_id == organisation.id,
+                )
+            ).one_or_none()
+            if row is None:
+                return None
+            location_id, label, published, site = row
+            return SavedPrimaryLocation(
+                id=location_id,
+                label=label,
+                point=point(site) if site is not None else None,
+                publish_coarse_area=published,
+            )
+
     def verify(
         self,
         actor_id: str,
@@ -318,7 +447,18 @@ class OrganisationService:
             if row is None:
                 raise not_found()
             previous = row.verification_status
-            target = VERIFICATION_TRANSITIONS.get((previous, data.action))
+            donor_moderation = row.type == "DONOR"
+            transitions = (
+                DONOR_MODERATION_TRANSITIONS
+                if donor_moderation
+                else VERIFICATION_TRANSITIONS
+            )
+            if donor_moderation and (
+                data.action == "REJECT"
+                or (data.action == "APPROVE" and previous in DONOR_ACTIVE_STATUSES)
+            ):
+                raise forbidden()
+            target = transitions.get((previous, data.action))
             if (
                 previous != data.expected_status
                 or row.verification_version != data.expected_version
@@ -346,14 +486,14 @@ class OrganisationService:
                 raise AuthError(
                     409,
                     "VERIFICATION_SUBMISSION_REQUIRED",
-                    "Submit a valid primary location for review first.",
+                    "Submit a valid location for review first.",
                 )
 
             now = utc_now()
             row.verification_status = target
             row.verification_version += 1
-            row.verified_by = actor.id
-            row.verified_at = now
+            row.verified_by = None if donor_moderation else actor.id
+            row.verified_at = None if donor_moderation else now
             if primary is not None:
                 primary.review_version = row.verification_version
                 if data.action in {"APPROVE", "REJECT"}:
@@ -395,6 +535,61 @@ class OrganisationService:
             )
             return verification_submission_view(
                 session, row, include_submitted_area=True
+            )
+
+    def verification_queue(
+        self, actor_id: str, limit: int, offset: int
+    ) -> VerificationQueue:
+        with self.database.sessions() as session:
+            if active_actor(session, actor_id).role != "ADMIN":
+                raise forbidden()
+            query = (
+                select(
+                    Organisation,
+                    OrganisationPrimaryLocation.submitted_at,
+                    GeoArea,
+                    GeoFixtureSite,
+                )
+                .select_from(Organisation)
+                .join(
+                    OrganisationPrimaryLocation,
+                    OrganisationPrimaryLocation.organisation_id == Organisation.id,
+                )
+                .join(Location, Location.id == OrganisationPrimaryLocation.location_id)
+                .join(GeoFixtureSite, GeoFixtureSite.id == Location.geo_fixture_site_id)
+                .join(GeoArea, GeoArea.id == GeoFixtureSite.area_id)
+                .where(
+                    Organisation.type == "RECIPIENT",
+                    Organisation.verification_status.in_(("PENDING", "SUSPENDED")),
+                    OrganisationPrimaryLocation.review_state == "SUBMITTED",
+                    OrganisationPrimaryLocation.review_version
+                    == Organisation.verification_version,
+                    Location.organisation_id == Organisation.id,
+                    canonical_location_matches(),
+                )
+                .order_by(
+                    OrganisationPrimaryLocation.submitted_at.desc(), Organisation.id
+                )
+                .offset(offset)
+                .limit(limit + 1)
+            )
+            rows = session.execute(query).all()
+            return VerificationQueue(
+                items=[
+                    VerificationQueueItem(
+                        id=org.id,
+                        name=org.name,
+                        type=org.type,
+                        verification_status=org.verification_status,
+                        verification_version=org.verification_version,
+                        submitted_at=as_utc(submitted_at),
+                        primary=primary_geography(area, site),
+                    )
+                    for org, submitted_at, area, site in rows[:limit]
+                ],
+                next_offset=offset + limit
+                if len(rows) > limit and offset + limit <= 10_000
+                else None,
             )
 
     def submit_verification(
@@ -440,7 +635,7 @@ class OrganisationService:
                     "VERIFICATION_STATE_CONFLICT",
                     "Refresh the organisation before submitting.",
                 )
-            site = fixture_for(session, data.fixture)
+            site = resolve_location(session, row.id, data.fixture)
             primary = session.get(
                 OrganisationPrimaryLocation, row.id, with_for_update=True
             )
@@ -466,34 +661,75 @@ class OrganisationService:
                 and not matches_fixture(location, site)
             ):
                 material = True
-            if material and primary_has_active_pickups(session, row.id, now):
+            already_verified = row.verification_status == "VERIFIED"
+            donor_pin = (
+                row.type == "DONOR"
+                and row.verification_status in DONOR_ACTIVE_STATUSES
+                and site.id.startswith(REAL_PIN_PREFIX)
+            )
+            if (
+                material
+                and not already_verified
+                and not donor_pin
+                and primary_has_active_pickups(session, row.id, now)
+            ):
                 raise AuthError(
                     409,
                     "PRIMARY_LOCATION_ACTIVE_PICKUPS",
-                    "Resolve existing pickups before changing the primary location.",
+                    "Resolve existing pickups before changing your location.",
                 )
-            if location is None:
+            if (
+                location is not None
+                and (
+                    not matches_fixture(location, site)
+                    or (data.label is not None and data.label != location.label)
+                )
+                and published_pickup_location(session, location.id)
+            ):
+                location = Location(
+                    organisation_id=row.id, label=data.label or location.label
+                )
+                session.add(location)
+            elif location is None:
                 location = Location(organisation_id=row.id, label=data.label)
                 session.add(location)
             elif data.label is not None:
                 location.label = data.label
+            previous_site_id = location.geo_fixture_site_id
             assign_fixture(location, site)
+            if previous_site_id != site.id:
+                discard_unused_pin(session, previous_site_id)
             set_area_publication(location, actor.role, data.publish_coarse_area)
             session.flush()
 
-            needs_review = (
-                material or primary is None or primary.review_state == "REJECTED"
+            primary_changed = (
+                material
+                or primary is None
+                or primary.review_state == "REJECTED"
+                or (donor_pin and primary.review_state != "APPROVED")
             )
-            if needs_review:
+            if primary_changed:
+                old_version = row.verification_version
                 row.verification_version += 1
-                if row.verification_status != "SUSPENDED":
+                if already_verified or donor_pin:
+                    preserve_current_pickup_codes(session, row, old_version, now)
+                donor_restricted = (
+                    row.type == "DONOR" and row.verification_status == "REJECTED"
+                )
+                if (
+                    not already_verified
+                    and not donor_restricted
+                    and row.verification_status != "SUSPENDED"
+                ):
                     row.verification_status = "PENDING"
                     row.verified_at = None
                     row.verified_by = None
                 if primary is None:
                     primary = OrganisationPrimaryLocation(organisation_id=row.id)
                     session.add(primary)
-                primary.review_state = "SUBMITTED"
+                primary.review_state = (
+                    "APPROVED" if already_verified or donor_pin else "SUBMITTED"
+                )
                 primary.review_version = row.verification_version
                 primary.submitted_at = now
             primary.location_id = location.id
@@ -549,6 +785,17 @@ class OrganisationService:
                 )
 
             scope = Location.organisation_id == organisation_id
+            if filters.real_only:
+                scope = and_(
+                    scope,
+                    select(GeoFixtureSite.id)
+                    .where(
+                        GeoFixtureSite.id == Location.geo_fixture_site_id,
+                        GeoFixtureSite.id.startswith(REAL_PIN_PREFIX),
+                        canonical_location_matches(),
+                    )
+                    .exists(),
+                )
             total = session.scalar(
                 select(func.count()).select_from(Location).where(scope)
             )
@@ -583,7 +830,7 @@ class OrganisationService:
                 ),
             )
             if data.fixture is not None:
-                site = fixture_for(session, data.fixture)
+                site = resolve_location(session, organisation.id, data.fixture)
                 if (row.address_private, row.latitude, row.longitude) != (
                     site.address_private,
                     site.latitude,
@@ -617,11 +864,7 @@ class OrganisationService:
             )
             area = session.get(GeoArea, site.area_id) if site else None
             return OwnedLocationGeography(
-                fixture=FixtureAssignment(
-                    city_id=area.city_id, area_id=area.id, site_id=site.id
-                )
-                if area and site
-                else None,
+                fixture=location_assignment(area, site) if area and site else None,
                 publish_coarse_area=row.publish_coarse_area,
                 is_primary=primary is not None and primary.location_id == row.id,
             )
@@ -636,8 +879,17 @@ class OrganisationService:
                 exclude_unset=True, exclude={"fixture", "publish_coarse_area"}
             )
             canonical_fields = {"address_private", "latitude", "longitude"}
+            if (
+                any(getattr(row, field) != value for field, value in edits.items())
+                or data.fixture is not None
+            ) and published_pickup_location(session, row.id):
+                raise AuthError(
+                    409,
+                    "PICKUP_LOCATION_IMMUTABLE",
+                    "A published donation uses this location. Change your saved location from Profile.",
+                )
             if data.fixture is not None:
-                site = fixture_for(session, data.fixture)
+                site = resolve_location(session, row.organisation_id, data.fixture)
                 primary = session.get(OrganisationPrimaryLocation, row.organisation_id)
                 if (
                     primary is not None
@@ -647,7 +899,7 @@ class OrganisationService:
                     raise AuthError(
                         409,
                         "PRIMARY_LOCATION_REVIEW_REQUIRED",
-                        "Submit the primary location for verification to change it.",
+                        "Open Location in your profile to change it.",
                     )
                 if any(
                     edits[field] != getattr(site, field)
@@ -658,7 +910,10 @@ class OrganisationService:
                     previous_site = session.get(GeoFixtureSite, row.geo_fixture_site_id)
                     if previous_site is None or previous_site.area_id != site.area_id:
                         row.publish_coarse_area = False
+                previous_site_id = row.geo_fixture_site_id
                 assign_fixture(row, site)
+                if previous_site_id != site.id:
+                    discard_unused_pin(session, previous_site_id)
             elif (
                 row.geo_fixture_site_id is not None and edits.keys() & canonical_fields
             ):

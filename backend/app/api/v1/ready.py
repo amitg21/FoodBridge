@@ -3,6 +3,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 
+from app.api.v1 import local_demo
 from app.core.database import Database
 from app.schemas.readiness import (
     ReadinessError,
@@ -21,14 +22,16 @@ router = APIRouter(tags=["health"])
 def ready(request: Request) -> ReadinessResponse | JSONResponse:
     database: Database | None = request.app.state.database
     database_ready = database is not None and database.is_ready()
-    if database_ready and request.app.state.auth is not None:
+    if not database_ready:
+        message = "Database is unavailable."
+    elif request.app.state.auth is None:
+        message = "Authentication is unavailable."
+    elif local_demo(request) and not database.schema_is_current():
+        message = "The database schema needs to be updated."
+    elif local_demo(request) and request.app.state.otp_key is None:
+        message = "Pickup confirmation is unavailable."
+    else:
         return ReadinessResponse()
-
-    message = (
-        "Authentication is unavailable."
-        if database_ready
-        else "Database is unavailable."
-    )
     response = ReadinessErrorResponse(
         error=ReadinessError(message=message, request_id=uuid4().hex)
     )

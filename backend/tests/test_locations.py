@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.auth import get_current_user, handle_auth_error
-from app.api.v1.organisations import get_organisations, router
+from app.api.v1.organisations import get_organisations, legacy_locations_router, router
 from app.core.auth_security import AuthError
 from app.main import app
 from app.schemas.organisations import LocationFilters, LocationPage, LocationSummary
@@ -31,6 +31,7 @@ def contract():
     api = FastAPI()
     api.add_exception_handler(AuthError, handle_auth_error)
     api.include_router(router, prefix="/api/v1")
+    api.include_router(legacy_locations_router, prefix="/api/v1")
     api.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=ACTOR)
     calls = []
 
@@ -120,12 +121,18 @@ def test_database_errors_are_sanitized(contract):
 
 
 def test_location_openapi_preserves_existing_routes():
-    spec = app.openapi()
+    assert PATH not in app.openapi()["paths"]
+    archive = FastAPI()
+    archive.include_router(legacy_locations_router, prefix="/api/v1")
+    spec = archive.openapi()
     assert set(spec["paths"][PATH]) == {"get", "post"}
     assert set(spec["paths"][PATH + "/{location_id}"]) == {"get", "patch"}
     collection = spec["paths"][PATH]["get"]
     assert collection["security"]
-    assert {item["name"] for item in collection["parameters"]} == {"limit", "offset"}
+    parameters = {item["name"]: item for item in collection["parameters"]}
+    assert set(parameters) == {"limit", "offset", "real_only"}
+    assert parameters["real_only"]["required"] is False
+    assert parameters["real_only"]["schema"]["default"] is False
     schemas = spec["components"]["schemas"]
     assert set(schemas["LocationSummary"]["properties"]) == {"id", "label"}
     assert set(schemas["LocationView"]["properties"]) == {

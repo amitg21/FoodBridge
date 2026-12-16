@@ -1,6 +1,6 @@
 # FoodBridge — matching and allocation engine
 
-This document preserves the historical request-driven design. The approved showcase uses direct reservations. Checkpoint 4 retains approximate straight-line distance for geographic discovery, with eligibility scoped by the approved roadmap. The historical scoring, offers, rematching and optimisation algorithms remain reference material. [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+This document preserves the historical request-driven design. The current showcase uses approximate straight-line distance for nearby discovery and reserves each multi-item donation directly to one recipient organisation. The historical scoring, offers, rematching and optimisation algorithms are reference material. [Current product scope](PROJECT_SPEC.md#approved-product-vision)
 
 ## Purpose and boundaries
 Maximize eligible surplus allocated, then prioritize reasonable proximity, recipient demand and urgency. The engine recommends quantities; only the database service may reserve or change state. It is not a food-safety assessor or a guarantee of feasible transport. Work with synthetic fixtures until approved real pilot. No external dataset or AI required.

@@ -16,6 +16,7 @@ from test_food_requests import NOW, PATH, assert_error, payload
 
 from app.api.v1.auth import handle_auth_error
 from app.api.v1.food_requests import get_food_requests, router
+from app.api.v1.organisations import legacy_locations_router
 from app.api.v1.organisations import router as organisations_router
 from app.core.auth_security import AuthError, sign_access
 from app.core.config import AuthSettings
@@ -47,6 +48,7 @@ def world(auth_database, configured_auth_secret):
     api.add_exception_handler(AuthError, handle_auth_error)
     api.include_router(router, prefix="/api/v1")
     api.include_router(organisations_router, prefix="/api/v1")
+    api.include_router(legacy_locations_router, prefix="/api/v1")
     clock = [NOW]
     service = food_requests.FoodRequestService(db, clock=lambda: clock[0])
     api.dependency_overrides[get_food_requests] = lambda: service

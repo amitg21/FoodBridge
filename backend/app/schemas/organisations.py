@@ -15,7 +15,13 @@ from pydantic import (
     model_validator,
 )
 
-from app.schemas.geography import FixtureAssignment, VerificationSubmissionView
+from app.schemas.auth import Credentials
+from app.schemas.geography import (
+    GeoPoint,
+    LocationAssignment,
+    PrimaryGeography,
+    VerificationSubmissionView,
+)
 
 OrganisationType = Literal["DONOR", "RECIPIENT"]
 VerificationState = Literal["PENDING", "VERIFIED", "REJECTED", "SUSPENDED"]
@@ -79,10 +85,44 @@ class OwnOrganisationView(BaseModel):
     location_review: VerificationSubmissionView
 
 
+PickupPhone = Annotated[str, StringConstraints(pattern=r"^\+[1-9][0-9]{7,14}$")]
+
+
+class OrganisationContact(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    name: OrganisationName | None = None
+    phone: PickupPhone | None = None
+    email: Annotated[str, Field(max_length=254)] | None = None
+    share_phone: bool = Field(default=False, strict=True)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str | None) -> str | None:
+        return Credentials.normalize_email(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def require_phone_to_share(self) -> Self:
+        if self.share_phone and self.phone is None:
+            raise ValueError("Enter a phone number to share it")
+        return self
+
+
+class OrganisationContactDetails(OrganisationContact):
+    primary_location_label: LocationLabel | None = None
+
+
+class SavedPrimaryLocation(BaseModel):
+    id: UUID
+    label: LocationLabel
+    point: GeoPoint | None
+    publish_coarse_area: bool
+
+
 class VerificationSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    fixture: FixtureAssignment
+    fixture: LocationAssignment
     expected_verification_version: VerificationVersion
     location_id: UUID | None = None
     label: LocationLabel | None = None
@@ -122,6 +162,21 @@ class VerificationResult(BaseModel):
     verified_at: AwareDatetime
 
 
+class VerificationQueueItem(BaseModel):
+    id: UUID
+    name: OrganisationName
+    type: Literal["RECIPIENT"]
+    verification_status: Literal["PENDING", "SUSPENDED"]
+    verification_version: VerificationVersion
+    submitted_at: AwareDatetime
+    primary: PrimaryGeography
+
+
+class VerificationQueue(BaseModel):
+    items: list[VerificationQueueItem]
+    next_offset: int | None
+
+
 class LocationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -130,7 +185,7 @@ class LocationCreate(BaseModel):
     address_private: Address
     latitude: Latitude
     longitude: Longitude
-    fixture: FixtureAssignment | None = None
+    fixture: LocationAssignment | None = None
     publish_coarse_area: bool = Field(default=False, strict=True)
 
 
@@ -141,7 +196,7 @@ class LocationPatch(BaseModel):
     address_private: Address | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None
-    fixture: FixtureAssignment | None = None
+    fixture: LocationAssignment | None = None
     publish_coarse_area: bool | None = Field(default=None, strict=True)
 
     @model_validator(mode="after")
@@ -182,6 +237,7 @@ class LocationFilters(BaseModel):
 
     limit: LocationPageInteger = Field(default=20, ge=1, le=100)
     offset: LocationPageInteger = Field(default=0, ge=0, le=10_000)
+    real_only: bool = False
 
 
 class LocationSummary(BaseModel):

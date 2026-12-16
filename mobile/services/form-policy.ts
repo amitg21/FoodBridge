@@ -1,5 +1,5 @@
 import { ApiError } from './api.ts';
-import type { Account, Membership, VerificationStatus } from './auth-api.ts';
+import type { Account, Membership, Organisation, VerificationStatus } from './auth-api.ts';
 import { isOrganisationRole } from './auth-api.ts';
 import { SessionError } from './session.ts';
 
@@ -24,11 +24,12 @@ export function authMessage(error: unknown): string {
 export function credentialsFields(email: string, password: string, registration: boolean) {
   const cleaned = email.trim();
   const count = Array.from(password).length;
+  const minimum = registration ? 8 : 1;
   return {
     email: cleaned.length > 254 || !/^[\x21-\x7e]+@[^@\s]+\.[^@\s]+$/.test(cleaned) || cleaned.split('@').length !== 2
       ? 'Enter a valid email address.' : undefined,
-    password: count < (registration ? 15 : 1) || count > 128 || /[\p{Cc}\p{Cs}]/u.test(password)
-      ? registration ? 'Use 15–128 characters without control characters.' : 'Enter a valid password.' : undefined,
+    password: count < minimum || count > 128 || /[\p{Cc}\p{Cs}]/u.test(password)
+      ? registration ? `Use ${minimum}-128 characters without control characters.` : 'Enter a valid password.' : undefined,
   };
 }
 
@@ -45,3 +46,9 @@ export const verificationLabels: Record<VerificationStatus, { title: string; det
   REJECTED: { title: 'Verification rejected', detail: 'Your organisation was not approved. Contact your administrator about the decision.' },
   SUSPENDED: { title: 'Suspended', detail: 'Your organisation’s access to future activity is paused.' },
 };
+
+export function recipientVerification(organisation: Organisation) {
+  if (organisation.type !== 'RECIPIENT') return null;
+  const state = organisation.verification_status;
+  return { state, ...verificationLabels[state] };
+}

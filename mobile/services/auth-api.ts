@@ -1,6 +1,7 @@
 import { ApiError, createApiClient } from './api.ts';
-import { catalog, fixtureChoices, geoId, review } from './geography-contracts.ts';
-import type { FixtureAssignment, LocationReview } from './geography-contracts.ts';
+import { geoId, geoPoint, placeResults, review } from './geography-contracts.ts';
+import type { GeoPoint, LocationAssignment, LocationReview } from './geography-contracts.ts';
+import { contractText, integer, utc } from './supply-demand-contracts.ts';
 
 export type OrganisationType = 'DONOR' | 'RECIPIENT';
 export type Role = OrganisationType | 'ADMIN' | 'COLLECTOR';
@@ -19,10 +20,18 @@ export type Organisation = {
   verified_at: string | null;
 };
 export type Membership = { organisation: Organisation; membership_role: 'OWNER' | 'MEMBER'; location_review?: LocationReview };
+export type OrganisationContact = { name: string | null; phone: string | null; email: string | null; share_phone: boolean };
+export type SavedPrimaryLocation = { id: string; label: string; point: GeoPoint | null; publish_coarse_area: boolean };
 export type VerificationSubmission = {
-  fixture: FixtureAssignment; expected_verification_version: number;
+  fixture: LocationAssignment; expected_verification_version: number;
   label?: string; location_id?: string; publish_coarse_area: boolean;
 };
+export type VerificationQueueItem = {
+  id: string; name: string; type: 'RECIPIENT'; verification_status: 'PENDING' | 'SUSPENDED';
+  verification_version: number; submitted_at: string; primary: NonNullable<LocationReview['primary']>;
+};
+
+const verificationPageSize = 20;
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const refreshPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -88,6 +97,34 @@ function decodeMembership(payload: unknown): Membership | null {
     ...(location_review === undefined ? {} : { location_review: review(location_review) }) };
 }
 
+function decodeContact(value: unknown): OrganisationContact & { primary_location_label: string | null } {
+  const { name, phone, email, share_phone, primary_location_label } = record(value);
+  if (typeof share_phone !== 'boolean' ||
+    (phone !== null && (typeof phone !== 'string' || !/^\+[1-9][0-9]{7,14}$/.test(phone))) ||
+    (share_phone && phone === null)) return malformed();
+  return { name: name === null ? null : contractText(name, 160), phone,
+    email: email === null ? null : contractText(email, 254), share_phone,
+    primary_location_label: primary_location_label === null ? null : contractText(primary_location_label, 120) };
+}
+
+function verificationQueue(payload: unknown, offset: number) {
+  const { items, next_offset } = record(payload);
+  const next = offset + verificationPageSize;
+  if (!Array.isArray(items) || items.length > verificationPageSize ||
+      (next_offset !== null && (next_offset !== next || next > 10_000 || items.length !== verificationPageSize))) return malformed();
+  const decoded: VerificationQueueItem[] = items.map((item) => {
+    const { id, name, type, verification_status, verification_version, submitted_at, primary } = record(item);
+    if (!isId(id) || type !== 'RECIPIENT' || (verification_status !== 'PENDING' && verification_status !== 'SUSPENDED')) {
+      return malformed();
+    }
+    const area = record(primary);
+    return { id, name: contractText(name, 160), type, verification_status,
+      verification_version: integer(verification_version, 0, 0xffffffff), submitted_at: utc(submitted_at),
+      primary: { city_id: geoId(area.city_id), area_id: geoId(area.area_id), area_label: contractText(area.area_label, 120) } };
+  });
+  return { items: decoded, nextOffset: next_offset as number | null };
+}
+
 function json(method: 'POST' | 'PATCH', value: object, accessToken?: string): RequestInit {
   const headers = new Headers({ 'Content-Type': 'application/json' });
   if (accessToken) headers.set('Authorization', 'Bearer ' + accessToken);
@@ -116,9 +153,42 @@ export function createAuthApi(
     }, json('POST', { refresh_token }, access)),
     currentUser: (access: string) => client().request('/users/me', decodeAccount, bearer(access)),
     ownOrganisation: (access: string) => client().request('/users/me/organisation', decodeMembership, bearer(access)),
-    geographyCatalog: (access: string) => client().request('/geography/catalog', catalog, bearer(access)),
-    geographyFixtures: (access: string, city: string, area: string) =>
-      client().request(`/geography/catalog/${geoId(city)}/areas/${geoId(area)}/fixture-sites`, fixtureChoices, bearer(access)),
+    organisationContact: (access: string, id: string) => {
+      if (!isId(id)) return malformed();
+      return client().request(`/organisations/${id}/contact`, decodeContact, bearer(access));
+    },
+    saveOrganisationContact: (access: string, id: string, contact: OrganisationContact) => {
+      if (!isId(id)) return malformed();
+      return client().request(`/organisations/${id}/contact`, decodeContact, json('PATCH', contact, access));
+    },
+    primaryLocation: (access: string, id: string) => {
+      if (!isId(id)) return malformed();
+      return client().request(`/organisations/${id}/primary-location`, (payload): SavedPrimaryLocation | null => {
+        if (payload === null) return null;
+        const { id: locationId, label, point, publish_coarse_area } = record(payload);
+        if (!isId(locationId) || typeof publish_coarse_area !== 'boolean') return malformed();
+        return { id: locationId, label: contractText(label, 120), point: point === null ? null : geoPoint(point), publish_coarse_area };
+      }, bearer(access));
+    },
+    verificationQueue: (access: string, offset = 0) => client().request(
+      `/organisations/verification-queue?limit=${verificationPageSize}&offset=${integer(offset, 0, 10_000)}`,
+      (payload) => verificationQueue(payload, offset), bearer(access),
+    ),
+    approveOrganisation: (access: string, item: VerificationQueueItem, key: string, action: 'APPROVE' | 'REJECT' = 'APPROVE') => {
+      if (!isId(item.id) || !/^[A-Za-z0-9._~-]{1,128}$/.test(key)) return malformed();
+      const request = json('POST', { action, reason: action === 'APPROVE' ? 'REVIEW_COMPLETED' : 'INCOMPLETE_INFORMATION',
+        expected_status: item.verification_status, expected_version: item.verification_version }, access);
+      const headers = new Headers(request.headers);
+      headers.set('Idempotency-Key', key);
+      return client().request(`/organisations/${item.id}/verify`, (payload) => {
+        const result = record(payload);
+        if (result.id !== item.id || result.verification_status !== (action === 'APPROVE' ? 'VERIFIED' : 'REJECTED') ||
+            result.verification_version !== item.verification_version + 1) return malformed();
+        return result.id;
+      }, { ...request, headers });
+    },
+    placeSearch: (access: string, query: string) =>
+      client().request(`/geography/place-search?query=${encodeURIComponent(query)}`, placeResults, bearer(access)),
     submitOrganisationLocation: (access: string, id: string, body: VerificationSubmission, key: string) => {
       if (!isId(id) || !/^[A-Za-z0-9._~-]{1,128}$/.test(key)) return malformed();
       const request = json('POST', body, access);

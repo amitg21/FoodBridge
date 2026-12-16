@@ -3,12 +3,47 @@ import { test } from 'node:test';
 
 import { createAuthApi } from '../services/auth-api.ts';
 import { authMessage, credentialsFields, organisationMode, verificationLabels } from '../services/form-policy.ts';
+import { locationAssignment, review } from '../services/geography-contracts.ts';
 
 const url = 'http://127.0.0.1:8000/api/v1';
 const id = '11111111-1111-4111-8111-111111111111';
 const account = { id, email: 'donor+test@example.invalid', display_name: 'Synthetic Donor', role: 'DONOR' };
 const pair = { access_token: 'fixture.header.signature', refresh_token: 'A'.repeat(43), token_type: 'bearer', expires_in: 900 };
 const organisation = { id, name: 'Synthetic Pantry', type: 'DONOR', verification_status: 'PENDING', verification_version: 0, verified_at: null };
+
+test('real location writes need only a pin and discovery decodes the approved coarse marker', () => {
+  const pin = { source: 'real', latitude: 23.256123, longitude: 77.412345 };
+  const primary = { city_id: 'real', area_id: 'real-5662-12870', area_label: 'Approximate map area',
+    marker: { latitude: 23.25, longitude: 77.41 } };
+  assert.deepEqual(locationAssignment(pin), pin);
+  assert.deepEqual(review({ review_state: 'APPROVED', verification_version: 2, primary }).primary, primary);
+  assert.notEqual(primary.marker.longitude, pin.longitude);
+});
+
+test('administrator review reads only coarse queue data and sends versioned approval', async () => {
+  const item = { id, name: organisation.name, type: 'RECIPIENT', verification_status: 'PENDING', verification_version: 1,
+    submitted_at: '2026-12-12T12:00:00Z', primary: { city_id: 'lake-city', area_id: 'lake-west', area_label: 'West Landing' } };
+  const approval = { action: 'APPROVE', reason: 'REVIEW_COMPLETED', expected_status: 'PENDING', expected_version: 1 };
+  const api = createAuthApi(url, { development: true, fetcher: async (path, options) => {
+    assert.equal(options.headers.get('Authorization'), `Bearer ${pair.access_token}`);
+    if (path.endsWith('verification-queue?limit=20&offset=0')) {
+      return Response.json({ items: [{ ...item, address_private: 'private fixture' }], next_offset: null });
+    }
+    assert.equal(path, `${url}/organisations/${id}/verify`);
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.get('Idempotency-Key'), 'approval-fixture');
+    assert.deepEqual(JSON.parse(options.body), approval);
+    return Response.json({ id, verification_status: 'VERIFIED', verification_version: 2 });
+  } });
+  const page = await api.verificationQueue(pair.access_token);
+  assert.deepEqual(page, { items: [item], nextOffset: null });
+  assert.equal(await api.approveOrganisation(pair.access_token, page.items[0], 'approval-fixture'), id);
+  const invalid = createAuthApi(url, { development: true, fetcher: async () => Response.json({ items: [], next_offset: 40 }) });
+  await assert.rejects(invalid.verificationQueue(pair.access_token), { kind: 'invalid-response' });
+  const donorQueue = createAuthApi(url, { development: true, fetcher: async () =>
+    Response.json({ items: [{ ...item, type: 'DONOR' }], next_offset: null }) });
+  await assert.rejects(donorQueue.verificationQueue(pair.access_token), { kind: 'invalid-response' });
+});
 
 test('registration and login send the exact backend fields and decode successful results', async () => {
   const registration = { email: account.email, display_name: account.display_name, password: 'synthetic password only', role: 'DONOR' };
@@ -119,6 +154,17 @@ test('organisation decoding accepts pre-0004 profiles and validates a supplied v
 
 test('form policies protect credential formats and preserve significant whitespace in passwords', () => {
   assert.equal(credentialsFields('donor+test@example.invalid', 'synthetic password ', true).password, undefined);
+  assert.equal(credentialsFields('donor@example.invalid', 'Demo123 ', true).password, undefined);
   assert.ok(credentialsFields('not-email', 'short', true).email);
-  assert.ok(credentialsFields('donor@example.invalid', 'short', true).password);
+  assert.equal(credentialsFields('donor@example.invalid', 'seven77', true).password,
+    'Use 8-128 characters without control characters.');
+});
+
+test('real place search encodes the query and keeps only public result labels and points', async () => {
+  const point = { latitude: 23.5, longitude: 77.6 };
+  const search = createAuthApi(url, { development: true, fetcher: async (path) => {
+    assert.equal(path, `${url}/geography/place-search?query=West%20Landing%20%26%20Lake%20City`);
+    return Response.json([{ label: 'Test area', point, address: 'unretained provider field' }]);
+  } });
+  assert.deepEqual(await search.placeSearch(pair.access_token, 'West Landing & Lake City'), [{ label: 'Test area', point }]);
 });

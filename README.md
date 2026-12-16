@@ -1,28 +1,33 @@
 # FoodBridge
-**Bridging surplus and need.** FoodBridge is an Android portfolio showcase connecting verified food donors with nearby verified recipient organisations for simulated direct pickup of fictional surplus food.
+**Bridging surplus and need.** FoodBridge connects food donors with nearby verified recipient organisations. A donor posts surplus food, a recipient reserves the whole donation, and a six-digit code confirms the handover.
 
 **Checkpoint 4 accepted on 2026-12-12.** Both roles configure a validated primary location, discover eligible organisations or donations in map and list views, and use authorised directions tied to the original pickup. The Android walkthrough passed and both MySQL schemas reached `0010`. The development migration preserved 417 rows across 13 original tables. [Checkpoint 4 acceptance](docs/SHOWCASE_CHECKPOINT_4.md)
 
-**Checkpoint 3 accepted and frozen on 2026-12-11.** Verified donor owners issue OTPs and verified recipient owners confirm simulated pickup exactly once. Donors manage actionable listings in Donations and view completed, expired, cancelled and closed listings in History. A valid donor OTP can return after backgrounding or switching back to the issuing account once the server confirms it is current. Both MySQL schemas reached `0009`, the latest mobile regression passed 124 tests, and all ten final Android retention checks passed. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Checkpoint 3 acceptance](docs/SHOWCASE_CHECKPOINT_3.md) · [Checkpoint 2 acceptance](docs/SHOWCASE_CHECKPOINT_2.md)
+**Checkpoint 3 accepted and frozen on 2026-12-11.** At that checkpoint, verified donor owners issued OTPs and verified recipient owners confirmed simulated pickup exactly once. Donors manage actionable listings in Donations and view completed, expired, cancelled and closed listings in History. A valid donor OTP can return after backgrounding or switching back to the issuing account once the server confirms it is current. Both MySQL schemas reached `0009`, the latest mobile regression passed 124 tests, and all ten final Android retention checks passed. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Checkpoint 3 acceptance](docs/SHOWCASE_CHECKPOINT_3.md) · [Checkpoint 2 acceptance](docs/SHOWCASE_CHECKPOINT_2.md)
 
-Checkpoint 5 adds role-specific Home dashboards, backend-derived synthetic statistics, final UI redesign and portfolio preparation. Home becomes the default authenticated root in Checkpoint 5. [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+**Checkpoint 5 passed the Android walkthrough.** The redesigned app opens on role-specific Home dashboards with confirmed pickup totals and recent activity. Profile has editable contact details, optional pickup phone sharing and a Location screen with inline map editing. [Checkpoint 5 acceptance](docs/SHOWCASE_CHECKPOINT_5.md) · [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
+## Showcase walkthrough
+
+FoodBridge opens on the signed-in organisation's Home. A donor can list food after confirming their location. The listing can include several items, an optional photo and a deadline. One verified recipient organisation reserves the whole donation and confirms pickup with a donor-issued in-app code. Home shows confirmed pickups from committed handovers, with current activity shown separately.
+
+Use Windows PowerShell 5.1, native MySQL and a physical Android 13 phone with SDK 58 Expo Go over USB. The walkthrough covers setup, reserving a multi-item donation, OTP confirmation, screenshot capture and acceptance. [Windows and Android walkthrough](docs/SHOWCASE_CHECKPOINT_5.md) · [Architecture diagrams](docs/ARCHITECTURE.md)
+
+## Android showcase screenshots
+
+| Donor discovery | Recipient browse | Pickup history |
+| --- | --- | --- |
+| ![Donor map and list of nearby recipient organisations](docs/screenshots/01-donor-discovery.png) | ![Recipient map and nearby available donations](docs/screenshots/02-recipient-browse.png) | ![Recipient pickup history with completed handovers](docs/screenshots/03-pickup-confirmed.png) |
+
+| Donor Home | Recipient Home |
+| --- | --- |
+| ![Donor Home with confirmed pickups and recent handovers](docs/screenshots/04-donor-home.png) | ![Recipient Home with confirmed pickups and recent handovers](docs/screenshots/05-recipient-home-confirmed.png) |
+
+Each Home screen shows the organisation's own confirmed pickup total.
 
 ## Run the mobile app on Windows
 
-The welcome screen uses Expo SDK 58, React Native, TypeScript and Expo Router. The initial device test uses the SDK 58 version of [Expo Go for Android](https://expo.dev/go?device=true&platform=android&sdkVersion=58) on a physical Android 13 phone.
-
-1. Connect the Windows PC and phone to the same trusted Wi-Fi network. Install or update Expo Go on the phone using the link above.
-2. From the repository root in PowerShell, install the locked dependencies and start Metro.
-
-   ```powershell
-   cd mobile
-   npm ci
-   npm exec -- expo start --go --lan
-   ```
-
-3. In Expo Go, tap **Scan QR code** and scan the QR code shown in PowerShell. Confirm the screen shows **FoodBridge** and **Bridging surplus and need.**
-
-If Expo Go prompts for sign-in, run `npx expo login` from `mobile/` and sign in to the same Expo account on the phone. If the phone cannot reach Metro, confirm both devices are on the same local network. If Windows prompts for firewall access for Node.js, allow it on the trusted private network only.
+Use the SDK 58 version of [Expo Go for Android](https://expo.dev/go?device=true&platform=android&sdkVersion=58) and the USB setup below for sign-in, discovery and pickups. Connect the phone, enable USB debugging and approve the computer on the phone. Keep test accounts, locations and donation details fictional.
 
 Run the initial checks from `mobile/`.
 
@@ -47,7 +52,7 @@ $node = 'C:\Users\amitg\AppData\Local\Author Software\nvm\installs\v24.22.3\node
 
 ## Test the phone-to-backend connection
 
-FoodBridge targets Android 10 (API 29) and newer, with physical Android 13 as the primary test device. Use the SDK 58 Expo Go app. The welcome screen's development panel checks FastAPI liveness and database readiness. Expo reads `EXPO_PUBLIC_API_BASE_URL` at bundle time. Set only the API URL in your mobile environment. Keep database credentials and signing secrets in the backend's ignored root `.env`.
+FoodBridge targets Android 10 (API 29) and newer, with physical Android 13 as the primary test device. Use the SDK 58 Expo Go app. Use the API's health and readiness endpoints to check the connection. Expo reads `EXPO_PUBLIC_API_BASE_URL` at bundle time. Set only the API URL in your mobile environment. Keep database credentials and signing secrets in the backend's ignored root `.env`.
 
 ### USB on Windows
 
@@ -60,24 +65,17 @@ Set-Location backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
 ```
 
-From the repo root in a second PowerShell window, forward the API and Metro ports and start Expo. Use the `adb.exe` from your Android SDK if it is installed at a different path.
+In a second PowerShell window at the repo root, start the USB launcher. Install the locked dependencies with `npm --prefix .\mobile ci` once on a fresh checkout.
 
 ```powershell
-$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
-& $adb devices
-& $adb -d reverse tcp:8000 tcp:8000
-& $adb -d reverse tcp:8081 tcp:8081
-Set-Location mobile
-npm ci
-$env:EXPO_PUBLIC_API_BASE_URL = 'http://127.0.0.1:8000/api/v1'
-npm exec -- expo start --go --localhost --port 8081 --clear
+npm --prefix .\mobile run android:usb
 ```
 
-Scan Expo's QR code in Expo Go with the USB cable connected. If the scanner cannot open the local URL, use Expo Go's manual URL entry with `exp://127.0.0.1:8081`.
+Keep the launcher running. It uses the locked local Expo CLI, checks Metro on port `8081`, and opens `exp://127.0.0.1:8081` in Expo Go. It restores the API and Metro forwards when the phone reconnects. If it waits for an authorised device, unlock the phone and approve USB debugging. If another project uses port `8081`, stop its Metro terminal first. A FastAPI warning means Expo can open while sign-in and pickups await the backend.
 
 ### Trusted private Wi-Fi on Windows
 
-Use this option only if both devices are on the same trusted private network, Windows already permits the API and Metro connections on that network, and MySQL listens only on loopback. The verified local setup has one MySQL TCP listener at `127.0.0.1:3306`. If either MySQL port shows a non-loopback listener, use USB and review the server binding.
+Use this option for connectivity diagnostics. The signed-in walkthrough uses USB. Both devices must be on the same trusted private network, Windows must permit the API and Metro connections, and MySQL must listen only on loopback. The verified local setup has one MySQL TCP listener at `127.0.0.1:3306`. If either MySQL port shows a non-loopback listener, use USB and review the server binding.
 
 ```powershell
 Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory
@@ -106,11 +104,20 @@ npm exec -- expo start --go --lan
 
 Scan the QR code in Expo Go. If Windows blocks access on this network, use USB with the loopback commands above. For a persistent local setting, put the same `EXPO_PUBLIC_API_BASE_URL` value in the ignored `mobile/.env.local`. Restart Expo and reload the app after changing the URL.
 
-### Verify healthy and unavailable states
+### Verify the local backend
 
-1. With FastAPI and MySQL running, open the app and wait for **Backend: Connected** and **Database: Ready**.
-2. Leave Expo running and stop only Uvicorn with `Ctrl+C` in its PowerShell window. Tap **Retry**. Expect **Backend: Unreachable** and **Database: Not checked**.
-3. Restart Uvicorn with the same command and tap **Retry**. Expect **Connected** and **Ready** again. A reachable API whose readiness check returns the database 503 shows **Database: Unavailable**.
+From another PowerShell window, check the API after starting Uvicorn.
+
+```powershell
+Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/health'
+Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/ready'
+```
+
+The first request checks the process. The second checks MySQL, authentication configuration and, for the local walkthrough, the schema and pickup-confirmation configuration.
+
+### Standalone Android configuration
+
+The repository defines the Android application ID as `com.amitg21.foodbridge` and includes the launcher icon. A standalone build requires a FoodBridge HTTPS API endpoint and a Google Maps SDK key restricted to the application ID and signing certificate. Supply the URL as `EXPO_PUBLIC_API_BASE_URL` and the key as `FOODBRIDGE_ANDROID_MAPS_KEY` in the build environment. Set `FOODBRIDGE_ANDROID_RELEASE=1` to require these settings during config evaluation. The current backend walkthrough runs on the local loopback connection with fictional data. A hosted service and a signed installable build have separate acceptance. [Expo Maps configuration](https://docs.expo.dev/versions/v58.0.0/sdk/map-view/)
 
 Gate 0 was verified on 2026-11-29 with Expo Go on a physical Android 13 phone using USB. The phone reported successful connectivity, a stopped backend and recovery after restarting FastAPI. See the [roadmap](ROADMAP.md#phase-0--foundation-week-1) for the regression results.
 
@@ -118,13 +125,13 @@ For a development Android bundle check from `mobile/`, run `npm exec -- expo exp
 
 ## Test mobile authentication on Android 13
 
-P1.4 uses Expo SecureStore `58.0.3`, included in SDK 58 Expo Go. Expo stays pinned to `58.0.26` and Expo Router to `58.0.32`. The online check recommended Expo `~58.1.0` and Expo Router `~58.0.33`. Review those updates as deferred maintenance and repeat the mobile and Android checks before adopting them. A later native build uses the SecureStore config plugin for Android backup exclusions. Biometric prompts are outside this flow. On Android, SecureStore data is lost when the app is uninstalled or its storage is cleared.
+The historical P1.4 baseline used Expo SecureStore `58.0.3`, included in SDK 58 Expo Go. It used Expo `58.0.26` and Expo Router `58.0.32`. The current versions are in the mobile lockfile. The online check recommended Expo `~58.1.0` and Expo Router `~58.0.33`. Those updates were deferred at P1.4. A later native build uses the SecureStore config plugin for Android backup exclusions. Biometric prompts are outside this flow. On Android, SecureStore data is lost when the app is uninstalled or its storage is cleared.
 
-The current pins passed all 23 mobile tests, TypeScript, ESLint, and Android development and release bundle exports. The local Expo compatibility manifest accepted all three pins. The targeted scan of 82 repository files and Android bundles found no credential matches. The review session passed 54 focused backend tests and collected 116 tests for the full suite. Windows socket error 10013 blocked its MySQL connection. In local Windows PowerShell, Amit confirmed the full backend regression passed.
+At P1.4, those pins passed all 23 mobile tests, TypeScript, ESLint, and Android development and release bundle exports. The local Expo compatibility manifest accepted all three pins. The targeted scan of 82 repository files and Android bundles found no credential matches. The review session passed 54 focused backend tests and collected 116 tests for the full suite. Windows socket error 10013 blocked its MySQL connection. In local Windows PowerShell, Amit confirmed the full backend regression passed.
 
 On 2026-12-02, Amit confirmed the physical Android 13 acceptance checklist passed. This covered authentication, organisation onboarding, profile retrieval, verification status, SecureStore restoration, logout, protected navigation, and backend outage recovery. The emerald interface carries forward into the showcase. Final visual polish belongs to [Checkpoint 5](ROADMAP.md#active-roadmap--direct-pickup-showcase).
 
-Use synthetic identities over USB. The Wi-Fi instructions above can still be used for the development connection panel. Authentication requires HTTPS in release builds and accepts HTTP only for development loopback.
+Use synthetic identities over USB. Use the health and readiness endpoints above to check the local connection. Authentication requires HTTPS in release builds and accepts HTTP only for development loopback.
 
 In PowerShell window 1:
 
@@ -152,14 +159,14 @@ Open the QR code in SDK 58 Expo Go. If the scanner cannot open it, enter `exp://
 | Android 13 check | Expected behaviour |
 |---|---|
 | Sign in and register | Create separate donor and recipient accounts with unique `.invalid` emails, fictional display names and demo passwords. Check invalid input, password visibility, then sign in as each role. |
-| New and existing organisation | Set up one fictional organisation per account. Check `Pending verification`, sign out and back in, and confirm the existing organisation reappears. Change its name as owner. |
-| Verification status | Use the documented synthetic-admin CLI and [verification API](docs/API.md#organisation-onboarding-and-verification). Enter the organisation UUID from the lookup in the admin request. Use a new idempotency key for each intentional decision. Approve one pending organisation and reject the other. Refresh the status on the phone. Suspend the approved organisation and refresh again. Check all four labels. |
+| New and existing organisation | Set up one fictional organisation per account. Confirm a location as each owner. The recipient sees pending verification and the donor can post. Sign out and back in and confirm the existing organisation reappears. Change its name as owner. |
+| Verification status | Use the documented synthetic-admin CLI and [verification API](docs/API.md#organisation-onboarding-and-verification). Enter the organisation UUID from the lookup in the admin request. Use a new idempotency key for each intentional decision. Use two recipient organisations. Approve one and reject the other. Refresh the status on the phone. Suspend the approved organisation and refresh again. Check all four labels. |
 | Session restoration | Force-close Expo Go using Android app settings and reopen the same FoodBridge project while FastAPI is reachable. Confirm the signed-in home and profile return. Repeat to exercise persistence of the rotated refresh token. |
 | Logout and protected routes | Sign out, use Android Back, then force-close and reopen. Confirm signed-out UI and no profile or organisation access from the old navigation history. If testing a deep link, open `exp://127.0.0.1:8081/--/profile` while signed out and confirm it routes to sign-in. |
 | Backend outage | Stop FastAPI and retry sign-in or organisation lookup. Check the connection error. Restart FastAPI and retry. Repeat a cold start during an outage to check that an unconfirmed renewal asks for a fresh sign-in. |
 | Secure storage | Confirm opening a fresh FoodBridge session brings up sign-in. Confirm the app restores after force-close and remains signed out after logout and reopen. Use a disposable Expo Go install if testing OS-level app-data clearing, since that clears all Expo Go data. |
 
-For admin verification, use the existing `POST /auth/login` and `POST /organisations/{id}/verify` APIs under `http://127.0.0.1:8000/api/v1`. The following PowerShell commands prompt for a synthetic account password and keep tokens in memory. First resolve an organisation ID using the donor or recipient account that owns it.
+For admin verification, use the existing `POST /auth/login` and `POST /organisations/{id}/verify` APIs under `http://127.0.0.1:8000/api/v1`. The following PowerShell commands prompt for a synthetic account password and keep tokens in memory. First resolve the recipient organisation ID using its owner account.
 
 ```powershell
 $api = 'http://127.0.0.1:8000/api/v1'
@@ -172,7 +179,7 @@ function Get-DemoTokens([string] $Email) {
     Invoke-RestMethod -Method Post -Uri "$api/auth/login" -ContentType 'application/json' -Body $body
 }
 
-$member = Get-DemoTokens (Read-Host 'Synthetic donor or recipient email')
+$member = Get-DemoTokens (Read-Host 'Synthetic recipient email')
 $membership = Invoke-RestMethod -Uri "$api/users/me/organisation" -Headers @{
     Authorization = "Bearer $($member.access_token)"
 }

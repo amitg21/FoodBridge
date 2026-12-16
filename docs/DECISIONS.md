@@ -1,5 +1,41 @@
 # FoodBridge — architectural decision log
 
+## Checkpoint 5 primary location for pickup
+
+New showcase donations use the donor's confirmed location. Post Food displays it and offers a setup link when the owner still needs to confirm it. The server checks the location ID when publishing, so a concurrent change cannot silently move a draft. Earlier donations and reservations keep their saved pickup places. Both roles use **Location** on Profile to manage their one saved pin. This updates matrix rows **8–11, 17 and 30** for the final showcase. [Publication contract](API.md#whole-donations-and-direct-reservations)
+
+## Checkpoint 5 Stitch interface and pickup contact
+
+Use the Stitch recent-handovers layout for Home. The screens display scoped server activity, native maps, photo uploads and recipient verification status. **Post food** on a Discover card opens the standard donation form. Any eligible recipient can reserve the resulting donation through Browse.
+
+Owners edit contact name, phone and email on Profile above the location rows. Owners can opt in to phone sharing with their active pickup partner. Profile contacts stay separate from sign-in credentials. Active pickup details enforce the existing reservation scope and deadline before revealing the opted-in phone. This extends matrix rows **1, 17, 19, 20, 28 and 30**. [Contact API](API.md#organisation-contact-and-pickup-phone-sharing)
+
+## Checkpoint 5 donor posting and photos
+
+A household or other donor owner can publish after setting up a display name and confirming a location. The confirmed pin supports nearby discovery immediately. Donor screens omit verification badges and review prompts, including for historically approved accounts. Admin approval and decline apply to recipient verification. Account suspension remains available for donor moderation. Recipient approval gates Browse and reservations. Whole-donation exclusivity, private pickup snapshots and OTP handover still apply. The shared database status columns and historical decision receipts are retained.
+
+An optional single photo can be attached when posting. The mobile picker converts the chosen image to a bounded JPEG. The backend decodes and re-encodes it before storing the bytes to remove the source metadata. The photo appears in the donor's own donation details and eligible recipient Browse details. The API omits bytes from list payloads and uses the existing no-store response policy. Revision `0012` adds one nullable column. This updates matrix rows **3–5, 8, 10–11, 15, 17, 19, 26, 30 and 33** for the showcase. Use fictional accounts and food photos in release evidence. [API contract](API.md#whole-donations-and-direct-reservations)
+
+## Checkpoint 5 whole donations
+
+New synthetic listings contain an ordered list of food items and a shared pickup place and deadline. One verified recipient organisation reserves the entire listing. Cancellation releases it before the deadline. OTP confirmation closes the listing and completes the reservation once. Home counts committed confirmed pickups and keeps current activity separate. Revision `0011` preserves historical rows and the existing ownership, expiry and private pickup contracts. Already-booked split pickups can finish using the original accounting. The redesigned Browse excludes these older listings. Declared-donation and request APIs retain their original contracts. This changes matrix rows 5, 7–8, 10, 15–16, 18, 20, 28 and 36 and retains the privacy and OTP rules in 17 and 19. [API contract](API.md#whole-donations-and-direct-reservations) · [Migration and walkthrough](SHOWCASE_CHECKPOINT_5.md)
+
+## Checkpoint 5 administrator verification queue
+
+The administrator Home screen can approve or decline recipient verification submissions, including submitted corrections from suspended recipients. The queue shows the coarse area. Decisions use the versioned, idempotent API and audit records. This covers the verification portion of matrix row 26. First-time administrator provisioning remains a local CLI operation and uses the same eight-character minimum as member registration.
+
+## Checkpoint 5 real-pin discovery
+
+Use place search and direct map placement when saving primary and pickup locations. A verified organisation's approved real primary pin anchors its nearby searches. Donor discovery includes opted-in recipients using their approved primary pins. Recipient Browse includes eligible donations using their pickup pins and the frozen snapshot after the first reservation. Both feeds use the same 0.02-degree coarse grid for radius filtering and displayed markers. The 10 km default and 5, 10, 25 and 50 km choices carry forward. Preserve the previous catalog, saved places and history for existing records. Demo accounts, food listings and handovers remain fictional. This supersedes the earlier Checkpoint 5 picker choice and covers matrix rows 4, 8-11, 13-14 and 17. [API contract](API.md#search-and-movable-pickup-pins)
+
+The final picker centres on the first search result and shows alternative matches on the map. Owners can select a result, tap the map or drag the pin, then select **Confirm location** to save. Discovery places the results list below the native map and keeps it available during a map outage. Eligible donors and approved recipients can change location during an active reservation. Changes use the new point for discovery, preserve recipient approval and keep existing pickups at their original destinations. First-time recipients and recipients whose approval was revoked require an administrator's decision. This updates matrix rows 4, 10-11, 14 and 26. [Current contract](API.md#search-and-movable-pickup-pins)
+
+The donor handles the pickup code inside the donation details. In recipient Browse, the donor's name comes first and the food items appear underneath. Tapping **Directions** from an authorised active pickup sends its frozen destination to Google Maps. The mobile app checks access and expiry before handing off. Google Maps handles the route and can open in a browser when the app is unavailable. The URL carries the destination and omits account data and pickup codes. This updates the directions and pickup UX in matrix rows 8, 14, 17-20, 30 and 32. [Walkthrough](SHOWCASE_CHECKPOINT_5.md#android-13-walkthrough)
+
+## Checkpoint 5 initial location picker refinement (superseded)
+
+The local portfolio workflow supports searchable fictional areas, free pin placement inside the selected demo area, and a named demo-location fallback. Real-place search uses the public Photon demo service for explicitly submitted city and area queries. A real result centres the map and supports a movable private pin. The existing fictional area remains the public discovery origin or anchor. Store only the confirmed pin and fictional pickup guidance, and preserve private pickup permissions and the frozen snapshot. All other showcase functions can run without the place-search service. This follows matrix rows 4, 10–11, 14 and 17. [API contract](API.md#search-and-movable-pickup-pins) · [Photon demo service](https://github.com/komoot/photon#demo-server)
+
 ## Checkpoint 4 map and geography implementation, 2026-12-11
 
 The physical Android 13 spike passed all six reported checks in Expo Go `58.0.5`. Use `react-native-maps@1.29.11` with Google Maps in Expo Go for both discovery and synthetic fixture selection. Keep visible attribution, the interactive schematic, the manual picker, and the discovery list available. Defer device location permission and paid routing. Offer an external Maps URL only for explicitly allowlisted synthetic destinations following a fresh scoped pickup check. The integrated Android flow was accepted on 2026-12-12. [Spike and acceptance evidence](SHOWCASE_CHECKPOINT_4.md)
