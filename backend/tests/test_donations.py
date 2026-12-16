@@ -136,7 +136,7 @@ def test_filter_defaults_and_cancel_contract():
             CancelDonation.model_validate(payload)
 
 
-def test_normal_entry_point_exposes_legacy_and_showcase_operations():
+def test_normal_entry_point_exposes_the_current_donation_operations():
     paths = {
         path: set(value)
         for path, value in app.openapi()["paths"].items()
@@ -148,7 +148,6 @@ def test_normal_entry_point_exposes_legacy_and_showcase_operations():
         f"{PATH}/{{donation_id}}/cancel": {"post"},
         f"{PATH}/{{donation_id}}/reservations": {"get"},
         f"{PATH}/{{donation_id}}/reservations/{{pickup_id}}": {"get"},
-        f"{PATH}/synthetic": {"post"},
         f"{PATH}/discovery": {"get"},
         f"{PATH}/discovery/{{donation_id}}": {"get"},
     }

@@ -139,9 +139,7 @@ class GeographyFilters(BaseModel):
         if self.city_id == REAL_GEOGRAPHY_ID and (
             self.mode != "nearby" or self.origin != "auto"
         ):
-            raise ValueError(
-                "Real discovery uses the approved primary location and Nearby"
-            )
+            raise ValueError("Use Nearby with your saved location.")
         if (self.origin == "area") != (self.origin_area_id is not None):
             raise ValueError("Area origin requires an area in the selected city")
         if self.radius_km is not None and (

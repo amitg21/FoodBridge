@@ -270,6 +270,7 @@ DonationEditField = Literal[
     "allergen_codes",
     "allergens_known",
     "attested",
+    "photo",
 ]
 FoodRequestEditField = Literal[
     "location_id",

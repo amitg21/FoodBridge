@@ -192,6 +192,9 @@ export const donationFields = {
   preparation_at: (value: unknown) => value === null ? null : utc(value),
 };
 export type SyntheticDonation = ReadFields<typeof syntheticDonationFields>;
+export type SyntheticDonationEdit = Partial<Omit<SyntheticDonation, 'location_id'>> & {
+  photo_base64?: string | null;
+};
 export const declarationFields = {
   storage_requirement: (value: unknown) => code(value, storageCodes),
   handling_declaration: (value: unknown) => contractText(value, 500),

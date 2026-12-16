@@ -10,7 +10,7 @@ import { FoodItemList } from './food-listing-details';
 import { Busy, Button, Card, Copy, Heading, Message, Screen, SectionLabel, Tag } from './form';
 import { PickupOtp } from './pickup-otp';
 import { PickupDirections } from './pickup-directions';
-import { DemoHeading, ListingRow, ShowcaseList } from './showcase';
+import { PageHeading, ListingRow, ResultsList } from './showcase';
 import { useWorkflowAccess, useWorkflowDetail, useWorkflowPages } from './use-workflow';
 import type { ScopedView } from './use-workflow';
 import { readable } from './workflow-fields';
@@ -56,7 +56,7 @@ export function Pickups({ detail = false }: { detail?: boolean }) {
   const { id: raw } = useLocalSearchParams<{ id?: string }>();
   const id = routeRecordId(raw);
   if (!view.scope || !view.access.canReadRequests || (detail && !id)) return <Screen aboveTabs={!detail} underHeader={detail}>
-    <DemoHeading title="Pickups" />
+    <PageHeading title="Pickups" />
     {!view.lookup.checked ? <Busy label="Checking your organisation" /> :
       <Message>{view.lookup.error || 'Pickups are unavailable for this account.'}</Message>}
     {view.lookup.error ? <Button label="Try again" onPress={() => void view.refresh()} /> : null}
@@ -73,9 +73,9 @@ function PickupList({ view }: { view: ScopedView }) {
   const { lookup, refresh } = view;
   const [notice, setNotice] = useState('');
   const [first, ...other] = active.snapshot?.items ?? [];
-  return <ShowcaseList items={snapshot?.items ?? []} refreshing={snapshot?.status === 'refreshing' || active.snapshot?.status === 'refreshing'} refresh={() => void refresh()}
+  return <ResultsList items={snapshot?.items ?? []} refreshing={snapshot?.status === 'refreshing' || active.snapshot?.status === 'refreshing'} refresh={() => void refresh()}
     header={<>
-      <DemoHeading title="Pickups" />
+      <PageHeading title="Pickups" />
       <SectionLabel>Active reservation</SectionLabel>
       <PickupRecovery view={view} completed={() => { setNotice('Pickups updated.'); void refresh(); }} />
       {notice && <Message>{notice}</Message>}
@@ -103,7 +103,7 @@ function PickupList({ view }: { view: ScopedView }) {
 
 function PickupDetail({ view, id }: { view: ScopedView; id: string }) {
   return <Screen underHeader>
-    <DemoHeading title="Pickup details" />
+    <PageHeading title="Pickup details" />
     <PickupRecovery view={view} completed={() => void view.refresh()} />
     <PickupContent view={view} id={id} />
     <Button label="Refresh pickup" onPress={() => void view.refresh()} secondary />

@@ -109,7 +109,11 @@ JWT_AUDIENCE = "urn:foodbridge:api"
 
 
 def sign_access(
-    settings: AuthSettings, user_id: str, now: datetime, expiry: datetime
+    settings: AuthSettings,
+    user_id: str,
+    now: datetime,
+    expiry: datetime,
+    session_id: str | None = None,
 ) -> str:
     return jwt.encode(
         {
@@ -118,6 +122,7 @@ def sign_access(
             "aud": JWT_AUDIENCE,
             "iat": now,
             "exp": expiry,
+            **({"sid": session_id} if session_id is not None else {}),
         },
         settings.signing_key(),
         algorithm=settings.jwt_algorithm,
@@ -125,6 +130,12 @@ def sign_access(
 
 
 def verify_access(settings: AuthSettings, token: str) -> str:
+    return access_identity(settings, token)[0]
+
+
+def access_identity(
+    settings: AuthSettings, token: str, *, allow_expired: bool = False
+) -> tuple[str, str | None]:
     if len(token) > 2048:
         raise invalid_auth()
     try:
@@ -137,6 +148,7 @@ def verify_access(settings: AuthSettings, token: str) -> str:
             options={
                 "require": ["sub", "exp", "iat", "iss", "aud"],
                 "strict_aud": True,
+                "verify_exp": not allow_expired,
             },
         )
         user_id = str(UUID(claims["sub"]))
@@ -144,9 +156,12 @@ def verify_access(settings: AuthSettings, token: str) -> str:
             type(claims[name]) is int for name in ("iat", "exp")
         ):
             raise ValueError
+        session_id = claims.get("sid")
+        if session_id is not None and str(UUID(session_id)) != session_id:
+            raise ValueError
     except jwt.InvalidTokenError, TypeError, ValueError, OverflowError:
         raise invalid_auth() from None
-    return user_id
+    return user_id, session_id
 
 
 def utc_now() -> datetime:

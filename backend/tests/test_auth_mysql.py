@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
 from threading import Barrier
 from uuid import uuid4
@@ -16,6 +16,7 @@ from app.core.config import AuthSettings
 from app.models import AuditLog, OrganisationMember, RefreshSession, User
 from app.schemas.auth import Registration
 from app.services.auth import AuthService
+from app.services.maintenance import prune_expired_credentials
 
 pytestmark = pytest.mark.mysql
 PASSWORD = "synthetic password fixture"
@@ -301,7 +302,11 @@ def test_refresh_rotation_reuse_commits_and_preserves_other_families(
     assert refresh(client, independent["refresh_token"]).status_code == 200
     assert refresh(client, token_urlsafe(32)).status_code == 401
     assert refresh(client, "malformed").status_code == 422
-    assert client.get("/api/v1/users/me", headers=headers(initial)).status_code == 200
+    assert client.get("/api/v1/users/me", headers=headers(initial)).status_code == 401
+    assert (
+        client.get("/api/v1/users/me", headers=headers(rotated.json())).status_code
+        == 401
+    )
     with auth_database.sessions() as session:
         reuse = session.scalar(
             select(AuditLog).where(
@@ -330,7 +335,7 @@ def test_refresh_rejects_expired_and_logged_out_sessions(
     repeated = logout(client, rotated, active["refresh_token"])
     assert repeated.status_code == 204 and repeated.content == b""
     assert refresh(client, rotated["refresh_token"]).status_code == 401
-    assert client.get("/api/v1/users/me", headers=headers(rotated)).status_code == 200
+    assert client.get("/api/v1/users/me", headers=headers(rotated)).status_code == 401
 
 
 def test_successive_refreshes_stop_at_original_family_deadline(
@@ -374,6 +379,43 @@ def test_logout_cannot_revoke_another_users_family(client, accounts):
         ).status_code
         == 401
     )
+
+
+def test_logout_revokes_refresh_session_after_access_expiry(client, accounts):
+    user = accounts()
+    tokens = login(client, user).json()
+    now = datetime.now(UTC)
+    expired = sign_access(
+        AuthSettings(),
+        user["id"],
+        now - timedelta(minutes=20),
+        now - timedelta(minutes=5),
+    )
+    assert logout(client, tokens | {"access_token": expired}).status_code == 204
+    assert refresh(client, tokens["refresh_token"]).status_code == 401
+    assert client.get("/api/v1/users/me", headers=headers(tokens)).status_code == 401
+
+
+def test_maintenance_prunes_expired_refresh_chains_and_keeps_current_sessions(
+    client, accounts, auth_database
+):
+    user = accounts()
+    first = login(client, user).json()
+    assert refresh(client, first["refresh_token"]).status_code == 200
+    with auth_database.sessions.begin() as session:
+        session.execute(
+            update(RefreshSession)
+            .where(RefreshSession.user_id == user["id"])
+            .values(expires_at=utc_now() - timedelta(seconds=1))
+        )
+    current = login(client, user).json()
+    prune_expired_credentials(auth_database)
+    prune_expired_credentials(auth_database)
+    with auth_database.sessions() as session:
+        remaining = session.scalars(
+            select(RefreshSession).where(RefreshSession.user_id == user["id"])
+        ).one()
+        assert remaining.token_digest == digest(current["refresh_token"])
 
 
 def test_concurrent_refresh_has_one_successor_and_revokes_replayed_family(

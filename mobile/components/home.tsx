@@ -6,8 +6,9 @@ import { colors, spacing } from '../constants/theme';
 import { isOrganisationRole } from '../services/auth-api';
 import type { Membership, OrganisationType } from '../services/auth-api';
 import { foodItemNames } from '../services/donation-display';
-import { verificationLabels } from '../services/form-policy';
+import { recipientVerification } from '../services/form-policy';
 import { useSession } from '../services/session-provider';
+import { isDonorActive } from '../services/supply-demand-access';
 import { displayLocalTime } from '../services/workflow-screen-policy';
 import { AdminVerification } from './admin-verification';
 import { Busy, Button, Card, Copy, Heading, Message, Screen, SectionLabel, Tag } from './form';
@@ -24,33 +25,34 @@ function Dashboard({ view, membership, role }: { view: ScopedView; membership: M
   const failure = lookup.error || summary.error?.message;
   const online = lookup.fresh && !summary.readOnly;
   const stale = data && !online;
-  const verified = membership.organisation.verification_status === 'VERIFIED';
-  const donorReady = role === 'DONOR' && membership.organisation.verification_status === 'PENDING';
-  const actionsAvailable = (verified || donorReady) && online;
-  const status = verificationLabels[membership.organisation.verification_status];
+  const verification = recipientVerification(membership.organisation);
+  const verified = verification?.state === 'VERIFIED';
   const active = data?.active_pickup;
   const donor = role === 'DONOR';
-  const pending = !donor && membership.organisation.verification_status === 'PENDING';
+  const pending = verification?.state === 'PENDING';
+  const donorRestricted = donor && !isDonorActive(membership.organisation);
+  const actionsAvailable = online && (donor ? view.access.canDiscoverRecipients : verified);
 
   return <>
     <View style={styles.identity}>
-      {!donorReady && (!donor || !verified) && <Tag tone={verified ? 'success' : 'neutral'}>
-        {verified ? 'Verified organisation' : pending ? 'Pending approval' : status.title}
+      {verification && <Tag tone={verified ? 'success' : 'neutral'}>
+        {verified ? 'Verified organisation' : pending ? 'Pending approval' : verification.title}
       </Tag>}
       <Heading>{membership.organisation.name}</Heading>
     </View>
-    {!verified && !donorReady && <Card style={styles.highlight}>
-      <SectionLabel>{pending ? 'Verification in review' : status.title}</SectionLabel>
-      <Copy>{membership.location_review?.review_state === 'NOT_SUBMITTED'
-        ? 'Confirm a primary map pin to request verification.' : status.detail}</Copy>
-      <Button label="Review primary location" secondary onPress={() => router.push('/primary-location')} />
+    {donorRestricted && <Message>Your donor profile is currently unavailable for sharing food.</Message>}
+    {verification && !verified && <Card style={styles.highlight}>
+      <SectionLabel>{pending ? 'Verification in review' : verification.title}</SectionLabel>
+      <Copy>{pending && (!membership.location_review || membership.location_review.review_state === 'NOT_SUBMITTED')
+        ? 'Confirm your map pin to request verification.' : verification.detail}</Copy>
+      <Button label="Review location" secondary onPress={() => router.push('/primary-location')} />
     </Card>}
     {pending && <>
       <Button label="Browse food" disabled icon="lock-outline" onPress={() => undefined} />
       <Button label="View pickups" secondary icon="inventory-2" onPress={() => router.navigate('/pickups')} />
       <SectionLabel>Verification steps</SectionLabel>
       <Card>
-        <Copy>{membership.location_review?.review_state === 'NOT_SUBMITTED' ? 'Confirm your primary location' : 'Organisation and primary location saved'}</Copy>
+        <Copy>{membership.location_review?.review_state === 'NOT_SUBMITTED' ? 'Confirm your location' : 'Organisation and location saved'}</Copy>
         <Copy>Administrator verification</Copy>
         <Copy>Browse and reserve nearby food after approval</Copy>
       </Card>
@@ -110,7 +112,7 @@ function OrganisationHome({ role }: { role: OrganisationType }) {
   return <Card>
     <Heading>{role === 'DONOR' ? 'Set up your donor profile' : 'Set up your organisation'}</Heading>
     <Copy>{role === 'DONOR' ? 'Set a display name and pickup location to share food.' :
-      'Add your organisation and confirm its primary location to request verification.'}</Copy>
+      'Add your organisation and confirm its location to request verification.'}</Copy>
     <Button label={role === 'DONOR' ? 'Set up donor profile' : 'Set up organisation'} onPress={() => router.push('/manage-organisation')} />
   </Card>;
 }
@@ -129,7 +131,7 @@ export function Home() {
   return <Screen aboveTabs={organisationRole}>
     <Text style={styles.screenLabel}>Home</Text>
     {organisationRole ? <OrganisationHome key={`${account.id}/${role}`} role={role} /> : <Card>
-      <Copy>Collection features are planned for a later phase.</Copy>
+      <Copy>FoodBridge is unavailable for this account role.</Copy>
       <Button label="Sign out" secondary onPress={() => void session.logout()} />
     </Card>}
   </Screen>;

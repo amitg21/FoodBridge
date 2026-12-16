@@ -40,9 +40,7 @@ REAL_CELL_SCALE = 50
 
 
 def invalid_geography() -> AuthError:
-    return AuthError(
-        422, "INVALID_INPUT", "Choose a valid synthetic location or discovery area."
-    )
+    return AuthError(422, "INVALID_INPUT", "Choose a valid location or discovery area.")
 
 
 def point(row: GeoCity | GeoArea | GeoFixtureSite) -> GeoPoint:

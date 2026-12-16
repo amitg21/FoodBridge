@@ -7,7 +7,7 @@ import { routeRecordId } from '../services/workflow-screen-policy';
 import { Busy, Button, Card, Copy, Message, Screen, SectionLabel } from './form';
 import { DiscoveryFilters, useDiscoveryFilters } from './geography-fields';
 import { GeographyMap } from './geography-map';
-import { DemoHeading, ListingRow, ShowcaseList } from './showcase';
+import { PageHeading, ListingRow, ResultsList } from './showcase';
 import { useWorkflowAccess, useWorkflowDetail, useWorkflowPages } from './use-workflow';
 import type { ScopedView } from './use-workflow';
 
@@ -19,7 +19,7 @@ export function RecipientDiscovery({ detail = false }: { detail?: boolean }) {
   const context = geographyFromRoute(params);
   if (!view.scope || !view.lastAccess.canDiscoverRecipients ||
       (detail && (!id || !context))) return <Screen underHeader>
-    <DemoHeading title="Recipient organisations" />
+    <PageHeading title="Recipient organisations" />
     {!view.lookup.checked ? <Busy label="Loading access" /> :
       <Message>{view.lookup.error || 'Recipient discovery is unavailable for this account.'}</Message>}
     {view.lookup.error && <Button label="Try again" secondary onPress={() => void view.refresh()} />}
@@ -44,9 +44,9 @@ function RecipientList({ view }: { view: ScopedView }) {
   const groups = groupMarkers(items);
   const selected = groups.find((group) => group.id === areaId);
   const error = lookup.error || snapshot?.error?.message;
-  return <ShowcaseList items={items} refreshing={snapshot?.status === 'refreshing'} refresh={() => void view.refresh()}
+  return <ResultsList items={items} refreshing={snapshot?.status === 'refreshing'} refresh={() => void view.refresh()}
     header={<>
-      <DemoHeading title="Discover" subtitle="Find verified recipient organisations near your primary location." />
+      <PageHeading title="Discover" subtitle="Find verified recipient organisations near you." />
       <DiscoveryFilters settings={settings} disabled={!lookup.fresh} />
       {settings.centre && filters && <>
         <GeographyMap key={`${settings.centre.latitude}/${settings.centre.longitude}/${filters.radius_km}`} centre={settings.centre}
@@ -79,7 +79,7 @@ function RecipientDetail({ view, id, filters }: { view: ScopedView; id: string; 
   const detail = useWorkflowDetail(view, `${id}/${context}`, read);
   const error = lookup.error || detail.error?.message;
   return <Screen underHeader>
-    <DemoHeading title={detail.data?.display_name ?? 'Recipient organisation'} />
+    <PageHeading title={detail.data?.display_name ?? 'Recipient organisation'} />
     {error && <Message tone="error">{error}</Message>}
     {!detail.data && !error && <Busy label="Loading recipient organisation" />}
     {detail.data && <>

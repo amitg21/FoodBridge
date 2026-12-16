@@ -118,7 +118,7 @@ export function AdminVerification({ accountId }: { accountId: string }) {
     {items.map((item) => <Card key={item.id}>
       <SectionLabel>{item.name}</SectionLabel>
       <Tag>{item.verification_status === 'SUSPENDED' ? 'Location correction' : 'Pending'}</Tag>
-      <Copy>{item.type === 'DONOR' ? 'Donor' : 'Recipient'} · {item.primary.area_label}</Copy>
+      <Copy>{item.primary.area_label}</Copy>
       <Copy>Submitted {displayLocalTime(item.submitted_at)}</Copy>
       <Button label="Approve" accessibilityLabel={`Approve verification for ${item.name}`}
         busy={approving === item.id} disabled={loading || approving !== null} onPress={() => confirm(item, 'APPROVE')} />

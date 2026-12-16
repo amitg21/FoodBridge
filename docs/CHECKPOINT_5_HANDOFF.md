@@ -1,6 +1,6 @@
 # FoodBridge Checkpoint 5 handoff
 
-The original handoff below records the baseline and planning scope. The whole-donation amendment supersedes its serving-based flow and split acceptance criteria. Use the current [decision](DECISIONS.md#checkpoint-5-whole-donations) and [walkthrough](SHOWCASE_CHECKPOINT_5.md) for implementation and verification.
+The original handoff below records the baseline and planning scope. The whole-donation amendment supersedes its serving-based flow and split acceptance criteria. The final scope uses one location per organisation and recipient-only verification. Use the current [decisions](DECISIONS.md) and [walkthrough](SHOWCASE_CHECKPOINT_5.md) for implementation and verification.
 
 **Status:** Ready for planning and approval. Checkpoints 1 through 4 are accepted and frozen. Checkpoint 5 remains open in the [active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase).
 

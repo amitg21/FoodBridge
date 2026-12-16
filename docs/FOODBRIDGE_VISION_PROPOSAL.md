@@ -1,6 +1,6 @@
 # FoodBridge approved vision and requirements traceability
 
-**Bridging surplus and need.** FoodBridge connects verified synthetic donors with nearby verified food distribution organisations. Each new multi-item donation can be reserved by one recipient organisation and collected in one simulated pickup confirmed with an in-app OTP.
+**Bridging surplus and need.** FoodBridge connects donors with nearby verified food distribution organisations in the showcase. Each new multi-item donation can be reserved by one recipient organisation and collected in one simulated pickup confirmed with an in-app OTP.
 
 **Approved 2026-12-09.** This is the permanent reference for the approved 38-requirement matrix, five-checkpoint roadmap and final screen inventory. Reference the applicable rows in future checkpoint planning and final release acceptance. Geographic requirements and preliminary settings are approved. Detailed implementation design and provider choices remain subject to the decisions recorded below.
 
@@ -10,7 +10,7 @@ The current accepted baseline includes Checkpoints 1 through 4. The handoff reco
 
 ## Requirements traceability matrix
 
-The Checkpoint 5 scope amendment changes rows **5, 7–8, 10, 15–16, 18, 20, 28 and 36** for new showcase work. Each synthetic listing accepts multiple food items and one recipient organisation reserves the whole donation. OTP completes that pickup exactly once. Home reports confirmed pickups and current activity. Existing privacy and OTP requirements in rows **17 and 19**, compatibility in rows **6 and 21**, and verification in rows **32 and 34** still apply. The original matrix text below records the earlier approvals. [Current decision](DECISIONS.md#checkpoint-5-whole-donations) · [Acceptance criteria](SHOWCASE_CHECKPOINT_5.md#requirements-acceptance)
+The Checkpoint 5 scope amendment changes rows **5, 7–8, 10, 15–16, 18, 20, 28 and 36** for new showcase work. Each synthetic listing accepts multiple food items and one recipient organisation reserves the whole donation. OTP completes that pickup exactly once. Home reports confirmed pickups and current activity. Existing privacy and OTP requirements in rows **17 and 19**, compatibility in rows **6 and 21**, and verification in rows **32 and 34** still apply. For rows **3–4, 8, 10–11 and 26**, donors can post and discover nearby recipients after confirming their location. Verification requests and badges apply to recipient organisations. Each organisation manages one location. The original matrix text below records the earlier approvals. [Current decision](DECISIONS.md#checkpoint-5-whole-donations) · [Acceptance criteria](SHOWCASE_CHECKPOINT_5.md#requirements-acceptance)
 
 | Requirement and origin | Disposition | Accepted behaviour or proposed destination |
 | --- | --- | --- |

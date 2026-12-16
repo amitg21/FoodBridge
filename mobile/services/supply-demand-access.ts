@@ -1,6 +1,11 @@
-import type { Account, Membership } from './auth-api.ts';
+import type { Account, Membership, Organisation } from './auth-api.ts';
 import type { DonationDetail, FoodRequestDetail } from './supply-demand-contracts.ts';
 import { compareTimestamps } from './supply-demand-time.ts';
+
+export function isDonorActive(organisation: Organisation | undefined) {
+  return organisation?.type === 'DONOR' &&
+    (organisation.verification_status === 'PENDING' || organisation.verification_status === 'VERIFIED');
+}
 
 export function supplyDemandAccess(account: Account | null, membership: Membership | null, fresh: boolean) {
   const role = account?.role;
@@ -8,7 +13,7 @@ export function supplyDemandAccess(account: Account | null, membership: Membersh
     (membership.membership_role === 'OWNER' || membership.membership_role === 'MEMBER');
   const owner = fresh && matching && membership.membership_role === 'OWNER';
   const status = membership?.organisation.verification_status;
-  const donorActive = matching && role === 'DONOR' && (status === 'PENDING' || status === 'VERIFIED');
+  const donorActive = matching && isDonorActive(membership.organisation);
   return {
     canDiscoverRecipients: fresh && donorActive,
     canOnboard: fresh && (role === 'DONOR' || role === 'RECIPIENT') && membership === null,

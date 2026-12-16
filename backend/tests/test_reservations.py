@@ -26,7 +26,10 @@ def request(host: str, *, demo: bool, headers=()) -> Request:
             "type": "http",
             "app": SimpleNamespace(state=SimpleNamespace(demo_mode=demo)),
             "client": (host, 8000),
-            "headers": headers,
+            "headers": (
+                (b"host", (f"[{host}]" if ":" in host else host).encode()),
+                *headers,
+            ),
         }
     )
 

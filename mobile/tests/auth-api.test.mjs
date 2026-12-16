@@ -21,7 +21,7 @@ test('real location writes need only a pin and discovery decodes the approved co
 });
 
 test('administrator review reads only coarse queue data and sends versioned approval', async () => {
-  const item = { id, name: organisation.name, type: 'DONOR', verification_status: 'PENDING', verification_version: 1,
+  const item = { id, name: organisation.name, type: 'RECIPIENT', verification_status: 'PENDING', verification_version: 1,
     submitted_at: '2026-12-12T12:00:00Z', primary: { city_id: 'lake-city', area_id: 'lake-west', area_label: 'West Landing' } };
   const approval = { action: 'APPROVE', reason: 'REVIEW_COMPLETED', expected_status: 'PENDING', expected_version: 1 };
   const api = createAuthApi(url, { development: true, fetcher: async (path, options) => {
@@ -40,6 +40,9 @@ test('administrator review reads only coarse queue data and sends versioned appr
   assert.equal(await api.approveOrganisation(pair.access_token, page.items[0], 'approval-fixture'), id);
   const invalid = createAuthApi(url, { development: true, fetcher: async () => Response.json({ items: [], next_offset: 40 }) });
   await assert.rejects(invalid.verificationQueue(pair.access_token), { kind: 'invalid-response' });
+  const donorQueue = createAuthApi(url, { development: true, fetcher: async () =>
+    Response.json({ items: [{ ...item, type: 'DONOR' }], next_offset: null }) });
+  await assert.rejects(donorQueue.verificationQueue(pair.access_token), { kind: 'invalid-response' });
 });
 
 test('registration and login send the exact backend fields and decode successful results', async () => {

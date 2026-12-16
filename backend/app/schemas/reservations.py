@@ -12,6 +12,7 @@ ReservationStatus = Literal["ACTIVE", "CANCELLED", "EXPIRED", "COMPLETED"]
 
 class ReserveFood(SupplyDemandContract):
     donation_id: UUID
+    radius_km: Literal[5, 10, 25, 50] = 50
 
 
 class ReservationFilters(SupplyDemandContract):

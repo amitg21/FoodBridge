@@ -1,5 +1,5 @@
-import { SupplyDemandScreen } from '../../../../components/supply-demand-screen';
+import { DonationsScreen } from '../../../../components/supply-demand-screen';
 
 export default function Route() {
-  return <SupplyDemandScreen workflow="donations" mode="edit" />;
+  return <DonationsScreen mode="edit" />;
 }

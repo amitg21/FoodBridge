@@ -13,7 +13,7 @@ import { Busy, Button, Card, Copy, Message, Screen, SectionLabel } from './form'
 import { DiscoveryFilters, useDiscoveryFilters } from './geography-fields';
 import { GeographyMap } from './geography-map';
 import { PickupRecovery } from './pickups';
-import { DemoHeading, FilterChips, ListingRow, ShowcaseList } from './showcase';
+import { PageHeading, FilterChips, ListingRow, ResultsList } from './showcase';
 import { useWorkflowAccess, useWorkflowDetail, useWorkflowPages } from './use-workflow';
 import type { ScopedView } from './use-workflow';
 import { choices } from './workflow-fields';
@@ -29,7 +29,7 @@ export function BrowseFood({ detail = false }: { detail?: boolean }) {
   if (!view.scope || membership?.organisation.type !== 'RECIPIENT' ||
       membership.organisation.verification_status !== 'VERIFIED' || (detail && (!id || !filterContext))) {
     return <Screen aboveTabs={!detail}>
-      <DemoHeading title="Browse food" />
+      <PageHeading title="Browse food" />
       {!view.lookup.checked ? <Busy label="Loading access" /> :
         <Message>{view.lookup.error || (detail ? 'This listing is unavailable.' : 'Your organisation needs verification to browse food.')}</Message>}
       {detail ? <Button label="Back to browse" secondary onPress={() => router.dismissTo('/browse')} /> :
@@ -57,7 +57,8 @@ function BrowseList({ view }: { view: ScopedView }) {
   const read = useCallback((limit: number, offset: number) => query ? supplyDemand.donations.discover(scope, { ...query, limit, offset }) :
     Promise.resolve({ items: [], limit, offset, total: 0 }), [scope, supplyDemand, query]);
   const { snapshot, more } = useWorkflowPages(view, JSON.stringify([settings.area, query]), read);
-  const now = useBrowseClock();
+  const deadlines = useMemo(() => snapshot?.items.map((item) => item.collection_deadline) ?? [], [snapshot?.items]);
+  const now = useBrowseClock(deadlines);
   const items = (snapshot?.items ?? []).filter((item) => Date.parse(item.collection_deadline) > now);
   const groups = groupMarkers(items);
   const picked = groups.find((group) => group.id === selectedArea);
@@ -65,9 +66,9 @@ function BrowseList({ view }: { view: ScopedView }) {
   function open(item: DiscoveryListing) {
     if (query) router.push({ pathname: '/browse/[id]', params: { id: item.id, ...query } });
   }
-  return <ShowcaseList items={items} refreshing={snapshot?.status === 'refreshing'}
+  return <ResultsList items={items} refreshing={snapshot?.status === 'refreshing'}
     refresh={() => void refresh()} header={<>
-      <DemoHeading title="Browse food" subtitle="Find food available for pickup near you." />
+      <PageHeading title="Browse food" subtitle="Find food available for pickup near you." />
       <DiscoveryFilters settings={settings} disabled={!lookup.fresh} />
       {geo && <Button label={showFilters ? 'Hide filters' : 'Filters'} icon="tune" secondary
         onPress={() => setShowFilters(!showFilters)} />}
@@ -113,7 +114,9 @@ function BrowseDetail({ view, id, geography, category }: {
   const [savedId, setSavedId] = useState<string>();
   useFocusEffect(useCallback(() => () => setSavedId(undefined), []));
   const mutation = useMutationState(view, 'reservations');
-  const now = useBrowseClock();
+  const deadline = detail.data?.collection_deadline;
+  const deadlines = useMemo(() => deadline ? [deadline] : [], [deadline]);
+  const now = useBrowseClock(deadlines);
   const elapsed = !!detail.data && Date.parse(detail.data.collection_deadline) <= now;
   const item = elapsed ? null : detail.data;
   const error = lookup.error || detail.error?.message;
@@ -122,10 +125,11 @@ function BrowseDetail({ view, id, geography, category }: {
   return <Screen footer={canReserve && <Button label="Reserve" onPress={() => {
     if (view.ticket()() && Date.parse(item.collection_deadline) > Date.now() &&
         !mutationPending(supplyDemand.mutations.state('reservations'))) {
-      void supplyDemand.mutations.submit(supplyDemand.reservations.reserve(scope, id));
+      const { radius_km } = JSON.parse(context) as Geography;
+      void supplyDemand.mutations.submit(supplyDemand.reservations.reserve(scope, id, radius_km));
     }
   }} />}>
-    <DemoHeading title="Donation details" />
+    <PageHeading title="Donation details" />
     <PickupRecovery view={view} completed={(pickupId) => { setSavedId(pickupId); void refresh(); }} />
     {savedId && <>
       <Message>Donation reserved. Open Pickups for the location and handover code.</Message>
@@ -149,11 +153,14 @@ function BrowseDetail({ view, id, geography, category }: {
   </Screen>;
 }
 
-function useBrowseClock() {
+function useBrowseClock(deadlines: readonly string[]) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+    const next = Math.min(...deadlines.map(Date.parse).filter((time) => time > now));
+    if (!Number.isFinite(next)) return;
+    const delay = Math.min(Math.max(0, next - Date.now()), 2_147_483_647);
+    const timer = setTimeout(() => setNow(Date.now()), delay);
+    return () => clearTimeout(timer);
+  }, [deadlines, now]);
   return now;
 }

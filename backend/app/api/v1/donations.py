@@ -29,18 +29,24 @@ class DonationRoute(AuthRoute):
     unavailable_message = "Donation service is unavailable."
 
     def body_limit(self) -> int:
-        if self.endpoint is create_synthetic_donation:
+        if self.endpoint in (create_synthetic_donation, patch_donation):
             return MAX_PHOTO_BASE64 + super().body_limit()
         return super().body_limit()
 
 
 router = APIRouter(prefix="/donations", tags=["donations"], route_class=DonationRoute)
+legacy_donation_router = APIRouter(
+    prefix="/donations",
+    tags=["archived donation compatibility"],
+    route_class=DonationRoute,
+)
 
 
 def get_donations(auth: Authentication, request: Request) -> DonationService:
     return DonationService(
         auth.database,
         demo_mode=local_demo(request),
+        allow_legacy_writes=False,
     )
 
 
@@ -54,7 +60,7 @@ Donations = Annotated[DonationService, Depends(get_donations)]
 DonationKey = Annotated[str, Depends(donation_key)]
 
 
-@router.post("", status_code=201)
+@legacy_donation_router.post("", status_code=201)
 def create_donation(
     body: DonationCreate,
     user: CurrentUser,
@@ -75,7 +81,8 @@ def list_donations(
     return service.list(user.id, filters)
 
 
-@router.post("/synthetic", status_code=201)
+@router.post("", status_code=201)
+@router.post("/synthetic", status_code=201, include_in_schema=False)
 def create_synthetic_donation(
     body: SyntheticDonationCreate,
     user: CurrentUser,

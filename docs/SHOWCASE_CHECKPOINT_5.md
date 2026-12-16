@@ -2,6 +2,25 @@
 
 Implementation candidate on `develop`. The current acceptance covers multi-item whole donations, exclusive reservations, OTP confirmation and the Stitch redesign. It requires MySQL revision `0013` and uses Expo Go SDK 58. The earlier evidence below records accepted behaviour and its refinements. Checkpoints 1-4 retain their recorded acceptance.
 
+## Release hardening
+
+This pass covers signup and sessions (row 2), location and discovery (rows 4, 8–11 and 13–14), private pickup and OTP (rows 15–19), legacy history (rows 6 and 21), and final acceptance (rows 34 and 36). [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
+- Fresh reservations require an eligible real pickup and the recipient's current nearby scope. Moving a location preserves earlier published pickup destinations and valid handover codes. A donor who has never needed approval can retain a valid handover code after an app refresh.
+- An owner can remove a photo after booking. Location search centres the map without saving the first result, and the location editor preserves the recipient's coarse sharing preference.
+- The active router omits old recipient request and saved-location management routes. Historical data and earlier acceptance records remain available for maintenance. A background task persists due expirations and removes expired session metadata and replay keys in bounded batches.
+- The Android launcher uses the FoodBridge identity. Standalone Android configuration requires an HTTPS API and a restricted maps key. The Expo Go walkthrough uses the loopback backend.
+
+The release-hardening regression passed 721 backend and 140 mobile tests. Ruff, TypeScript, ESLint, Android bundle export and Android project fingerprint generation passed. The Expo online compatibility check passed after aligning six packages with the SDK 58 recommendations. Both npm audits reported zero advisories. The isolated MySQL schema remains at `0013` with no Alembic differences.
+
+On 2026-12-16, FoodBridge loaded Donor Home and the saved Location screen on Android 13 using Expo Go and USB. The handset refused automated touch input, so these screens were verified with device inspection and taps performed by hand.
+
+The same local runtime passed an API walkthrough with a fictional donor with no approval and a newly approved fictional recipient. It covered nearby discovery, a whole-donation reservation, a donor pin change with the original destination and live code preserved, removal of a photo after booking, OTP completion, one completed pickup on each Home summary, and removal of the exact pickup location from the completed reservation.
+
+On 2026-12-16, Amit confirmed the Android checks passed for map search and pin selection, preserving approximate-area sharing when renaming a location, posting and reserving a multi-item donation, photo viewing and removal after booking, directions to the original pin, OTP retention and completion after a location change, Home counts, history and completed-pickup privacy.
+
+The subsequent donor status correction covers matrix rows **3–4, 8, 10–11 and 26**. Regression tests cover donor presentation across Home, Profile, Manage organisation and Location, donor moderation, and recipient-only admin review. The consolidated runs passed 721 backend and 135 mobile tests. The disposable schema stayed at `0013` with no Alembic differences. The final walkthrough above remains the physical acceptance record. A public deployment remains outside this acceptance.
+
 ## Stitch Android acceptance
 
 Windows checks passed 716 backend tests (including the disposable MySQL upgrade and active-pickup contact restrictions), 138 mobile tests, Ruff, TypeScript, ESLint and Android bundle export. The disposable schema was at `0013` with a clean Alembic comparison. The backend suite emitted 24 warnings from the existing SQLAlchemy `Result.tuples()` call. Development was verified at `0012` during that run.
@@ -10,11 +29,13 @@ The inline primary-location update passed 717 backend tests, 139 mobile tests, R
 
 On 2026-12-15, Amit confirmed the final Android walkthrough passed. It covered the standard Post food form reached from Discover, a verified recipient finding and reserving the donation, enabling and revoking pickup phone sharing, OTP completion, both Home counts, the completed handover in history and removal of private directions after completion. Five portfolio screenshots are linked in the README.
 
+The primary-location-only update passed 718 backend tests, 140 mobile tests, Ruff, TypeScript, ESLint and Android bundle export. The disposable schema remains at `0013` with no schema differences. On the phone, donor Profile showed one location entry and Post Food displayed the configured pickup location without a chooser. Amit confirmed in Expo Go that the renamed **Location** screen and the saved pickup location in Post Food worked. Native MySQL tests confirmed that a pin change preserves the existing reservation destination. The later Android checks above cover the same scenario.
+
 Prepare the development schema with the backup and upgrade commands below. Start Uvicorn and Metro using the Windows and Android setup section. Use fictional accounts, food and phone numbers.
 
-1. Sign in as donor, verified recipient and administrator. Compare the screen hierarchy and role tabs with the Stitch export, then check Android Back and large text. Confirm a pending recipient can view status and location while Browse stays locked.
-2. From donor Home, open Discover and tap **Post food** on a recipient card. Confirm the standard posting form opens. Check both the live map and nearby list. Publish a multi-item donation and reserve it from a verified recipient's Browse screen.
-3. On Profile, edit the contact card and save. Confirm the name, phone and email persist after leaving and returning. Open **Primary location** and check the saved label and map pin. Change the location on that screen and confirm that the preview updates after saving. Open the donor's **Pickup locations** from its separate Profile tile. With sharing off, confirm the pickup partner has no call action. Enable sharing, refresh the partner's active pickup and open the dialer without placing a call. Switch sharing off and confirm the action goes away on refresh.
+1. Sign in as donor, verified recipient and administrator. Compare the screen hierarchy and role tabs with the Stitch export, then check Android Back and large text. Confirm a pending recipient can view status and location while Browse stays locked. Check that the donor can use their confirmed location without seeing an approval prompt or verification badge.
+2. From donor Home, open Discover and tap **Post food** on a recipient card. Confirm the standard posting form opens and shows the donor's saved location for pickup. Check both the live map and nearby list. Publish a multi-item donation and reserve it from a verified recipient's Browse screen.
+3. On Profile, edit the contact card and save. Confirm the name, phone and email persist after leaving and returning. Open **Location** and check the saved name and map pin. Tap **Change location** and confirm that the preview updates after saving. Check that the existing reservation still uses its original destination. With sharing off, confirm the pickup partner has no call action. Enable sharing, refresh the partner's active pickup and open the dialer without placing a call. Switch sharing off and confirm the action goes away on refresh.
 4. Issue and submit the six-digit code. Check the donor and recipient Home counts, recent handovers and terminal history. Confirm the call action and private directions disappear. Check the loading/error recovery when the app is offline.
 
 ## Donor posting and photo acceptance
@@ -72,7 +93,7 @@ Restart Uvicorn in demo mode and use `npm --prefix 'C:\Users\amitg\Projects\Food
 
 On Android, use a fresh fictional donor account. Create a donor profile, confirm a pickup location and post a multi-item donation with a fictional food photo before any admin action. A pending recipient should have restricted Browse and reservation access. Approve the recipient and check that Browse details display the photo and the active pickup alone shows the frozen destination. Generate and confirm the pickup code. Finally check that **Post food** also succeeds with the photo omitted.
 
-## Whole-donation verification
+## Initial whole-donation verification (historical)
 
 The managed workspace passed 419 non-MySQL backend tests and 131 mobile tests. Ruff, `pip check`, TypeScript, ESLint and an Android bundle export passed. Alembic reports `0011` as head and the offline upgrade SQL adds the exclusive reservation key without deleting records. An isolated SQL smoke test exercised item creation, the all-items category rule, exclusivity, cancellation and rebooking, private pickup details, OTP replay and confirmed Home counts. Native MySQL timed out at `127.0.0.1:3306` before the migration and concurrency tests could start. Development migration and physical Android acceptance remain pending.
 
@@ -91,7 +112,9 @@ The managed workspace passed 419 non-MySQL backend tests and 131 mobile tests. R
 
 Native Expo validation recommended `expo` `~58.1.3`, `expo-router` `~58.1.0`, `expo-secure-store` `~58.0.4`, `expo-status-bar` `~58.0.6`, `react-native` `0.88.2` and `react-native-screens` `~4.31.0`. Answer `n` at the fix prompt for this acceptance run. Any dependency update is a separate decision.
 
-## Post-walkthrough refinements
+## Initial walkthrough refinements (historical)
+
+This record predates recipient-only verification and whole-donation acceptance. Use the current walkthrough and regression results for the final scope.
 
 - Donor and recipient registration and the local administrator CLI accept 8–128 characters. On Android, check that eight characters register successfully and seven show the minimum-length error. The CLI continues to create the administrator account privately.
 - On Android, submit a fictional organisation’s primary location as its owner. Sign in as the administrator, open the verification requests on Home, and approve the organisation. Confirm the request leaves the queue and the owner sees **Verified** after refreshing. Donor and recipient accounts are denied access to the queue API.
@@ -110,7 +133,7 @@ The simplified picker and discovery screens use the same schema and dependency l
 
 ## Windows and Android setup
 
-Use native Windows PowerShell 5.1, Node 24, Python 3.14, native MySQL on `127.0.0.1:3306`, and Android SDK platform-tools. The accepted phone uses Android 13 and Expo Go `58.0.5` with SDK 58. From the repository root, install the pinned dependencies in their own directories.
+Use native Windows PowerShell 5.1, Node 24, Python 3.14, native MySQL on `127.0.0.1:3306`, and Android SDK platform-tools. Use Android 13 and the SDK 58 version of Expo Go. From the repository root, install the pinned dependencies in their own directories.
 
 ```powershell
 Push-Location backend
@@ -179,12 +202,12 @@ Keep the launcher open while testing. It opens `exp://127.0.0.1:8081` in Expo Go
 
 1. Register one donor owner and two recipient owners using fictional details. Sign in to each and confirm Home opens without a prior session's data. From Home, open Manage organisation, create the fictional organisation and use **Confirm location** to set a primary pin near the same public place for all three. Opt in to approximate area sharing on both recipients. Use a search result on one account and tap or drag the pin on another.
 2. As administrator, approve the two recipient organisations from **Verification requests**. On each owner account, refresh Home and verify the role tabs, status and zero confirmed pickups. Relaunch one signed-in account to verify SecureStore restoration. [Synthetic administrator setup](../README.md#provision-a-synthetic-administrator)
-3. As the donor, compare nearby map markers and list results at a 5 km radius. Verify that a distant recipient is excluded. Post one fictional donation with rice, dal and mixed vegetables, one owned pickup place and a future deadline. Opening the donor donation should show **No upcoming pickup**. Check that the Browse card shows the donor name above the three food items.
-4. Recipient A selects **Reserve**. Recipient B should no longer find the donation in Browse or be able to reserve it from an already-open detail. As A, tap **Directions** and check Google Maps opens the pinned pickup place. Back in FoodBridge, verify the pickup card displays the location label without placeholder text or coordinates. Cancel as A, confirm the donation reappears, and reserve it as B. Verify sender and recipient active counts and the immutable pickup place after a saved-place edit.
+3. As the donor, compare nearby map markers and list results at a 5 km radius. Verify that a distant recipient is excluded. Post one fictional donation with rice, dal and mixed vegetables and a future deadline. Check that Post Food displays the donor's saved location for pickup. Opening the donor donation should show **No upcoming pickup**. Check that the Browse card shows the donor name above the three food items.
+4. Recipient A selects **Reserve**. Recipient B should no longer find the donation in Browse or be able to reserve it from an already-open detail. As A, tap **Directions** and check Google Maps opens the pinned pickup place. Back in FoodBridge, verify the pickup card displays the location label without placeholder text or coordinates. Cancel as A, confirm the donation reappears, and reserve it as B. Verify sender and recipient active counts and the immutable pickup place after the donor changes the primary pin.
 5. As the donor, open the awaiting-pickup donation, or pull down to refresh if it is already open. Generate one code from the inline handover panel. Confirm from recipient B's pickup. Refresh all three Home screens and compare the counts below. Confirm the listing moves to donor History and precise pickup details disappear from both sides' history.
 6. Exercise Android Back and TalkBack from both role roots. Check Home → secondary tab → another tab → Back in visit order, dedicated workflows returning to their origin, and normal system exit from Home. Check the selected tab announcement, keyboard and modal dismissal, and readability at a larger font setting. Sign out and confirm Back cannot restore a protected screen.
 7. Check that the list remains usable during a tile-provider interruption while the local API remains reachable. Separately interrupt the local API after Home has loaded and check the last confirmed totals and timestamp are read-only. Confirm precise pickup fields and the donor's visible code are hidden during uncertain access. Restore connectivity, refresh Home, and check the accepted OTP redisplay policy through a fresh status read. [OTP retention acceptance](SHOWCASE_CHECKPOINT_3.md#final-otp-retention-android-acceptance)
-8. As a verified owner, confirm a different primary pin. Check that Home still shows **Verified**, the administrator queue stays clear, and nearby discovery uses the new pin. Use an active synthetic reservation to verify that its existing pickup destination stays intact.
+8. After changing the donor location, confirm new discovery uses the new pin and any existing pickup still uses the original destination. After changing a verified recipient's location, confirm that the recipient stays verified and the administrator queue stays clear.
 
 | Committed state | Donor confirmed pickups | Recipient A | Recipient B | Active pickups for donor / A / B |
 | --- | ---: | ---: | ---: | ---: |

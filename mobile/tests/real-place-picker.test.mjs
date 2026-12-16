@@ -11,7 +11,7 @@ const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 });
 
-test('place search selects the first result and puts alternatives on the map', async () => {
+test('place search centres the map and waits for a user to choose the pin', async () => {
   const first = { label: 'Bhopal', point: { latitude: 23.2561, longitude: 77.4123 } };
   const alternative = { label: 'New Market', point: { latitude: 23.241, longitude: 77.402 } };
   const requests = [];
@@ -42,7 +42,7 @@ test('place search selects the first result and puts alternatives on the map', a
         session: { authorized: (request) => request('test-token') },
       }),
     },
-    './form': { Button: 'Button', Field: 'Field', Message: 'Message' },
+    './form': { Button: 'Button', Copy: 'Copy', Field: 'Field', Message: 'Message' },
     './geography-map': { GeographyMap: 'Map' },
   };
   const exports = {};
@@ -66,8 +66,8 @@ test('place search selects the first result and puts alternatives on the map', a
   assert.deepEqual(ui.filter(({ type }) => type === 'Button').map(({ props }) => props.label), ['Search']);
   const map = ui.find(({ type }) => type === 'Map').props;
   assert.deepEqual(map.centre, first.point);
-  assert.deepEqual(map.pin.point, first.point);
-  assert.deepEqual(map.pins, [{ id: '1', ...alternative }]);
+  assert.equal(map.pin.point, undefined);
+  assert.deepEqual(map.pins, [{ id: '0', ...first }, { id: '1', ...alternative }]);
   map.onSelect('1');
   const changed = render().find(({ type }) => type === 'Map').props;
   assert.deepEqual(changed.pin.point, alternative.point);

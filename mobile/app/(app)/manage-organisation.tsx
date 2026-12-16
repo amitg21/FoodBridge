@@ -3,11 +3,10 @@ import { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
 import { Busy, Button, Card, Copy, Field, Heading, Message, Screen } from '../../components/form';
-import { PrimaryLocation } from '../../components/primary-location';
 import { colors } from '../../constants/theme';
 import { isOrganisationRole } from '../../services/auth-api';
 import type { Account, Membership, OrganisationType } from '../../services/auth-api';
-import { authMessage, organisationMode, verificationLabels } from '../../services/form-policy';
+import { authMessage, organisationMode, recipientVerification } from '../../services/form-policy';
 import { useSession } from '../../services/session-provider';
 
 type OrganisationState =
@@ -97,21 +96,19 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
     {error ? <Button label="Check for an existing organisation" secondary disabled={busy} onPress={() => void load()} /> : null}
   </Card>;
 
-  const verification = membership.organisation.verification_status;
-  const status = verificationLabels[verification];
-  const verified = verification === 'VERIFIED';
-  const donorReady = role === 'DONOR' && verification === 'PENDING';
+  const verification = recipientVerification(membership.organisation);
+  const verified = verification?.state === 'VERIFIED';
+  const needsLocation = !membership.location_review || membership.location_review.review_state === 'NOT_SUBMITTED';
   return <Card>
     <Heading>{membership.organisation.name}</Heading>
-    {verified ? <Text accessibilityLabel="Organisation verified" accessibilityLiveRegion="polite" style={styles.verified}>
-      {'\u2713'} {status.title}
-    </Text> : !donorReady && <>
-      <Message>{verification === 'PENDING' && (!membership.location_review || membership.location_review.review_state === 'NOT_SUBMITTED')
-        ? 'Verification setup required' : status.title}</Message>
-      {(verification !== 'PENDING' || membership.location_review?.review_state === 'SUBMITTED') && <Copy>{status.detail}</Copy>}
-    </>}
-    <PrimaryLocation key={membership.organisation.id} membership={membership} refreshed={load} />
-    {role === 'DONOR' && <Button label="Manage pickup locations" secondary onPress={() => router.push('/locations')} />}
+    {verification && (verified ? <Text accessibilityLabel="Organisation verified" accessibilityLiveRegion="polite" style={styles.verified}>
+      {'\u2713'} {verification.title}
+    </Text> : <>
+      <Message>{verification.state === 'PENDING' && needsLocation ? 'Verification setup required' : verification.title}</Message>
+      {!(verification.state === 'PENDING' && needsLocation) && <Copy>{verification.detail}</Copy>}
+    </>)}
+    <Button label={needsLocation && mode === 'owner' ? 'Set location' : 'View location'} secondary
+      onPress={() => router.push('/primary-location')} />
     {mode === 'owner' && <>
       <Field label={role === 'DONOR' ? 'Donor display name' : 'Organisation name'} value={name} onChangeText={setName} editable={!busy} maxLength={160}
         error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
@@ -119,9 +116,9 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
         disabled={name.trim() === membership.organisation.name} onPress={() => void save()} />
     </>}
     {error ? <Message tone="error">{error}</Message> : null}
-    {!verified && !donorReady && <>
+    {verification && !verified && <>
       <Button label="Refresh verification status" secondary disabled={busy} onPress={() => void load()} />
-      {role === 'RECIPIENT' && <Copy>Verification is required to browse and reserve food.</Copy>}
+      <Copy>Verification is required to browse and reserve food.</Copy>
     </>}
   </Card>;
 }

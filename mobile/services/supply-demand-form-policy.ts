@@ -150,6 +150,10 @@ export function comparePatchFields(patch: object, latest: DonationDetail | FoodR
     return Object.entries(pending).flatMap(([field, value]) => {
       if (field === 'attested') return [];
       const persisted = current[field as keyof typeof current] as unknown;
+      if (field === 'photo_base64') {
+        // The server normalises uploaded bytes so only removal can be compared.
+        return value === null ? [{ field, matches: persisted == null }] : [];
+      }
       if (field === 'safety' && typeof persisted === 'object' && persisted !== null) return compare(value, persisted, 'safety.');
       const matches = field === 'items'
         ? JSON.stringify(value) === JSON.stringify(persisted)

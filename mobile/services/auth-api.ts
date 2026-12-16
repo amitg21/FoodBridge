@@ -1,5 +1,5 @@
 import { ApiError, createApiClient } from './api.ts';
-import { catalog, fixtureChoices, geoId, geoPoint, placeResults, review } from './geography-contracts.ts';
+import { geoId, geoPoint, placeResults, review } from './geography-contracts.ts';
 import type { GeoPoint, LocationAssignment, LocationReview } from './geography-contracts.ts';
 import { contractText, integer, utc } from './supply-demand-contracts.ts';
 
@@ -21,13 +21,13 @@ export type Organisation = {
 };
 export type Membership = { organisation: Organisation; membership_role: 'OWNER' | 'MEMBER'; location_review?: LocationReview };
 export type OrganisationContact = { name: string | null; phone: string | null; email: string | null; share_phone: boolean };
-export type SavedPrimaryLocation = { label: string; point: GeoPoint | null };
+export type SavedPrimaryLocation = { id: string; label: string; point: GeoPoint | null; publish_coarse_area: boolean };
 export type VerificationSubmission = {
   fixture: LocationAssignment; expected_verification_version: number;
   label?: string; location_id?: string; publish_coarse_area: boolean;
 };
 export type VerificationQueueItem = {
-  id: string; name: string; type: OrganisationType; verification_status: 'PENDING' | 'SUSPENDED';
+  id: string; name: string; type: 'RECIPIENT'; verification_status: 'PENDING' | 'SUSPENDED';
   verification_version: number; submitted_at: string; primary: NonNullable<LocationReview['primary']>;
 };
 
@@ -114,7 +114,7 @@ function verificationQueue(payload: unknown, offset: number) {
       (next_offset !== null && (next_offset !== next || next > 10_000 || items.length !== verificationPageSize))) return malformed();
   const decoded: VerificationQueueItem[] = items.map((item) => {
     const { id, name, type, verification_status, verification_version, submitted_at, primary } = record(item);
-    if (!isId(id) || !isOrganisationRole(type) || (verification_status !== 'PENDING' && verification_status !== 'SUSPENDED')) {
+    if (!isId(id) || type !== 'RECIPIENT' || (verification_status !== 'PENDING' && verification_status !== 'SUSPENDED')) {
       return malformed();
     }
     const area = record(primary);
@@ -165,8 +165,9 @@ export function createAuthApi(
       if (!isId(id)) return malformed();
       return client().request(`/organisations/${id}/primary-location`, (payload): SavedPrimaryLocation | null => {
         if (payload === null) return null;
-        const { label, point } = record(payload);
-        return { label: contractText(label, 120), point: point === null ? null : geoPoint(point) };
+        const { id: locationId, label, point, publish_coarse_area } = record(payload);
+        if (!isId(locationId) || typeof publish_coarse_area !== 'boolean') return malformed();
+        return { id: locationId, label: contractText(label, 120), point: point === null ? null : geoPoint(point), publish_coarse_area };
       }, bearer(access));
     },
     verificationQueue: (access: string, offset = 0) => client().request(
@@ -186,9 +187,6 @@ export function createAuthApi(
         return result.id;
       }, { ...request, headers });
     },
-    geographyCatalog: (access: string) => client().request('/geography/catalog', catalog, bearer(access)),
-    geographyFixtures: (access: string, city: string, area: string) =>
-      client().request(`/geography/catalog/${geoId(city)}/areas/${geoId(area)}/fixture-sites`, fixtureChoices, bearer(access)),
     placeSearch: (access: string, query: string) =>
       client().request(`/geography/place-search?query=${encodeURIComponent(query)}`, placeResults, bearer(access)),
     submitOrganisationLocation: (access: string, id: string, body: VerificationSubmission, key: string) => {

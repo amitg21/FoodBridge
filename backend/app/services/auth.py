@@ -11,11 +11,11 @@ from app.core.auth_security import (
     AuthError,
     AuthLimits,
     Passwords,
+    access_identity,
     invalid_auth,
     refresh_digest,
     sign_access,
     utc_now,
-    verify_access,
 )
 from app.core.config import AuthSettings
 from app.core.database import Database
@@ -163,10 +163,19 @@ class AuthService:
                     audit(session, "AUTH_LOGOUT", user_id, token_session.id)
 
     def current_user(self, token: str) -> User:
-        user_id = verify_access(self.settings, token)
+        user_id, session_id = access_identity(self.settings, token)
         with self.database.sessions() as session:
-            user = session.get(User, user_id)
-            if user is None or not user.is_active:
+            query = select(User).where(User.id == user_id, User.is_active)
+            if session_id is not None:
+                query = query.join(
+                    RefreshSession, RefreshSession.user_id == User.id
+                ).where(
+                    RefreshSession.id == session_id,
+                    RefreshSession.revoked_at.is_(None),
+                    RefreshSession.expires_at > utc_now(),
+                )
+            user = session.scalar(query)
+            if user is None:
                 raise invalid_auth()
             return user
 
@@ -199,7 +208,7 @@ class AuthService:
             expires_at.replace(tzinfo=UTC),
         )
         return TokenPair(
-            access_token=sign_access(self.settings, user_id, issued, expiry),
+            access_token=sign_access(self.settings, user_id, issued, expiry, row.id),
             refresh_token=raw,
             expires_in=int((expiry - issued).total_seconds()),
         )

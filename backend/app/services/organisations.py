@@ -3,7 +3,7 @@ from hashlib import sha256
 from json import dumps
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.auth_security import AuthError, invalid_auth, utc_now
@@ -19,6 +19,7 @@ from app.models import (
     OrganisationMember,
     OrganisationPrimaryLocation,
     Reservation,
+    ReservationOtpIssuance,
     User,
 )
 from app.schemas.geography import (
@@ -74,6 +75,57 @@ VERIFICATION_EVENT = "ORGANISATION_VERIFICATION"
 SUBMIT_VERIFICATION = "organisation.verification.submit"
 SUBMISSION_EVENT = "ORGANISATION_VERIFICATION_SUBMITTED"
 DONOR_ACTIVE_STATUSES = ("PENDING", "VERIFIED")
+DONOR_MODERATION_TRANSITIONS = {
+    ("PENDING", "SUSPEND"): "SUSPENDED",
+    ("VERIFIED", "SUSPEND"): "SUSPENDED",
+    ("REJECTED", "APPROVE"): "PENDING",
+    ("SUSPENDED", "APPROVE"): "PENDING",
+}
+
+
+def published_pickup_location(session: Session, location_id: str) -> bool:
+    return bool(
+        session.scalar(
+            select(
+                select(Donation.id)
+                .where(
+                    Donation.location_id == location_id,
+                    Donation.food_items.is_not(None),
+                )
+                .exists()
+            )
+        )
+    )
+
+
+def preserve_current_pickup_codes(
+    session: Session, organisation: Organisation, old_version: int, now: datetime
+) -> None:
+    if organisation.type == "DONOR":
+        pickups = (
+            select(Reservation.id)
+            .join(Donation, Donation.id == Reservation.donation_id)
+            .where(Donation.donor_org_id == organisation.id)
+        )
+        version = ReservationOtpIssuance.donor_version
+    else:
+        pickups = select(Reservation.id).where(
+            Reservation.recipient_org_id == organisation.id
+        )
+        version = ReservationOtpIssuance.recipient_version
+    pickups = pickups.where(
+        Reservation.status == "ACTIVE", Reservation.expires_at > now
+    )
+    session.execute(
+        update(ReservationOtpIssuance)
+        .where(
+            ReservationOtpIssuance.reservation_id.in_(pickups),
+            ReservationOtpIssuance.current_slot == 1,
+            ReservationOtpIssuance.expires_at > now,
+            version == old_version,
+        )
+        .values({version: organisation.verification_version})
+    )
 
 
 def forbidden() -> AuthError:
@@ -313,7 +365,12 @@ class OrganisationService:
             actor = active_actor(session, actor_id)
             organisation = scoped_organisation(session, actor, str(organisation_id))
             row = session.execute(
-                select(Location.label, GeoFixtureSite)
+                select(
+                    Location.id,
+                    Location.label,
+                    Location.publish_coarse_area,
+                    GeoFixtureSite,
+                )
                 .select_from(Location)
                 .join(
                     OrganisationPrimaryLocation,
@@ -331,9 +388,12 @@ class OrganisationService:
             ).one_or_none()
             if row is None:
                 return None
-            label, site = row
+            location_id, label, published, site = row
             return SavedPrimaryLocation(
-                label=label, point=point(site) if site is not None else None
+                id=location_id,
+                label=label,
+                point=point(site) if site is not None else None,
+                publish_coarse_area=published,
             )
 
     def verify(
@@ -387,7 +447,18 @@ class OrganisationService:
             if row is None:
                 raise not_found()
             previous = row.verification_status
-            target = VERIFICATION_TRANSITIONS.get((previous, data.action))
+            donor_moderation = row.type == "DONOR"
+            transitions = (
+                DONOR_MODERATION_TRANSITIONS
+                if donor_moderation
+                else VERIFICATION_TRANSITIONS
+            )
+            if donor_moderation and (
+                data.action == "REJECT"
+                or (data.action == "APPROVE" and previous in DONOR_ACTIVE_STATUSES)
+            ):
+                raise forbidden()
+            target = transitions.get((previous, data.action))
             if (
                 previous != data.expected_status
                 or row.verification_version != data.expected_version
@@ -415,14 +486,14 @@ class OrganisationService:
                 raise AuthError(
                     409,
                     "VERIFICATION_SUBMISSION_REQUIRED",
-                    "Submit a valid primary location for review first.",
+                    "Submit a valid location for review first.",
                 )
 
             now = utc_now()
             row.verification_status = target
             row.verification_version += 1
-            row.verified_by = actor.id
-            row.verified_at = now
+            row.verified_by = None if donor_moderation else actor.id
+            row.verified_at = None if donor_moderation else now
             if primary is not None:
                 primary.review_version = row.verification_version
                 if data.action in {"APPROVE", "REJECT"}:
@@ -605,9 +676,21 @@ class OrganisationService:
                 raise AuthError(
                     409,
                     "PRIMARY_LOCATION_ACTIVE_PICKUPS",
-                    "Resolve existing pickups before changing the primary location.",
+                    "Resolve existing pickups before changing your location.",
                 )
-            if location is None:
+            if (
+                location is not None
+                and (
+                    not matches_fixture(location, site)
+                    or (data.label is not None and data.label != location.label)
+                )
+                and published_pickup_location(session, location.id)
+            ):
+                location = Location(
+                    organisation_id=row.id, label=data.label or location.label
+                )
+                session.add(location)
+            elif location is None:
                 location = Location(organisation_id=row.id, label=data.label)
                 session.add(location)
             elif data.label is not None:
@@ -626,7 +709,10 @@ class OrganisationService:
                 or (donor_pin and primary.review_state != "APPROVED")
             )
             if primary_changed:
+                old_version = row.verification_version
                 row.verification_version += 1
+                if already_verified or donor_pin:
+                    preserve_current_pickup_codes(session, row, old_version, now)
                 donor_restricted = (
                     row.type == "DONOR" and row.verification_status == "REJECTED"
                 )
@@ -793,6 +879,15 @@ class OrganisationService:
                 exclude_unset=True, exclude={"fixture", "publish_coarse_area"}
             )
             canonical_fields = {"address_private", "latitude", "longitude"}
+            if (
+                any(getattr(row, field) != value for field, value in edits.items())
+                or data.fixture is not None
+            ) and published_pickup_location(session, row.id):
+                raise AuthError(
+                    409,
+                    "PICKUP_LOCATION_IMMUTABLE",
+                    "A published donation uses this location. Change your saved location from Profile.",
+                )
             if data.fixture is not None:
                 site = resolve_location(session, row.organisation_id, data.fixture)
                 primary = session.get(OrganisationPrimaryLocation, row.organisation_id)
@@ -804,7 +899,7 @@ class OrganisationService:
                     raise AuthError(
                         409,
                         "PRIMARY_LOCATION_REVIEW_REQUIRED",
-                        "Use the primary location settings to change this location.",
+                        "Open Location in your profile to change it.",
                     )
                 if any(
                     edits[field] != getattr(site, field)

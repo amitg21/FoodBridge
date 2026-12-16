@@ -169,8 +169,8 @@ export function createReservationsApi(request: SupplyDemandTransport) {
       const pending = recovery.get(scope);
       if (key === undefined || pending?.get(id)?.key === key) pending?.delete(id);
     },
-    reserve(scope: OrganisationScope, donationId: string) {
-      const payload = JSON.stringify({ donation_id: uuid(donationId) });
+    reserve(scope: OrganisationScope, donationId: string, radius?: 5 | 10 | 25 | 50) {
+      const payload = JSON.stringify({ donation_id: uuid(donationId), radius_km: radius });
       return mutationIntent(scope, 'reservations', 'create', base, payload, (body, key, check) =>
         request(scope, base, (value, meta) => {
           requireStatus(meta, 201);

@@ -4,6 +4,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.config import DatabaseSettings
 
+SCHEMA_REVISION = "0013"
+
 
 def database_url(settings: DatabaseSettings) -> URL:
     return URL.create(
@@ -39,5 +41,15 @@ class Database:
         try:
             with self.engine.connect() as connection:
                 return connection.scalar(text("SELECT 1")) == 1
+        except SQLAlchemyError:
+            return False
+
+    def schema_is_current(self) -> bool:
+        try:
+            with self.engine.connect() as connection:
+                revisions = connection.scalars(
+                    text("SELECT version_num FROM alembic_version")
+                )
+                return revisions.all() == [SCHEMA_REVISION]
         except SQLAlchemyError:
             return False

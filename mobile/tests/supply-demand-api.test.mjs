@@ -5,14 +5,12 @@ import { ApiError, createApiClient } from '../services/api.ts';
 import { createDonationsApi } from '../services/donations-api.ts';
 import { donationStatus } from '../services/donation-display.ts';
 import { createDonorOtpMemory } from '../services/donor-otp-memory.ts';
-import { createFoodRequestsApi } from '../services/food-requests-api.ts';
 import { createHomeApi } from '../services/home-api.ts';
-import { createLocationsApi } from '../services/locations-api.ts';
 import { canPresentPickupCode, createReservationsApi, validPickupCode } from '../services/reservations-api.ts';
 import { createMutationController } from '../services/mutation-controller.ts';
 import { createSupplyDemandTransport } from '../services/supply-demand-api.ts';
 import { supplyDemandError } from '../services/supply-demand-errors.ts';
-import { donation, donationInput, end, foodRequest, id, org, other, prepared, requestInput, scope, site } from './supply-demand-fixtures.mjs';
+import { donation, end, id, org, other, prepared, scope, site } from './supply-demand-fixtures.mjs';
 
 const key = 'synthetic-key';
 const bundleItems = [{ name: 'Fictional lunch', category: 'COOKED_VEG' }, { name: 'Bread', category: null }];
@@ -57,8 +55,6 @@ function fixture() {
     respond(body, status = 200, headers) { response = Response.json(body, { status, headers }); },
     donations: createDonationsApi(transport),
     home: createHomeApi(transport),
-    requests: createFoodRequestsApi(transport),
-    locations: createLocationsApi(transport),
     reservations: createReservationsApi(transport),
   };
 }
@@ -211,7 +207,7 @@ test('showcase posts an ordered item list and discovers only the safe listing pr
   const input = { items: bundleItems, location_id: site, collection_deadline: end };
   await execute(f.donations.postFood(scope, input));
   assert.deepEqual(JSON.parse(f.calls[0].body), input);
-  assert.equal(new URL(f.calls[0].url).pathname, '/api/v1/donations/synthetic');
+  assert.equal(new URL(f.calls[0].url).pathname, '/api/v1/donations');
   assert.equal(f.calls[0].headers.get('Idempotency-Key'), key);
   const row = {
     id, items: input.items, donor_display_name: 'Fictional donor', collection_deadline: input.collection_deadline,
@@ -250,108 +246,86 @@ test('owner reads handle whole donations with no serving fields and reject missi
   await assert.rejects(f.donations.detail(scope, id), malformed);
 });
 
-for (const [resource, input, record, filter, editable] of [
-  ['donations', donationInput, donation, { category: 'COOKED_VEG' }, { total_servings: 22 }],
-  ['requests', requestInput, foodRequest, { urgency: 'HIGH' }, { capacity_servings: 13 }],
-]) {
-  test(`${resource} sends all five methods with scoped projections and immutable receipts`, async () => {
-    const f = fixture();
-    const client = f[resource];
-    const create = client.create(scope, input);
-    f.respond({ id, lifecycle: 'OPEN', created_at: prepared }, 201, createHeaders(resource));
-    assert.equal('send' in create, false);
-    const created = await execute(create);
-    assert.deepEqual(created, { receipt: { id, lifecycle: 'OPEN', created_at: prepared }, replayed: false });
-    assert.equal(Object.isFrozen(created.receipt), true);
-    assert.deepEqual(JSON.parse(f.calls[0].body), input);
-    if (resource === 'requests') assert.match(f.calls[0].body, /"max_distance_km":99999\.999/);
-
-    f.respond(page([{ ...record, address_private: 'synthetic unprojected data' }], 1));
-    const list = await client.list(scope, { limit: 1, lifecycle: 'OPEN', ...filter });
-    assert.equal(list.total, 1);
-    assert.equal('address_private' in list.items[0], false);
-    if (resource === 'donations') assert.equal('handling_declaration' in list.items[0].safety, false);
-    const url = new URL(f.calls[1].url);
-    assert.deepEqual(Object.fromEntries(url.searchParams), {
-      limit: '1', offset: '0', lifecycle: 'OPEN', ...filter,
-    });
-    f.respond(record);
-    assert.equal((await client.detail(scope, id)).id, id);
-    f.respond(resource === 'donations' ? { ...record, ...editable, available_servings: 22 } :
-      { ...record, ...editable, remaining_capacity_servings: 13 });
-    await execute(client.patch(scope, id, editable));
-    assert.deepEqual(JSON.parse(f.calls[3].body), editable);
-
-    f.respond({ id, lifecycle: 'CANCELLED', cancelled_at: prepared }, 200, { 'Idempotency-Replayed': 'true' });
-    assert.equal((await execute(client.cancel(scope, id))).replayed, true);
-    assert.equal(f.calls[4].body, '{}');
-    assert.deepEqual(f.calls.map((call) => call.method), ['POST', 'GET', 'GET', 'PATCH', 'POST']);
-    assert.deepEqual(f.calls.map((call) => new URL(call.url).pathname), [
-      `/api/v1/${resource}`, `/api/v1/${resource}`, `/api/v1/${resource}/${id}`,
-      `/api/v1/${resource}/${id}`, `/api/v1/${resource}/${id}/cancel`,
-    ]);
-    f.calls.forEach((call, index) => {
-      assert.equal(call.headers.get('Authorization'), 'Bearer synthetic-token');
-      assert.equal(call.headers.get('Accept'), 'application/json');
-      assert.equal(call.headers.get('Content-Type'), [1, 2].includes(index) ? null : 'application/json');
-      assert.equal(call.headers.get('Idempotency-Key'), [0, 4].includes(index) ? key : null);
-      assert.equal(call.redirect, 'error');
-      assert.equal(call.credentials, 'omit');
-    });
-  });
-
-  test(`${resource} rejects bad statuses, missing headers, and mismatched receipt identities`, async () => {
-    const f = fixture();
-    const client = f[resource];
-    const create = client.create(scope, input);
-    for (const [status, headers] of [
-      [200, createHeaders(resource)], [201, {}],
-      [201, { ...createHeaders(resource), Location: `https://example.invalid/${id}` }],
-      [201, { ...createHeaders(resource), Location: `/api/v1/${resource}/${other}` }],
-      [201, { ...createHeaders(resource), 'Idempotency-Replayed': 'TRUE' }],
-    ]) {
-      f.respond({ id, lifecycle: 'OPEN', created_at: prepared }, status, headers);
-      await rejectMalformed(create);
-    }
-    assert.ok(f.calls.every((call) => call.url.startsWith(scope.apiScope)));
-    const cancel = client.cancel(scope, id);
-    f.respond({ id: other, lifecycle: 'CANCELLED', cancelled_at: prepared }, 200, { 'Idempotency-Replayed': 'true' });
-    await rejectMalformed(cancel);
-    f.respond({ id, lifecycle: 'CANCELLED', cancelled_at: prepared });
-    await rejectMalformed(cancel);
-    assert.throws(() => client.patch(scope, id, { lifecycle: 'CANCELLED' }));
-    assert.throws(() => client.detail(scope, '../../auth'));
-  });
-
-  test(`${resource} rejects foreign detail, invalid list scope, and inconsistent pagination`, async () => {
-    const f = fixture();
-    const client = f[resource];
-    const field = resource === 'requests' ? 'recipient_org_id' : 'donor_org_id';
-    f.respond({ ...record, id: other });
-    await assert.rejects(client.detail(scope, id), malformed);
-    f.respond({ ...record, [field]: other });
-    await assert.rejects(client.detail(scope, id), malformed);
-    f.respond(page([{ ...record, [field]: other }]));
-    await assert.rejects(client.list(scope), malformed);
-    f.respond(page([record], 20, 0, 10));
-    await assert.rejects(client.list(scope), malformed);
-    f.respond(page([record, record]));
-    await assert.rejects(client.list(scope), malformed);
-  });
-}
-
-test('location client uses only collection and synthetic creation and keeps private fields out of state', async () => {
+test(`donations sends all five methods with scoped projections and immutable receipts`, async () => {
   const f = fixture();
-  f.respond(page([{ id, label: 'Shared label' }, { id: other, label: 'Shared label' }]));
-  assert.deepEqual((await f.locations.list(scope)).items, [{ id, label: 'Shared label' }, { id: other, label: 'Shared label' }]);
-  const create = f.locations.createSynthetic(scope, ' Synthetic site ');
-  const body = { organisation_id: org, label: 'Synthetic site', address_private: 'Fictional location fixture', latitude: 0, longitude: 0 };
-  f.respond({ id: site, ...body }, 201);
-  assert.deepEqual(await execute(create), { id: site, label: 'Synthetic site' });
-  assert.deepEqual(JSON.parse(f.calls[1].body), body);
-  assert.equal(f.calls[1].headers.has('Idempotency-Key'), false);
-  f.respond({ id: site, ...body, organisation_id: other }, 201);
-  await rejectMalformed(create);
+  const client = f.donations;
+  const create = client.postFood(scope, { items: bundleItems, location_id: site, collection_deadline: end });
+  f.respond({ id, lifecycle: 'OPEN', created_at: prepared }, 201, createHeaders('donations'));
+  assert.equal('send' in create, false);
+  const created = await execute(create);
+  assert.deepEqual(created, { receipt: { id, lifecycle: 'OPEN', created_at: prepared }, replayed: false });
+  assert.equal(Object.isFrozen(created.receipt), true);
+  assert.deepEqual(JSON.parse(f.calls[0].body), { items: bundleItems, location_id: site, collection_deadline: end });
+
+  f.respond(page([{ ...bundle, address_private: 'synthetic unprojected data' }], 1));
+  const list = await client.list(scope, { limit: 1, view: 'active', status: 'AVAILABLE' });
+  assert.equal(list.total, 1);
+  assert.equal('address_private' in list.items[0], false);
+  const url = new URL(f.calls[1].url);
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    limit: '1', offset: '0', view: 'active', status: 'AVAILABLE',
+  });
+  f.respond(bundle);
+  assert.equal((await client.detail(scope, id)).id, id);
+  const editable = { items: [{ name: 'Stew', category: 'COOKED_VEG' }] };
+  f.respond({ ...bundle, ...editable });
+  await execute(client.editFood(scope, id, editable));
+  assert.deepEqual(JSON.parse(f.calls[3].body), editable);
+
+  f.respond({ id, lifecycle: 'CANCELLED', cancelled_at: prepared }, 200, { 'Idempotency-Replayed': 'true' });
+  assert.equal((await execute(client.cancel(scope, id))).replayed, true);
+  assert.equal(f.calls[4].body, '{}');
+  assert.deepEqual(f.calls.map((call) => call.method), ['POST', 'GET', 'GET', 'PATCH', 'POST']);
+  assert.deepEqual(f.calls.map((call) => new URL(call.url).pathname), [
+    `/api/v1/donations`, `/api/v1/donations`, `/api/v1/donations/${id}`,
+    `/api/v1/donations/${id}`, `/api/v1/donations/${id}/cancel`,
+  ]);
+  f.calls.forEach((call, index) => {
+    assert.equal(call.headers.get('Authorization'), 'Bearer synthetic-token');
+    assert.equal(call.headers.get('Accept'), 'application/json');
+    assert.equal(call.headers.get('Content-Type'), [1, 2].includes(index) ? null : 'application/json');
+    assert.equal(call.headers.get('Idempotency-Key'), [0, 4].includes(index) ? key : null);
+    assert.equal(call.redirect, 'error');
+    assert.equal(call.credentials, 'omit');
+  });
+});
+
+test(`donations rejects bad statuses, missing headers, and mismatched receipt identities`, async () => {
+  const f = fixture();
+  const client = f.donations;
+  const create = client.postFood(scope, { items: bundleItems, location_id: site, collection_deadline: end });
+  for (const [status, headers] of [
+    [200, createHeaders('donations')], [201, {}],
+    [201, { ...createHeaders('donations'), Location: `https://example.invalid/${id}` }],
+    [201, { ...createHeaders('donations'), Location: `/api/v1/donations/${other}` }],
+    [201, { ...createHeaders('donations'), 'Idempotency-Replayed': 'TRUE' }],
+  ]) {
+    f.respond({ id, lifecycle: 'OPEN', created_at: prepared }, status, headers);
+    await rejectMalformed(create);
+  }
+  assert.ok(f.calls.every((call) => call.url.startsWith(scope.apiScope)));
+  const cancel = client.cancel(scope, id);
+  f.respond({ id: other, lifecycle: 'CANCELLED', cancelled_at: prepared }, 200, { 'Idempotency-Replayed': 'true' });
+  await rejectMalformed(cancel);
+  f.respond({ id, lifecycle: 'CANCELLED', cancelled_at: prepared });
+  await rejectMalformed(cancel);
+  assert.throws(() => client.editFood(scope, id, { lifecycle: 'CANCELLED' }));
+  assert.throws(() => client.detail(scope, '../../auth'));
+});
+
+test(`donations rejects foreign detail, invalid list scope, and inconsistent pagination`, async () => {
+  const f = fixture();
+  const client = f.donations;
+  f.respond({ ...bundle, id: other });
+  await assert.rejects(client.detail(scope, id), malformed);
+  f.respond({ ...bundle, donor_org_id: other });
+  await assert.rejects(client.detail(scope, id), malformed);
+  f.respond(page([{ ...bundle, donor_org_id: other }]));
+  await assert.rejects(client.list(scope), malformed);
+  f.respond(page([bundle], 20, 0, 10));
+  await assert.rejects(client.list(scope), malformed);
+  f.respond(page([bundle, bundle]));
+  await assert.rejects(client.list(scope), malformed);
 });
 
 test('transport accepts existing body-only and empty-response decoders and sanitizes thrown errors', async () => {
@@ -362,12 +336,12 @@ test('transport accepts existing body-only and empty-response decoders and sanit
   response = new Response(null, { status: 204 });
   assert.equal(await client.request('/auth/logout', (value) => value), undefined);
   response = Response.json({});
-  await assert.rejects(client.request('/requests', () => { throw new Error('private fixture'); }), (error) =>
+  await assert.rejects(client.request('/donations', () => { throw new Error('private fixture'); }), (error) =>
     error instanceof ApiError && error.kind === 'invalid-response' && !error.message.includes('private'));
 });
 
 test('sanitized error policy uses approved codes at their expected statuses', () => {
-  assert.equal(supplyDemandError(new ApiError('http', 'raw fixture', 409, 'OPEN_REQUEST_CONFLICT')).action, 'refresh-locations');
-  assert.equal(supplyDemandError(new ApiError('http', 'raw fixture', 503, 'OPEN_REQUEST_CONFLICT')).code, 'unknown');
+  assert.equal(supplyDemandError(new ApiError('http', 'raw fixture', 409, 'PRIMARY_PICKUP_LOCATION_REQUIRED')).action, 'refresh-locations');
+  assert.equal(supplyDemandError(new ApiError('http', 'raw fixture', 503, 'PRIMARY_PICKUP_LOCATION_REQUIRED')).code, 'unknown');
   assert.equal(supplyDemandError(new ApiError('http', 'raw fixture', 409, 'ARBITRARY_CODE')).message, 'The action could not be confirmed.');
 });

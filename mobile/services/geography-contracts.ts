@@ -17,8 +17,6 @@ export type GeoPoint = { latitude: number; longitude: number };
 export type PinAssignment = GeoPoint & { city_id: string; area_id: string; source: 'demo' | 'real' };
 export type RealPinAssignment = GeoPoint & { source: 'real' };
 export type LocationAssignment = FixtureAssignment | PinAssignment | RealPinAssignment;
-export type FixtureSelection = { fixture: LocationAssignment; address_private: string; point: GeoPoint };
-export const pinGuidance = 'Simulated pickup at the selected pin.';
 export const realGeographyId = 'real';
 
 export function geoId(value: unknown) {
@@ -103,28 +101,6 @@ function array(value: unknown): unknown[] {
   return value;
 }
 
-export function catalog(value: unknown) {
-  const row = object(value);
-  if (row.version !== 1) return invalidContract();
-  return array(row.cities).map((city) => {
-    const entry = object(city);
-    return {
-      id: geoId(entry.id), label: contractText(entry.label, 120), centre: geoPoint(entry.centre),
-      areas: array(entry.areas).map((area) => {
-        const item = object(area);
-        return { id: geoId(item.id), label: contractText(item.label, 120), anchor: geoPoint(item.anchor) };
-      }),
-    };
-  });
-}
-
-export function fixtureChoices(value: unknown) {
-  return array(value).map((item) => {
-    const row = object(item);
-    return { id: geoId(row.id), label: contractText(row.label, 120), address_private: contractText(row.address_private, 255), point: geoPoint(row.point) };
-  });
-}
-
 export function placeResults(value: unknown) {
   const entries = array(value);
   if (entries.length > 6) return invalidContract();
@@ -134,8 +110,6 @@ export function placeResults(value: unknown) {
   });
 }
 
-export type GeographyCatalog = ReturnType<typeof catalog>;
-export type FixtureChoices = ReturnType<typeof fixtureChoices>;
 export type LocationReview = ReturnType<typeof review>;
 export function groupMarkers<T extends { geography: ReturnType<typeof discoveryArea> }>(items: readonly T[]) {
   const grouped = new Map<string, { id: string; label: string; point: GeoPoint; items: T[] }>();

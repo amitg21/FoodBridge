@@ -1,17 +1,11 @@
-import { useCallback } from 'react';
-
 import { Busy, Button, Card, Heading, Message, Screen } from '../../components/form';
 import { PrimaryLocation } from '../../components/primary-location';
-import { useWorkflowAccess, useWorkflowDetail } from '../../components/use-workflow';
+import { useSavedPrimaryLocation, useWorkflowAccess } from '../../components/use-workflow';
 import type { ScopedView } from '../../components/use-workflow';
 import type { Membership } from '../../services/auth-api';
-import { useSession } from '../../services/session-provider';
 
 function PrimaryLocationPanel({ view, membership }: { view: ScopedView; membership: Membership }) {
-  const { api, session } = useSession();
-  const { id } = membership.organisation;
-  const read = useCallback(() => session.authorized((access) => api.primaryLocation(access, id)), [api, id, session]);
-  const detail = useWorkflowDetail(view, 'primary-location', read, false);
+  const detail = useSavedPrimaryLocation(view);
   const ready = view.lookup.fresh && !detail.readOnly;
   const error = view.lookup.error || detail.error?.message;
   return <Card>
@@ -31,12 +25,12 @@ export default function PrimaryLocationScreen() {
     {membership && view.scope
       ? <PrimaryLocationPanel key={view.scope.epoch} view={{ ...view, scope: view.scope }} membership={membership} />
       : <>
-        <Heading>Primary location</Heading>
+        <Heading>Location</Heading>
         {view.lookup.error ? <>
           <Message tone="error">{view.lookup.error}</Message>
           <Button label="Try again" secondary onPress={() => void view.refresh()} />
         </> : !view.lookup.checked ? <Busy label="Loading location" /> :
-          <Message>Set up your organisation before choosing a primary location.</Message>}
+          <Message>Set up your organisation before choosing a location.</Message>}
       </>}
   </Screen>;
 }

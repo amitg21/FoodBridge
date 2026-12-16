@@ -13,6 +13,7 @@ from app.models import (
     AuditLog,
     Donation,
     FoodSafetyRecord,
+    GeoArea,
     GeoFixtureSite,
     IdempotencyKey,
     Location,
@@ -20,6 +21,7 @@ from app.models import (
     PickupGeoSnapshot,
     Reservation,
 )
+from app.schemas.donations import DiscoveryFilters
 from app.schemas.geography import REAL_GEOGRAPHY_ID, GeoPoint, PickupDirections
 from app.schemas.reservations import (
     PartnerReservationDetail,
@@ -32,7 +34,7 @@ from app.schemas.reservations import (
     ReservationSummary,
     ReserveFood,
 )
-from app.services.donations import food_items, membership_for
+from app.services.donations import DonationService, food_items, membership_for
 from app.services.geography_places import (
     PIN_GUIDANCE,
     REAL_PIN_GUIDANCE,
@@ -50,7 +52,6 @@ from app.services.reservation_expiry import (
     release_pickups,
     reservation_event,
     reservation_unavailable,
-    sweep_expired,
 )
 from app.services.supply_demand import (
     REPLAY_WINDOW,
@@ -82,6 +83,55 @@ def require_verified(organisation: Organisation) -> None:
             "ORGANISATION_STATE_CONFLICT",
             "The recipient organisation must be verified.",
         )
+
+
+def require_discoverable_pickup(
+    session: Session,
+    database: Database,
+    actor_id: str,
+    donation: Donation,
+    location: Location | None,
+    data: ReserveFood,
+    now: datetime,
+    allow_legacy: bool,
+) -> None:
+    snapshot = (
+        session.get(PickupGeoSnapshot, donation.id)
+        if donation.pickup_snapshot is not None
+        else None
+    )
+    site = (
+        session.get(GeoFixtureSite, location.geo_fixture_site_id)
+        if location is not None and location.geo_fixture_site_id is not None
+        else None
+    )
+    area_id = snapshot.area_id if snapshot else site.area_id if site else None
+    if area_id is None or (snapshot is None and not matches_fixture(location, site)):
+        raise not_found()
+    area = session.get(GeoArea, area_id)
+    if area is None:
+        raise not_found()
+    is_real = (
+        area.city_id == REAL_GEOGRAPHY_ID
+        or (snapshot is not None and snapshot.guidance == REAL_PIN_GUIDANCE)
+        or (site is not None and site.id.startswith(REAL_PIN_PREFIX))
+    )
+    if not is_real and not allow_legacy:
+        raise not_found()
+    filters = (
+        DiscoveryFilters(city_id=REAL_GEOGRAPHY_ID, radius_km=data.radius_km)
+        if is_real
+        else DiscoveryFilters(city_id=area.city_id, mode="same_city")
+    )
+    service = DonationService(database, clock=lambda: as_utc(now), demo_mode=True)
+    try:
+        query = service.discovery_query(session, actor_id, filters)
+    except AuthError as error:
+        if error.code != "INVALID_INPUT":
+            raise
+        raise not_found() from None
+    if session.execute(query.where(Donation.id == donation.id)).first() is None:
+        raise not_found()
 
 
 def shared_phone(organisation: Organisation) -> str | None:
@@ -131,7 +181,7 @@ def scoped_donor_pickup(
     )
     if donation_id is not None:
         query = query.where(Reservation.donation_id == donation_id)
-    result = session.execute(query).tuples().one_or_none()
+    result = session.execute(query).one_or_none()
     if result is None:
         raise not_found()
     return result
@@ -194,10 +244,10 @@ def lock_target(
     return donation, recipient, donor, location
 
 
-def fingerprint(org_id: str, target: str) -> bytes:
-    # Keep the original cancellation fingerprint for existing receipts.
+def fingerprint(org_id: str, target: str, radius_km: int | None = None) -> bytes:
+    # Preserve fingerprints for cancellations and reservations using the default.
     return sha256(
-        dumps([org_id, target, None], separators=(",", ":")).encode()
+        dumps([org_id, target, radius_km], separators=(",", ":")).encode()
     ).digest()
 
 
@@ -258,10 +308,12 @@ class ReservationService:
         clock: Callable[[], datetime] = utc_now,
         *,
         demo_mode: bool = False,
+        allow_legacy: bool = False,
     ):
         self.database = database
         self.clock = clock
         self.demo_mode = demo_mode
+        self.allow_legacy = allow_legacy
 
     def _now(self) -> datetime:
         return as_utc(self.clock()).replace(tzinfo=None)
@@ -290,7 +342,9 @@ class ReservationService:
                 raise not_found()
             now = self._now()
             key_digest = sha256(key.encode("ascii")).digest()
-            digest = fingerprint(org_id, target)
+            digest = fingerprint(
+                org_id, target, data.radius_km if data.radius_km != 50 else None
+            )
             saved = saved_key(session, actor_id, CREATE, key_digest)
             if saved is not None and saved.expires_at > now:
                 event = replay(
@@ -332,6 +386,16 @@ class ReservationService:
                     "DONATION_ALREADY_RESERVED",
                     "This donation has already been reserved.",
                 )
+            require_discoverable_pickup(
+                session,
+                self.database,
+                actor_id,
+                donation,
+                location,
+                data,
+                now,
+                self.allow_legacy,
+            )
             if donation.pickup_snapshot is None:
                 if location is None:
                     raise reserve_state_conflict()
@@ -557,8 +621,6 @@ class ReservationService:
                 limit=filters.limit,
                 offset=filters.offset,
             )
-        # Keep housekeeping outside the scoped read and independent of verification.
-        sweep_expired(self.database, now)
         return page
 
     def donor_detail(

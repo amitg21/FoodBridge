@@ -113,8 +113,10 @@ class OrganisationContactDetails(OrganisationContact):
 
 
 class SavedPrimaryLocation(BaseModel):
+    id: UUID
     label: LocationLabel
     point: GeoPoint | None
+    publish_coarse_area: bool
 
 
 class VerificationSubmission(BaseModel):
@@ -163,7 +165,7 @@ class VerificationResult(BaseModel):
 class VerificationQueueItem(BaseModel):
     id: UUID
     name: OrganisationName
-    type: OrganisationType
+    type: Literal["RECIPIENT"]
     verification_status: Literal["PENDING", "SUSPENDED"]
     verification_version: VerificationVersion
     submitted_at: AwareDatetime

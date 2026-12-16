@@ -9,7 +9,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import Message
 
-from app.core.auth_security import AuthError, invalid_auth
+from app.api.v1 import local_demo
+from app.core.auth_security import AuthError, access_identity, invalid_auth
 from app.models import User
 from app.schemas.auth import (
     Account,
@@ -94,6 +95,8 @@ bearer = HTTPBearer(auto_error=False)
 
 
 def get_auth(request: Request) -> AuthService:
+    if getattr(request.app.state, "demo_mode", False) and not local_demo(request):
+        raise AuthError(404, "NOT_FOUND", "Resource not found.")
     auth = request.app.state.auth
     if auth is None:
         raise AuthError(503, "DEPENDENCY_UNAVAILABLE", "Authentication is unavailable.")
@@ -136,9 +139,17 @@ def refresh(body: RefreshRequest, request: Request, auth: Authentication) -> Tok
 
 @router.post("/auth/logout", status_code=204)
 def logout(
-    body: RefreshRequest, request: Request, auth: Authentication, user: CurrentUser
+    body: RefreshRequest,
+    request: Request,
+    auth: Authentication,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> Response:
-    auth.logout(user.id, body.refresh_token, client_ip(request))
+    if credentials is None:
+        raise invalid_auth()
+    user_id, _ = access_identity(
+        auth.settings, credentials.credentials, allow_expired=True
+    )
+    auth.logout(user_id, body.refresh_token, client_ip(request))
     return Response(status_code=204)
 
 

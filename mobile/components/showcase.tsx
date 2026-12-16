@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '../constants/theme';
 import { Button, Copy, Heading, Tag } from './form';
 
-export function DemoHeading({ title, subtitle }: { title: string; subtitle?: string }) {
+export function PageHeading({ title, subtitle }: { title: string; subtitle?: string }) {
   return <View style={styles.header}>
     <Heading>{title}</Heading>
     {subtitle && <Copy>{subtitle}</Copy>}
@@ -78,7 +78,7 @@ export function ListingRow({ title, children, onPress, badge, action }: {
   </View>;
 }
 
-export function ShowcaseList<T extends { id: string }>({ items, header, footer, aboveTabs = true, refreshing, refresh, row }: {
+export function ResultsList<T extends { id: string }>({ items, header, footer, aboveTabs = true, refreshing, refresh, row }: {
   items: readonly T[]; header: ReactNode; footer?: ReactNode; aboveTabs?: boolean; refreshing: boolean;
   refresh: () => void; row: (item: T) => ReactNode;
 }) {

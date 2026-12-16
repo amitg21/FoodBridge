@@ -1,5 +1,5 @@
 import { ApiError } from './api.ts';
-import type { Account, Membership, VerificationStatus } from './auth-api.ts';
+import type { Account, Membership, Organisation, VerificationStatus } from './auth-api.ts';
 import { isOrganisationRole } from './auth-api.ts';
 import { SessionError } from './session.ts';
 
@@ -46,3 +46,9 @@ export const verificationLabels: Record<VerificationStatus, { title: string; det
   REJECTED: { title: 'Verification rejected', detail: 'Your organisation was not approved. Contact your administrator about the decision.' },
   SUSPENDED: { title: 'Suspended', detail: 'Your organisation’s access to future activity is paused.' },
 };
+
+export function recipientVerification(organisation: Organisation) {
+  if (organisation.type !== 'RECIPIENT') return null;
+  const state = organisation.verification_status;
+  return { state, ...verificationLabels[state] };
+}

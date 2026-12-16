@@ -39,6 +39,9 @@ class OrganisationRoute(AuthRoute):
 
 
 router = APIRouter(tags=["organisations"], route_class=OrganisationRoute)
+legacy_locations_router = APIRouter(
+    tags=["archived location compatibility"], route_class=OrganisationRoute
+)
 
 
 def get_organisations(auth: Authentication) -> OrganisationService:
@@ -163,7 +166,7 @@ def submit_verification(
     return receipt
 
 
-@router.get("/locations")
+@legacy_locations_router.get("/locations")
 def list_locations(
     user: CurrentUser,
     filters: Annotated[LocationFilters, Query()],
@@ -178,7 +181,7 @@ def list_locations(
     return service.list_locations(user.id, filters)
 
 
-@router.post("/locations", status_code=201)
+@legacy_locations_router.post("/locations", status_code=201)
 def create_location(
     body: LocationCreate, user: CurrentUser, service: Organisations, request: Request
 ) -> LocationView:
@@ -189,14 +192,14 @@ def create_location(
     return service.create_location(user.id, body)
 
 
-@router.get("/locations/{location_id}")
+@legacy_locations_router.get("/locations/{location_id}")
 def get_location(
     location_id: UUID, user: CurrentUser, service: Organisations
 ) -> LocationView:
     return service.get_location(user.id, location_id)
 
 
-@router.get("/locations/{location_id}/geography")
+@legacy_locations_router.get("/locations/{location_id}/geography")
 def get_location_geography(
     location_id: UUID,
     user: CurrentUser,
@@ -205,7 +208,7 @@ def get_location_geography(
     return service.get_location_geography(user.id, location_id)
 
 
-@router.patch("/locations/{location_id}")
+@legacy_locations_router.patch("/locations/{location_id}")
 def update_location(
     location_id: UUID,
     body: LocationPatch,

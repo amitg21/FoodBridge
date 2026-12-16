@@ -1,3 +1,4 @@
+from asyncio import Event, create_task
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -7,7 +8,6 @@ from pydantic import ValidationError
 from app.api.v1.auth import handle_auth_error
 from app.api.v1.auth import router as auth_router
 from app.api.v1.donations import router as donations_router
-from app.api.v1.food_requests import router as food_requests_router
 from app.api.v1.geography import router as geography_router
 from app.api.v1.health import router as health_router
 from app.api.v1.home import router as home_router
@@ -18,6 +18,7 @@ from app.core.auth_security import AuthError
 from app.core.config import AuthSettings, DatabaseSettings, DemoSettings, OtpSettings
 from app.core.database import Database
 from app.services.auth import AuthService
+from app.services.maintenance import maintain
 
 
 @asynccontextmanager
@@ -40,6 +41,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.demo_mode = DemoSettings().demo_mode
         except ValidationError, OSError:
             pass
+    worker = None
+    stop = Event()
     try:
         app.state.auth = None
         app.state.otp_key = None
@@ -57,8 +60,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 else:
                     if otp_settings.key() != auth_settings.signing_key():
                         app.state.otp_key = otp_settings.key()
+        if database is not None and app.state.demo_mode:
+            worker = create_task(maintain(database, stop))
         yield
     finally:
+        stop.set()
+        if worker is not None:
+            await worker
         if database is not None:
             database.engine.dispose()
 
@@ -72,5 +80,4 @@ app.include_router(home_router, prefix="/api/v1")
 app.include_router(organisations_router, prefix="/api/v1")
 app.include_router(geography_router, prefix="/api/v1")
 app.include_router(donations_router, prefix="/api/v1")
-app.include_router(food_requests_router, prefix="/api/v1")
 app.include_router(reservations_router, prefix="/api/v1")

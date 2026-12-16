@@ -1,22 +1,19 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 
-import { pinGuidance, pinPoint, radii, realGeographyId } from '../services/geography-contracts';
-import type { FixtureSelection, GeoPoint, Geography, LocationReview } from '../services/geography-contracts';
+import { pinPoint, radii, realGeographyId } from '../services/geography-contracts';
+import type { GeoPoint, Geography, LocationReview } from '../services/geography-contracts';
 import { Button, Copy, SectionLabel } from './form';
 import { RealPlacePicker } from './real-place-picker';
 import { FilterChips } from './showcase';
 
 const startingCentre = { latitude: 20.6, longitude: 78.9 };
 
-export function PickupLocationPicker({ value, onChange, disabled, initialPoint }: {
-  value: FixtureSelection | null; onChange: (value: FixtureSelection | null) => void; disabled?: boolean; initialPoint?: GeoPoint;
+export function LocationPicker({ value, onChange, disabled, initialPoint }: {
+  value: GeoPoint | null; onChange: (value: GeoPoint) => void; disabled?: boolean; initialPoint?: GeoPoint;
 }) {
-  return <RealPlacePicker centre={initialPoint ?? startingCentre} disabled={disabled} point={value?.point ?? initialPoint}
-    zoomSpan={initialPoint ? 0.045 : undefined} onMove={(coordinates) => {
-    const point = pinPoint(coordinates);
-    onChange({ fixture: { source: 'real', ...point }, address_private: pinGuidance, point });
-  }} />;
+  return <RealPlacePicker centre={initialPoint ?? startingCentre} disabled={disabled} point={value ?? initialPoint}
+    zoomSpan={initialPoint ? 0.045 : undefined} onMove={(coordinates) => onChange(pinPoint(coordinates))} />;
 }
 
 export function useDiscoveryFilters(primary?: LocationReview['primary']) {
@@ -38,8 +35,8 @@ export function DiscoveryFilters({ settings, disabled }: {
   const router = useRouter();
   const { filters, setRadius } = settings;
   if (!filters) return <>
-    <Copy>Set your primary location to see nearby food and organisations.</Copy>
-    <Button label="Set primary location" secondary onPress={() => router.push('/primary-location')} />
+    <Copy>Set your location to see nearby food and organisations.</Copy>
+    <Button label="Set location" secondary onPress={() => router.push('/primary-location')} />
   </>;
   return <>
     <SectionLabel>Nearby radius</SectionLabel>

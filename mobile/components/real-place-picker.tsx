@@ -6,7 +6,7 @@ import { colors } from '../constants/theme';
 import { authMessage } from '../services/form-policy';
 import type { GeoPoint, placeResults } from '../services/geography-contracts';
 import { useSession } from '../services/session-provider';
-import { Button, Field, Message } from './form';
+import { Button, Copy, Field, Message } from './form';
 import { GeographyMap } from './geography-map';
 
 type Place = ReturnType<typeof placeResults>[number];
@@ -49,7 +49,7 @@ export function RealPlacePicker({ centre, disabled, point, onMove, zoomSpan = 20
       const found = await session.authorized((access) => api.placeSearch(access, term));
       if (ticket !== generation.current) return;
       setResults(found);
-      if (found[0]) selectPlace(found[0]);
+      if (found[0]) setFocusedPlace(found[0]);
       else setError('No matching places. Try another search or tap the map.');
     } catch (failure) {
       if (ticket === generation.current) setError(authMessage(failure));
@@ -61,7 +61,9 @@ export function RealPlacePicker({ centre, disabled, point, onMove, zoomSpan = 20
     }
   }
 
-  const pins = results.flatMap((place, index) => place === focusedPlace ? [] : [{ ...place, id: String(index) }]);
+  const pins = results.flatMap((place, index) =>
+    place.point.latitude === point?.latitude && place.point.longitude === point?.longitude
+      ? [] : [{ ...place, id: String(index) }]);
 
   return <>
     <Field label="Search for a city or area" hideLabel placeholder="Search for a city or area" value={query}
@@ -69,6 +71,7 @@ export function RealPlacePicker({ centre, disabled, point, onMove, zoomSpan = 20
       onSubmitEditing={() => void search()} />
     <Button label="Search" secondary busy={busy} disabled={disabled || term.length < 2} onPress={() => void search()} />
     {error && <Message tone="error">{error}</Message>}
+    {results.length > 0 && !error && <Copy>Choose a result, then place the pin at the pickup entrance.</Copy>}
     <GeographyMap key={`${mapCentre.latitude}/${mapCentre.longitude}`} centre={mapCentre} pins={pins}
       zoomSpan={focusedPlace ? 0.045 : zoomSpan} onSelect={!disabled && !busy ? (id) => selectPlace(results[Number(id)]) : undefined}
       pin={{ point, label: pinLabel, onMove: disabled || busy ? undefined : (coordinates) => {

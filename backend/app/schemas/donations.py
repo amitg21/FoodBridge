@@ -52,12 +52,15 @@ class DonationPatch(SupplyDemandContract):
     preparation_at: Timestamp | None = None
     collection_deadline: Timestamp | None = None
     safety: DeclarationPatch | None = None
+    photo_base64: str | None = Field(
+        default=None, min_length=4, max_length=MAX_PHOTO_BASE64, repr=False
+    )
 
     @model_validator(mode="after")
     def check_fields(self) -> Self:
         if not self.model_fields_set or any(
             getattr(self, field) is None
-            for field in self.model_fields_set - {"preparation_at"}
+            for field in self.model_fields_set - {"preparation_at", "photo_base64"}
         ):
             raise ValueError(
                 "Provide at least one editable field with a non-null value"

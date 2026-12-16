@@ -3,12 +3,12 @@ import { useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Busy, Button, Card, Checks, Copy, Field, Heading, Message, Screen, SectionLabel, Tag } from '../../../components/form';
+import { Busy, Button, Card, Checks, Copy, Field, Heading, Message, Screen, Tag } from '../../../components/form';
 import { useWorkflowAccess, useWorkflowDetail } from '../../../components/use-workflow';
 import type { ScopedView } from '../../../components/use-workflow';
 import { colors } from '../../../constants/theme';
 import type { Membership, OrganisationContact } from '../../../services/auth-api';
-import { authMessage, verificationLabels } from '../../../services/form-policy';
+import { authMessage, recipientVerification } from '../../../services/form-policy';
 import { useSession } from '../../../services/session-provider';
 
 function ProfileRow({ icon, title, caption, onPress, danger = false }: {
@@ -27,15 +27,12 @@ function ProfileRow({ icon, title, caption, onPress, danger = false }: {
 function OrganisationProfile({ membership, view }: { membership: Membership; view: ScopedView }) {
   const { api, session } = useSession();
   const router = useRouter();
-  const { scope, supplyDemand, refresh, lookup } = view;
+  const { refresh, lookup } = view;
   const { organisation, membership_role } = membership;
   const donor = organisation.type === 'DONOR';
   const read = useCallback(() => session.authorized((access) => api.organisationContact(access, organisation.id)),
     [api, organisation.id, session]);
-  const placesRead = useCallback(() => donor ? supplyDemand.locations.list(scope, { limit: 1 }, true) : Promise.resolve(null),
-    [donor, scope, supplyDemand]);
   const details = useWorkflowDetail(view, 'organisation-contact', read, false);
-  const places = useWorkflowDetail(view, 'organisation-location-count', placesRead);
   const [draft, setDraft] = useState<OrganisationContact>();
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -69,12 +66,11 @@ function OrganisationProfile({ membership, view }: { membership: Membership; vie
     }
   }
 
-  const status = organisation.verification_status;
+  const verification = recipientVerification(organisation);
   const contactError = lookup.error || details.error?.message;
-  const count = places.data?.total;
   return <>
-    {(!donor || status !== 'PENDING') && <Tag tone={status === 'VERIFIED' ? 'success' : 'neutral'}>
-      {status === 'VERIFIED' ? 'Verified organisation' : verificationLabels[status].title}
+    {verification && <Tag tone={verification.state === 'VERIFIED' ? 'success' : 'neutral'}>
+      {verification.state === 'VERIFIED' ? 'Verified organisation' : verification.title}
     </Tag>}
     <Copy>{organisation.name} · {donor ? 'Donor' : 'Recipient'}</Copy>
     <Card>
@@ -108,12 +104,8 @@ function OrganisationProfile({ membership, view }: { membership: Membership; vie
         {contact.share_phone && <Copy>Phone sharing is on for active pickups.</Copy>}
       </>}
     </Card>
-    <SectionLabel>{donor ? 'Locations' : 'Location'}</SectionLabel>
-    <ProfileRow icon="place" title="Primary location" caption={contact?.primary_location_label ?? 'Set or change your location'}
+    <ProfileRow icon="place" title="Location" caption={contact?.primary_location_label ?? 'Set or change your location'}
       onPress={() => router.push('/primary-location')} />
-    {donor && <ProfileRow icon="storefront" title="Pickup locations"
-      caption={count === undefined ? 'Manage saved pickup places' : `${count} saved pickup ${count === 1 ? 'place' : 'places'}`}
-      onPress={() => router.push('/locations')} />}
     {contactError && <Button label="Try again" secondary onPress={() => void refresh()} />}
   </>;
 }

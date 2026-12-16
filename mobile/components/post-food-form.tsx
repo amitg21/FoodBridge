@@ -1,32 +1,41 @@
+import { useRouter } from 'expo-router';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { launchImageLibraryAsync } from 'expo-image-picker';
 import { useRef, useState } from 'react';
 
+import { realGeographyId } from '../services/geography-contracts';
 import { categories, maxDonationPhotoChars, maxFoodItems, readFields, syntheticDonationFields } from '../services/supply-demand-contracts';
-import type { FoodItem, ShowcaseDonation, SyntheticDonation } from '../services/supply-demand-contracts';
+import type { FoodItem, ShowcaseDonation, SyntheticDonation, SyntheticDonationEdit } from '../services/supply-demand-contracts';
 import { compareTimestamps } from '../services/supply-demand-time';
 import { requireSelectedTime } from '../services/workflow-screen-policy';
 import type { LocalSelection } from '../services/workflow-screen-policy';
 import { DonationPhoto } from './food-listing-details';
-import { Button, Card, Copy, Field, Message, SectionLabel } from './form';
-import { LocationPicker } from './location-picker';
+import { Busy, Button, Card, Copy, Field, Message, SectionLabel } from './form';
 import { Dropdown } from './showcase';
+import { useSavedPrimaryLocation } from './use-workflow';
 import type { ScopedView } from './use-workflow';
 import { choices, DateTimeField } from './workflow-fields';
 
 export function PostFoodForm({ view, current, disabled, post, edit }: {
   view: ScopedView; current?: ShowcaseDonation; disabled: boolean;
-  post: (input: SyntheticDonation, photo?: string) => void; edit: (input: Partial<SyntheticDonation>) => void;
+  post: (input: SyntheticDonation, photo?: string) => void; edit: (input: SyntheticDonationEdit) => void;
 }) {
   const [base] = useState(current);
   const [items, setItems] = useState(() => (base?.items ?? [{ name: '', category: null }])
     .map((item, id) => ({ ...item, id })));
   const nextItem = useRef(items.length);
-  const [location, setLocation] = useState(base?.location_id ?? '');
-  const [locationReady, setLocationReady] = useState(false);
+  const router = useRouter();
+  const membership = view.supplyDemand.scope.membership().value;
+  const hasPrimaryPin = membership?.location_review?.primary?.city_id === realGeographyId;
+  const primary = useSavedPrimaryLocation(view, !current && hasPrimaryPin);
+  const primaryChecked = view.lookup.fresh && (!hasPrimaryPin || !primary.readOnly);
+  const pickupLocation = view.lookup.fresh && hasPrimaryPin && !primary.readOnly && primary.data?.point
+    ? primary.data : null;
+  const locationId = current?.location_id ?? pickupLocation?.id;
   const [deadline, setDeadline] = useState<LocalSelection>();
   const [error, setError] = useState('');
-  const [photo, setPhoto] = useState<string>();
+  const [photoEdit, setPhotoEdit] = useState<string | null>();
+  const photo = photoEdit === undefined ? current?.photo_base64 : photoEdit;
   const [photoError, setPhotoError] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
   const picking = useRef(false);
@@ -49,7 +58,7 @@ export function PostFoodForm({ view, current, disabled, post, edit }: {
             const { base64 } = await image.saveAsync({ format: SaveFormat.JPEG, compress, base64: true });
             if (!view.supplyDemand.scope.isCurrent(view.scope)) return;
             if (base64 && base64.length <= maxDonationPhotoChars) {
-              setPhoto(base64);
+              setPhotoEdit(base64);
               return;
             }
           }
@@ -65,14 +74,14 @@ export function PostFoodForm({ view, current, disabled, post, edit }: {
   }
 
   function submit() {
-    if (disabled || picking.current || !view.ticket()()) return;
-    if (items.some((item) => !item.name.trim()) || !locationReady) {
-      setError('Name every food item and choose a pickup location.');
+    if (disabled || !locationId || picking.current || !view.ticket()()) return;
+    if (items.some((item) => !item.name.trim())) {
+      setError('Name every food item.');
       return;
     }
     try {
       const input = readFields(syntheticDonationFields, {
-        items: items.map(({ name, category }) => ({ name, category })), location_id: location,
+        items: items.map(({ name, category }) => ({ name, category })), location_id: locationId,
         collection_deadline: requireSelectedTime('a pickup deadline', deadline, base?.collection_deadline),
       });
       if (compareTimestamps(input.collection_deadline, new Date().toISOString()) <= 0) {
@@ -80,16 +89,18 @@ export function PostFoodForm({ view, current, disabled, post, edit }: {
         return;
       }
       setError('');
-      if (!base || !current) { post(input, photo); return; }
-      const patch = Object.fromEntries(Object.entries(input).filter(([field, value]) => {
-        const key = field as keyof SyntheticDonation;
-        return key === 'collection_deadline'
-          ? compareTimestamps(input.collection_deadline, base.collection_deadline) !== 0 &&
-            compareTimestamps(input.collection_deadline, current.collection_deadline) !== 0
-          : key === 'items'
-            ? JSON.stringify(input.items) !== JSON.stringify(base.items) && JSON.stringify(input.items) !== JSON.stringify(current.items)
-            : value !== base[key] && value !== current[key];
-      }));
+      if (!base || !current) { post(input, photo ?? undefined); return; }
+      const patch: SyntheticDonationEdit = {};
+      if (compareTimestamps(input.collection_deadline, base.collection_deadline) !== 0 &&
+          compareTimestamps(input.collection_deadline, current.collection_deadline) !== 0) {
+        patch.collection_deadline = input.collection_deadline;
+      }
+      if (JSON.stringify(input.items) !== JSON.stringify(base.items) && JSON.stringify(input.items) !== JSON.stringify(current.items)) {
+        patch.items = input.items;
+      }
+      if (photoEdit !== undefined && photoEdit !== (current.photo_base64 ?? null)) {
+        patch.photo_base64 = photoEdit;
+      }
       if (Object.keys(patch).length) edit(patch);
       else setError('There are no changes to save.');
     } catch (failure) {
@@ -116,22 +127,33 @@ export function PostFoodForm({ view, current, disabled, post, edit }: {
       const id = nextItem.current++;
       setItems((rows) => [...rows, { id, name: '', category: null }]);
     }} />
-    {!current && <Card>
+    <Card>
       <SectionLabel>Photo (optional)</SectionLabel>
       {photo && <DonationPhoto photo={photo} />}
-      {!photo && <Copy>You can post without a photo.</Copy>}
+      <Copy>Nearby recipients can see this photo before reserving. Keep faces and address details out of the image.</Copy>
       <Button label={photo ? 'Change photo' : 'Add photo'} icon="add-a-photo" secondary disabled={disabled} busy={photoBusy}
         onPress={() => void pickPhoto()} />
       {photo && <Button label="Remove photo" secondary disabled={disabled || photoBusy}
-        onPress={() => { setPhoto(undefined); setPhotoError(''); }} />}
+        onPress={() => { setPhotoEdit(null); setPhotoError(''); }} />}
       {!!photoError && <Message tone="error">{photoError}</Message>}
-    </Card>}
-    <LocationPicker view={view} title="Pickup location" selected={location} onSelect={setLocation}
-      onReady={setLocationReady} disabled={disabled} keepOriginal={base?.location_id} />
-    <Copy>Exact pickup details are shared after a reservation is confirmed.</Copy>
+    </Card>
+    <Card>
+      <SectionLabel>Pickup location</SectionLabel>
+      {current ? <Copy>This donation uses its saved pickup location.</Copy> :
+        pickupLocation ? <>
+          <Copy>{pickupLocation.label}</Copy>
+          <Copy>Exact pickup details are shared after a reservation is confirmed.</Copy>
+        </> : primary.error ? <>
+          <Message tone="error">{primary.error.message}</Message>
+          <Button label="Retry location" secondary onPress={() => void view.refresh()} />
+        </> : primaryChecked ? <>
+          <Copy>Set your location before posting food.</Copy>
+          <Button label="Set location" icon="place" secondary disabled={disabled} onPress={() => router.push('/primary-location')} />
+        </> : !view.lookup.error && <Busy label="Loading location" />}
+    </Card>
     <DateTimeField label="Available for pickup until" selection={deadline} original={base?.collection_deadline}
       onChange={setDeadline} disabled={disabled} ticket={view.ticket} />
     {error ? <Message tone="error">{error}</Message> : null}
-    <Button label={current ? 'Save changes' : 'Post food'} disabled={disabled || photoBusy} onPress={submit} />
+    <Button label={current ? 'Save changes' : 'Post food'} disabled={disabled || !locationId || photoBusy} onPress={submit} />
   </>;
 }

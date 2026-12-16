@@ -4,11 +4,11 @@ import type { Geography } from './geography-contracts.ts';
 import { cancellation, creation, identity, queryPath, requireStatus } from './supply-demand-api.ts';
 import type { SupplyDemandTransport } from './supply-demand-api.ts';
 import {
-  categories, code, decodePage, donationCreate, donationDetail, donationPatch, donationSummary, donationViews,
+  categories, code, decodePage, donationDetail, donationSummary, donationViews,
   lifecycles, pagination, uuid, readFields, object, partialFields, syntheticDonationFields,
   bool, contractText, donationPhoto, foodItems, showcaseStatuses, utc,
 } from './supply-demand-contracts.ts';
-import type { Category, DonationCreate, DonationFilters, DonationPatch, Pagination, SyntheticDonation } from './supply-demand-contracts.ts';
+import type { Category, DonationFilters, Pagination, SyntheticDonation, SyntheticDonationEdit } from './supply-demand-contracts.ts';
 import type { OrganisationScope } from './supply-demand-session.ts';
 
 function discoveryListing(value: unknown, cityId: string) {
@@ -54,16 +54,19 @@ export function createDonationsApi(request: SupplyDemandTransport) {
       });
     },
     postFood(scope: OrganisationScope, data: SyntheticDonation, photo?: string) {
-      const path = '/donations/synthetic';
       const payload = JSON.stringify({ ...readFields(syntheticDonationFields, object(data)),
         ...(photo === undefined ? {} : { photo_base64: donationPhoto(photo) }) });
-      return mutationIntent(scope, 'donations', 'create', path, payload, (body, key, check) =>
-        request(scope, path, (value, meta) => creation(value, meta, base), 'POST', body, key, check));
+      return mutationIntent(scope, 'donations', 'create', base, payload, (body, key, check) =>
+        request(scope, base, (value, meta) => creation(value, meta, base), 'POST', body, key, check));
     },
-    editFood(scope: OrganisationScope, id: string, data: Partial<SyntheticDonation>) {
+    editFood(scope: OrganisationScope, id: string, data: SyntheticDonationEdit) {
       const target = uuid(id);
       const path = `${base}/${target}` as const;
-      const payload = JSON.stringify(partialFields(syntheticDonationFields, object(data)));
+      const { items, collection_deadline } = syntheticDonationFields;
+      const payload = JSON.stringify(partialFields({
+        items, collection_deadline,
+        photo_base64: (value) => value === null ? null : donationPhoto(value),
+      }, object(data)));
       return mutationIntent(scope, 'donations', 'patch', path, payload, (body, key, check) =>
         request(scope, path, (value, meta) => {
           requireStatus(meta);
@@ -94,19 +97,6 @@ export function createDonationsApi(request: SupplyDemandTransport) {
         requireStatus(meta);
         return detailFor(scope, target, value);
       });
-    },
-    create(scope: OrganisationScope, data: DonationCreate) {
-      return mutationIntent(scope, 'donations', 'create', base, JSON.stringify(donationCreate(data)), (body, key, check) =>
-        request(scope, base, (value, meta) => creation(value, meta, base), 'POST', body, key, check));
-    },
-    patch(scope: OrganisationScope, id: string, data: DonationPatch) {
-      const target = uuid(id);
-      const path = `${base}/${target}` as const;
-      return mutationIntent(scope, 'donations', 'patch', path, JSON.stringify(donationPatch(data)), (body, key, check) =>
-        request(scope, path, (value, meta) => {
-          requireStatus(meta);
-          return detailFor(scope, target, value);
-        }, 'PATCH', body, key, check));
     },
     cancel(scope: OrganisationScope, id: string) {
       const target = uuid(id);
