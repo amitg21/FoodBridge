@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from app.api.v1 import local_demo
+from app.api.v1 import showcase_workflow
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
 from app.api.v1.donations import DonationKey
 from app.core.auth_security import AuthError
@@ -37,7 +37,7 @@ router = APIRouter(tags=["reservations"], route_class=ReservationRoute)
 
 
 def get_reservations(auth: Authentication, request: Request) -> ReservationService:
-    return ReservationService(auth.database, demo_mode=local_demo(request))
+    return ReservationService(auth.database, demo_mode=showcase_workflow(request))
 
 
 Reservations = Annotated[ReservationService, Depends(get_reservations)]
@@ -50,7 +50,7 @@ def get_reservation_otp(
     return ReservationOtpService(
         auth.database,
         getattr(request.app.state, "otp_key", None),
-        demo_mode=local_demo(request),
+        demo_mode=showcase_workflow(request),
     )
 
 

@@ -5,9 +5,11 @@
 *.pem
 *.key
 *.p12
+*.pfx
 *.jks
 *.keystore
 *.mobileprovision
+.my.cnf
 credentials.json
 service-account*.json
 *firebase-adminsdk*.json
@@ -57,6 +59,8 @@ coverage/
 *.db
 *.sql.dump
 *.sql.gz
+*.dump
+*.bak
 local-data/
 uploads/
 benchmark-output/

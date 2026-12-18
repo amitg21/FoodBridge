@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from app.api.v1 import local_demo
+from app.api.v1 import local_demo, showcase_workflow
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
 from app.core.auth_security import AuthError
 from app.schemas.geography import (
@@ -155,9 +155,9 @@ def submit_verification(
     request: Request,
     response: Response,
 ) -> VerificationSubmissionResult:
-    if isinstance(body.fixture, (PinAssignment, RealPinAssignment)) and not local_demo(
-        request
-    ):
+    if isinstance(
+        body.fixture, (PinAssignment, RealPinAssignment)
+    ) and not showcase_workflow(request):
         raise not_found()
     if len(request.headers.getlist("Idempotency-Key")) != 1:
         raise AuthError(422, "INVALID_INPUT", "Invalid request input.")

@@ -4,6 +4,8 @@ Base `/api/v1`. Use JSON, snake_case fields, UUIDs and UTC ISO-8601 timestamps. 
 
 The active showcase uses authentication, recipient verification, one saved location per organisation, whole donations, scoped discovery and direct reservations. Donors can post after confirming their location without administrator approval. Earlier declared donations remain readable in donor history. Quantity-based creation, recipient requests and saved-location management are archived contracts. Planned request-driven endpoints belong to the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
 
+The hosted configuration serves the active API contract through the configured HTTPS hostname once deployed. Donor and recipient registration are supported, with shared hosted auth quotas and the same recipient approval policy. Local fixture catalog routes and archived write contracts remain outside hosted access. Hosted readiness also checks database identity, schema revision and the distinct OTP secret. D4 runs this probe privately before enabling public traffic. [Railway runbook](RAILWAY_DEPLOYMENT.md)
+
 Checkpoint 3 accepted reservation-based OTP handover and the donor Donations and History views on 2026-12-11. Checkpoint 4 accepted geographically scoped discovery for both roles on 2026-12-12. The allocation OTP, matching, collector and inbox examples below describe historical plans. [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 ## Checkpoint 5 Home summary

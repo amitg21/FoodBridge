@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -9,7 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import Message
 
-from app.api.v1 import local_demo
+from app.api.v1 import hosted_showcase, local_demo
 from app.core.auth_security import AuthError, access_identity, invalid_auth
 from app.models import User
 from app.schemas.auth import (
@@ -98,7 +98,7 @@ def get_auth(request: Request) -> AuthService:
     if getattr(request.app.state, "demo_mode", False) and not local_demo(request):
         raise AuthError(404, "NOT_FOUND", "Resource not found.")
     auth = request.app.state.auth
-    if auth is None:
+    if auth is None or (hosted_showcase(request) and request.app.state.otp_key is None):
         raise AuthError(503, "DEPENDENCY_UNAVAILABLE", "Authentication is unavailable.")
     return auth
 
@@ -109,16 +109,25 @@ Authentication = Annotated[AuthService, Depends(get_auth)]
 def get_current_user(
     auth: Authentication,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    request: Request,
+    background: BackgroundTasks,
 ) -> User:
     if credentials is None:
         raise invalid_auth()
-    return auth.current_user(credentials.credentials)
+    user = auth.current_user(credentials.credentials)
+    maintenance = getattr(request.app.state, "request_maintenance", None)
+    if maintenance is not None:
+        background.add_task(maintenance.run_if_due)
+    return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
 def client_ip(request: Request) -> str:
+    if hosted_showcase(request):
+        # Shared per-action quotas cannot be evaded by varying proxy headers.
+        return "railway-showcase"
     return request.client.host if request.client else "unknown"
 
 

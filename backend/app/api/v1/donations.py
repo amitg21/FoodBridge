@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from app.api.v1 import local_demo
+from app.api.v1 import showcase_workflow
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
 from app.api.v1.organisations import IdempotencyHeader
 from app.schemas.donations import (
@@ -45,7 +45,7 @@ legacy_donation_router = APIRouter(
 def get_donations(auth: Authentication, request: Request) -> DonationService:
     return DonationService(
         auth.database,
-        demo_mode=local_demo(request),
+        demo_mode=showcase_workflow(request),
         allow_legacy_writes=False,
     )
 
