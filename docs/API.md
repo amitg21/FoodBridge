@@ -2,11 +2,11 @@
 
 Base `/api/v1`. Use JSON, snake_case fields, UUIDs and UTC ISO-8601 timestamps. Use bearer access tokens on protected endpoints. All request and response models are typed. Lists use `{ "items": [], "limit": 20, "offset": 0, "total": 0 }` with a default of 20, a maximum of 100 and stable ordering. Scope lists to the authorised user, organisation or assigned resource.
 
-The active showcase uses authentication, recipient verification, one saved location per organisation, whole donations, scoped discovery and direct reservations. Donors can post after confirming their location without administrator approval. Earlier declared donations remain readable in donor history. Quantity-based creation, recipient requests and saved-location management are archived contracts. Planned request-driven endpoints belong to the superseded design. [Active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase)
+The active showcase uses authentication, recipient verification, one saved location per organisation, whole donations, scoped discovery and direct reservations. Donors can post after confirming their location without administrator approval. Earlier declared donations remain readable in donor history. Quantity-based creation, recipient requests and saved-location management are archived contracts. Planned request-driven endpoints belong to the superseded design. [Active roadmap](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/ROADMAP.md#active-roadmap--direct-pickup-showcase)
 
 The hosted configuration serves the active API contract through the configured HTTPS hostname once deployed. Donor and recipient registration are supported, with shared hosted auth quotas and the same recipient approval policy. Local fixture catalog routes and archived write contracts remain outside hosted access. Hosted readiness also checks database identity, schema revision and the distinct OTP secret. D4 runs this probe privately before enabling public traffic. [Railway runbook](RAILWAY_DEPLOYMENT.md)
 
-Checkpoint 3 accepted reservation-based OTP handover and the donor Donations and History views on 2026-12-11. Checkpoint 4 accepted geographically scoped discovery for both roles on 2026-12-12. The allocation OTP, matching, collector and inbox examples below describe historical plans. [Approved requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+Checkpoint 3 accepted reservation-based OTP handover and the donor Donations and History views on 2026-12-11. Checkpoint 4 accepted geographically scoped discovery for both roles on 2026-12-12. The allocation OTP, matching, collector and inbox examples below describe historical plans. [Approved requirements matrix](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 ## Checkpoint 5 Home summary
 
@@ -25,7 +25,7 @@ Checkpoint 3 accepted reservation-based OTP handover and the donor Donations and
 
 The response can include `active_pickup` (the earliest unelapsed hold by deadline) and `recent_handovers` (up to two most recent committed completions). These fields use the scoped reservation summary shape. Home omits pickup addresses, coordinates, contact fields and OTPs.
 
-`401 INVALID_CREDENTIALS` applies when authentication fails. `403 FORBIDDEN` applies to unsupported roles and accounts without matching membership. The client continues to use `GET /users/me/organisation` for onboarding. `404 NOT_FOUND` applies when local demo access is unavailable. Database errors use `503 DEPENDENCY_UNAVAILABLE`. Retrying the read is safe. [Checkpoint 5 verification](SHOWCASE_CHECKPOINT_5.md)
+`401 INVALID_CREDENTIALS` applies when authentication fails. `403 FORBIDDEN` applies to unsupported roles and accounts without matching membership. The client continues to use `GET /users/me/organisation` for onboarding. `404 NOT_FOUND` applies when local demo access is unavailable. Database errors use `503 DEPENDENCY_UNAVAILABLE`. Retrying the read is safe. [Checkpoint 5 verification](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/docs/SHOWCASE_CHECKPOINT_5.md)
 
 ## Organisation contact and pickup phone sharing
 
@@ -77,7 +77,7 @@ The same loopback demo gate, bearer authentication and no-store policy apply. Th
 
 Both POSTs use one existing-format `Idempotency-Key`, scoped to actor and operation for 24 hours. Successful receipt responses include `Idempotency-Replayed`. An exact replay of a saved mismatch returns `422 OTP_INVALID` without a new charge. A changed payload using the same live key returns `409 IDEMPOTENCY_CONFLICT`. Fresh actions at or beyond the reservation deadline return `409 RESERVATION_STATE_CONFLICT`. Expired current codes return `409 OTP_EXPIRED` while the pickup is still active. A missing, superseded or version-invalidated issuance, or an obsolete issuance expectation, returns `409 OTP_STALE`. An in-scope unverified organisation returns `409 ORGANISATION_STATE_CONFLICT`. A locked budget returns `429 OTP_ATTEMPT_LIMIT` or `429 OTP_ISSUE_LIMIT` with `Retry-After`. Bad shape returns `422 INVALID_INPUT`. Missing key configuration and database failures return `503 DEPENDENCY_UNAVAILABLE`.
 
-The donor client can redisplay a code already held in account-isolated process memory by calling the authorised status endpoint after navigation, foregrounding, returning to the original donor account or recovering connectivity. Display requires the same current issuance and original unexpired expiry. Status returns metadata only and consumes no issuance allowance. [Final retention acceptance](SHOWCASE_CHECKPOINT_3.md#final-otp-retention-android-acceptance)
+The donor client can redisplay a code already held in account-isolated process memory by calling the authorised status endpoint after navigation, foregrounding, returning to the original donor account or recovering connectivity. Display requires the same current issuance and original unexpired expiry. Status returns metadata only and consumes no issuance allowance. [Final retention acceptance](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/docs/SHOWCASE_CHECKPOINT_3.md#final-otp-retention-android-acceptance)
 
 Both histories include `COMPLETED` rows with `ended_at` equal to the completion time. Recipient detail clears the pickup place after completion. OTP consumption closes a whole donation and marks its reservation completed atomically. The donation then appears in the donor's History with its original items. Already-booked historical split pickups retain their original completion accounting.
 
@@ -99,7 +99,7 @@ Pickup and reservation lists omit precise pickup fields. Browse detail may retur
 
 `401` applies to invalid authentication, `403` to forbidden roles, and `404` to inaccessible resources or historical listings on the new reserve path. `409 RESERVATION_STATE_CONFLICT` covers stale lifecycle, deadline or location. `409 DONATION_ALREADY_RESERVED` covers an existing hold. A recipient organisation that loses verification can still read its scoped history and pickup status. Its reservation mutations return `409 ORGANISATION_STATE_CONFLICT`. Expiry ignores verification status.
 
-Reserve and cancel return `Idempotency-Replayed` on successful keyed responses. The same authorised actor, operation, key and payload receives the original receipt during the replay period. Creation receipts remain eligible through the pickup deadline plus 24 hours, subject to the maximum stored timestamp. Cancellation uses the standard 24-hour replay window. Altered payloads return `409 IDEMPOTENCY_CONFLICT`. The original creation receipt can replay after cancellation or expiry, so use current pickup detail for lifecycle and access. Receipts contain no private pickup details. [Accepted Checkpoint 2 evidence](SHOWCASE_CHECKPOINT_2.md)
+Reserve and cancel return `Idempotency-Replayed` on successful keyed responses. The same authorised actor, operation, key and payload receives the original receipt during the replay period. Creation receipts remain eligible through the pickup deadline plus 24 hours, subject to the maximum stored timestamp. Cancellation uses the standard 24-hour replay window. Altered payloads return `409 IDEMPOTENCY_CONFLICT`. The original creation receipt can replay after cancellation or expiry, so use current pickup detail for lifecycle and access. Receipts contain no private pickup details. [Accepted Checkpoint 2 evidence](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/docs/SHOWCASE_CHECKPOINT_2.md)
 
 ## Error and retry conventions
 ```json
@@ -221,7 +221,7 @@ The following location management endpoints are archived.
 
 The list accepts `limit` from 1 to 100 (default 20) and `offset` from 0 to 10000 (default 0). Unknown, repeated and invalid query parameters return `422 INVALID_INPUT`. Results sort by `created_at DESC, id DESC`. The scoped total and page use one read snapshot. An empty page past the last location still reports the scoped total. Dependency errors return a sanitized `503 DEPENDENCY_UNAVAILABLE`. All responses use `Cache-Control: no-store`.
 
-Each item contains only the ID and selection label. Existing membership rules govern access to private location detail. The collection supports rediscovery across sessions and devices. Labels may repeat, so use the location ID to identify a record. Location creation has no idempotency key contract. After an ambiguous creation, reconcile the scoped list before resubmitting. [Accepted synthetic verification](P2_4A_LOCATION_ACCEPTANCE.md#accepted-result-2026-12-06)
+Each item contains only the ID and selection label. Existing membership rules govern access to private location detail. The collection supports rediscovery across sessions and devices. Labels may repeat, so use the location ID to identify a record. Location creation has no idempotency key contract. After an ambiguous creation, reconcile the scoped list before resubmitting. [Accepted synthetic verification](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/docs/P2_4A_LOCATION_ACCEPTANCE.md#accepted-result-2026-12-06)
 
 ## Supply and demand input contracts
 
@@ -258,7 +258,7 @@ Keep submitted values, free-text declarations, private location data, credential
 
 **Historical Checkpoint 1 showcase.** The original five-field synthetic form used a single food name and a serving count. Checkpoint 5 replaced that request and response shape with the [whole-donation contract](#whole-donations-and-direct-reservations). The declared donation create route still requires a declaration.
 
-Verified recipient members can use `GET /donations/discovery` with optional `category`, `limit` (1–100) and `offset` (0–10000), and `GET /donations/discovery/{id}`. Results contain only `id`, `food_name`, `category`, `donor_display_name`, `available_servings` and `collection_deadline`. The display name is the donor organisation name. The feed requires a verified donor, owned pickup location, future deadline, positive availability and an open synthetic listing. Pages sort by deadline then ID. Missing or filtered details return 404. Ineligible actors receive 403 while demo mode is enabled. Discovery and synthetic creation return 404 while demo mode is disabled. [Local acceptance procedure](SHOWCASE_CHECKPOINT_1.md)
+Verified recipient members can use `GET /donations/discovery` with optional `category`, `limit` (1–100) and `offset` (0–10000), and `GET /donations/discovery/{id}`. Results contain only `id`, `food_name`, `category`, `donor_display_name`, `available_servings` and `collection_deadline`. The display name is the donor organisation name. The feed requires a verified donor, owned pickup location, future deadline, positive availability and an open synthetic listing. Pages sort by deadline then ID. Missing or filtered details return 404. Ineligible actors receive 403 while demo mode is enabled. Discovery and synthetic creation return 404 while demo mode is disabled. [Local acceptance procedure](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/docs/SHOWCASE_CHECKPOINT_1.md)
 
 | Caller | Reads | Writes |
 |---|---|---|
@@ -296,7 +296,7 @@ Substantive changes to food name, category, preparation time, collection deadlin
 
 **Keyed replay.** Send exactly one key of 1–128 characters from `[A-Za-z0-9._~-]` on create and cancel. Keys are scoped to actor and operation for 24 hours. A successful retry returns the original status and immutable receipt with `Idempotency-Replayed: true`. Fresh successes send `false`. The creation receipt describes the original creation even after editing or cancellation. The server rechecks current authorization and scope before replay. A live same-scope key used with a different request returns `409 IDEMPOTENCY_CONFLICT`. A failed transaction leaves the key reusable. After expiry, treat the key as a fresh attempt.
 
-See the [local donation API acceptance runbook](P2_2_DONATION_ACCEPTANCE.md) for synthetic verification.
+See the [local donation API acceptance runbook](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/docs/P2_2_DONATION_ACCEPTANCE.md) for synthetic verification.
 
 ## Recipient request management
 
@@ -328,7 +328,7 @@ List items and detail contain all ten create fields plus `id`, `recipient_org_id
 
 **Keyed replay.** Create and cancel accept exactly one `Idempotency-Key` of 1–128 characters from `[A-Za-z0-9._~-]`. Successful keyed retries return their original status, body and creation Location for 24 hours and use `Idempotency-Replayed: true`. Fresh successes use `false`. The server rechecks current authorisation and scope. An exact create retry can replay after a move or cancellation. A different canonical payload with a live same-scope key returns `409 IDEMPOTENCY_CONFLICT`. At expiry, the key follows fresh-action rules. Failures leave keys reusable. Database and invalid stored receipt errors use sanitized `503 DEPENDENCY_UNAVAILABLE`.
 
-See the [local request API acceptance runbook](P2_3_REQUEST_ACCEPTANCE.md).
+See the [local request API acceptance runbook](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/docs/P2_3_REQUEST_ACCEPTANCE.md).
 
 ## Representative contracts
 

@@ -1,6 +1,6 @@
-# FoodBridge standalone Android APK
+# FoodBridge Android release maintenance
 
-The deliverable is a signed APK for `com.amitg21.foodbridge` that installs directly on Android and connects to a hosted FoodBridge API over HTTPS. A reviewer can register a fictional donor or recipient account and run the nearby discovery, reservation and OTP pickup flow using mobile data after any required recipient approval. This plan covers matrix rows **2-4, 8, 10-11, 13-19, 26, 28, 32, 34-37**. [Requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+The showcase has a signed APK for `com.amitg21.foodbridge` that installs directly on Android and connects to a hosted FoodBridge API over HTTPS. A reviewer can register a fictional donor or recipient account and run the nearby discovery, reservation and OTP pickup flow using mobile data after any required recipient approval. This plan covers matrix rows **2-4, 8, 10-11, 13-19, 26, 28, 32, 34-37**. [Requirements matrix](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 ## Hosting design
 
@@ -33,7 +33,7 @@ Package the approved MapLibre React Native renderer and OpenFreeMap Liberty base
 
 ## Windows build from source
 
-The default Expo Go configuration uses `react-native-maps`. The explicit `FOODBRIDGE_ANDROID_RELEASE=1` setting switches Metro to the tested MapLibre component and limits native autolinking to that map provider. It applies the MapLibre plugin, the accepted package ID and version code, the release permissions, and the Windows CMake path limit. The release requires an HTTPS API URL ending in `/api/v1` and uses keyless OpenFreeMap tiles. This build setup covers matrix rows **4, 8–11, 30, 34 and 37**. [Requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+The default Expo Go configuration uses `react-native-maps`. The explicit `FOODBRIDGE_ANDROID_RELEASE=1` setting switches Metro to the tested MapLibre component and limits native autolinking to that map provider. It applies the MapLibre plugin, the accepted package ID and version code, the release permissions, and the Windows CMake path limit. The release requires an HTTPS API URL ending in `/api/v1` and uses keyless OpenFreeMap tiles. This build setup covers matrix rows **4, 8–11, 30, 34 and 37**. [Requirements matrix](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 In Windows PowerShell, create a short-path build copy from the reviewed mobile source. The copy includes Git-tracked and non-ignored mobile source files. Generated Android files, installed dependencies and local environment files stay outside the inputs.
 
@@ -68,12 +68,12 @@ Set-Location -LiteralPath 'android'
 if ($LASTEXITCODE -ne 0) { throw 'Android release build failed.' }
 ~~~
 
-The Gradle init script retains the Android dependency versions used by the accepted D5 build. For a machine with the Gradle distribution and all dependencies already cached, the Gradle command also supports `--offline`. Find the unsigned output at `android/app/build/outputs/apk/release/app-release-unsigned.apk` relative to the build copy. Keep the accepted signed D5 APK and its checksum for local delivery. Release signing and publication follow the owner's approval.
+The Gradle init script retains the Android dependency versions used by the accepted D5 build. For a machine with the Gradle distribution and all dependencies already cached, the Gradle command also supports `--offline`. Find the unsigned output at `android/app/build/outputs/apk/release/app-release-unsigned.apk` relative to the build copy. Retain the accepted signed APK and its checksum for delivery. Use the owner's key for any approved update.
 
-Run Expo Go from the repository's `mobile/` directory in a separate PowerShell session. Clear `FOODBRIDGE_ANDROID_RELEASE` in that session and use the existing USB launch workflow. [Windows and Expo Go setup](../README.md#test-mobile-authentication-on-android-13)
+Run Expo Go from the repository's `mobile/` directory in a separate PowerShell session. Clear `FOODBRIDGE_ANDROID_RELEASE` in that session and use the existing USB launch workflow. [Windows and Expo Go setup](https://github.com/amitg21/FoodBridge/blob/42ae8dad817b46552cead0bb0240531b16c409bc/README.md#test-mobile-authentication-on-android-13)
 
-## Current status
+## Published APK
 
-Railway Free is the intended ongoing plan. D4 closed on Railway Trial after private Linux and MySQL verification, public HTTPS checks, the hosted Expo Go walkthrough and persistence across an API redeploy. Resource samples fit the published Free ceilings. The actual Free transition, sleep and wake checks, and database restore validation are pending. [D4 acceptance](RAILWAY_DEPLOYMENT.md#d4-acceptance-on-railway-trial) · [Trial to Free handover](RAILWAY_DEPLOYMENT.md#trial-to-free-handover)
+The signed release passed the donor-to-recipient walkthrough on Android 13 over mobile data. The off-platform database backup and isolated restore were verified. Railway Free cutover remains open. [Operations and cutover](RAILWAY_DEPLOYMENT.md#trial-to-free-handover)
 
-D5 closed on 2026-12-20. Signed Android version code `7` passed the consolidated native module and signature checks. The owner confirmed the standalone mobile-data walkthrough on physical Android 13, including posting, reservation, handover, and exactly one confirmed pickup and history entry per account. The accepted APK and checksum are available for local delivery. Attaching the APK to a public release requires separate owner approval. The `v0.4.0` Expo Go walkthrough remains available from the source release. [D5 acceptance and local delivery](RAILWAY_DEPLOYMENT.md#d5-acceptance-and-local-delivery)
+[Signed APK on GitHub](https://github.com/amitg21/FoodBridge/releases/download/v0.4.0/FoodBridge-arm64-v7.apk)
