@@ -24,3 +24,11 @@ def local_demo(request: Request) -> bool:
             )
         )
     )
+
+
+def hosted_showcase(request: Request) -> bool:
+    return bool(getattr(request.app.state, "hosted", False))
+
+
+def showcase_workflow(request: Request) -> bool:
+    return hosted_showcase(request) or local_demo(request)

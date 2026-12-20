@@ -1,5 +1,7 @@
 from asyncio import Event, to_thread, wait_for
 from logging import getLogger
+from threading import Lock
+from time import monotonic
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -12,6 +14,25 @@ from app.services.reservation_expiry import sweep_expired
 
 logger = getLogger(__name__)
 BATCH_SIZE = 100
+
+
+class RequestMaintenance:
+    """Run cleanup after authenticated activity while allowing idle services to sleep."""
+
+    def __init__(self, database: Database) -> None:
+        self.database = database
+        self._lock = Lock()
+        self._next_run = 0.0
+
+    def run_if_due(self) -> None:
+        if not self._lock.acquire(blocking=False):
+            return
+        try:
+            if monotonic() >= self._next_run:
+                run_maintenance(self.database)
+                self._next_run = monotonic() + 60
+        finally:
+            self._lock.release()
 
 
 def prune_expired_credentials(database: Database) -> None:

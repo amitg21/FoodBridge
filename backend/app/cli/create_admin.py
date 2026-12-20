@@ -3,17 +3,22 @@ import sys
 import warnings
 from getpass import GetPassWarning, getpass
 
-from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.auth_security import AuthError, AuthLimits, Passwords
-from app.core.config import DatabaseSettings
+from app.core.config import (
+    DatabaseSettings,
+    hosted_requested,
+    load_showcase_database_settings,
+)
 from app.core.database import Database
 from app.schemas.auth import Account, NewAccount
 from app.services.auth import create_account
 
 
-def provision_admin(database: Database, account: NewAccount) -> Account:
+def provision_admin(
+    database: Database, account: NewAccount, *, hosted: bool = False
+) -> Account:
     if not account.email.rpartition("@")[2].endswith(".invalid"):
         raise AuthError(
             422,
@@ -26,11 +31,13 @@ def provision_admin(database: Database, account: NewAccount) -> Account:
         passwords.hash(account.password),
         account,
         role="ADMIN",
-        event="LOCAL_ADMIN_CREATED",
+        event="HOSTED_ADMIN_CREATED" if hosted else "LOCAL_ADMIN_CREATED",
     )
 
 
 def local_database() -> Database:
+    if hosted_requested():
+        raise AuthError(403, "FORBIDDEN", "Select --hosted in the hosted environment.")
     settings = DatabaseSettings()
     if (settings.host, settings.port, settings.name, settings.user) != (
         "127.0.0.1",
@@ -61,6 +68,14 @@ def local_database() -> Database:
     return database
 
 
+def hosted_database() -> Database:
+    database = Database(load_showcase_database_settings(), hosted=True)
+    if not database.is_ready() or not database.schema_is_current():
+        database.engine.dispose()
+        raise AuthError(503, "DEPENDENCY_UNAVAILABLE", "Hosted database is not ready.")
+    return database
+
+
 def read_password() -> str:
     with warnings.catch_warnings():
         # Abort rather than using the getpass fallback that can echo input.
@@ -78,10 +93,11 @@ def read_password() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Create a synthetic administrator in the local development database."
+        description="Create a synthetic administrator in the selected showcase database."
     )
     parser.add_argument("--email", required=True)
     parser.add_argument("--display-name", required=True)
+    parser.add_argument("--hosted", action="store_true")
     args = parser.parse_args(argv)
     try:
         account = NewAccount.model_validate(
@@ -91,9 +107,9 @@ def main(argv: list[str] | None = None) -> int:
                 "password": read_password(),
             }
         )
-        database = local_database()
+        database = hosted_database() if args.hosted else local_database()
         try:
-            created = provision_admin(database, account)
+            created = provision_admin(database, account, hosted=args.hosted)
         finally:
             database.engine.dispose()
     except GetPassWarning, EOFError, KeyboardInterrupt:
@@ -101,9 +117,9 @@ def main(argv: list[str] | None = None) -> int:
             "Administrator creation requires an interactive, non-echoing password prompt.",
             file=sys.stderr,
         )
-    except ValidationError, OSError:
+    except ValueError, OSError:
         print(
-            "Administrator input or local database settings are invalid.",
+            "Administrator input or database settings are invalid.",
             file=sys.stderr,
         )
     except AuthError as error:
@@ -116,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
             print(str(error), file=sys.stderr)
     except SQLAlchemyError:
         print(
-            "Administrator creation failed because the local database is unavailable.",
+            "Administrator creation failed because the database is unavailable.",
             file=sys.stderr,
         )
     else:

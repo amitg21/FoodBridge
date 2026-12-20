@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { createRequire, registerHooks } from 'node:module';
 import test from 'node:test';
 
 import { createMutationController, mutationIntent } from '../services/mutation-controller.ts';
@@ -26,6 +26,18 @@ const { generateOperationKey } = await import(source);
 hooks.deregister();
 const { native } = await import(expo);
 const { Platform } = await import(reactNative);
+
+test('standalone Android declares and locks the SDK-matched Expo Crypto module', () => {
+  const require = createRequire(import.meta.url);
+  const moduleName = 'expo-crypto';
+  const recommended = require('expo/bundledNativeModules.json')[moduleName];
+  const pinned = require('../package.json').dependencies[moduleName];
+  const { packages } = require('../package-lock.json');
+  assert.ok(recommended);
+  assert.equal(pinned, recommended.replace(/^~/, ''));
+  assert.equal(packages[''].dependencies[moduleName], pinned);
+  assert.equal(packages[`node_modules/${moduleName}`].version, pinned);
+});
 
 test('production key source calls the Android ExpoCrypto module and supplies its UUID to the controller', async () => {
   native.lookups.length = 0;

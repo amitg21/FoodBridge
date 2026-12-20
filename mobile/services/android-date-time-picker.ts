@@ -19,7 +19,7 @@ function nativePicker(mode: PickerMode) {
 }
 
 export async function openAndroidPicker(mode: PickerMode, value: number) {
-  // Expo Go SDK 58 includes the community picker. Use its Android module rather than adding a JS wrapper.
+  // Expo Go and the standalone build register the same community picker modules.
   const picker = nativePicker(mode);
   if (!picker) throw new Error('The native picker is unavailable.');
   // The dialog uses a neutral calendar so Android cannot silently normalize a skipped device-local time.

@@ -3,7 +3,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 
-from app.api.v1 import local_demo
+from app.api.v1 import showcase_workflow
 from app.core.database import Database
 from app.schemas.readiness import (
     ReadinessError,
@@ -26,9 +26,9 @@ def ready(request: Request) -> ReadinessResponse | JSONResponse:
         message = "Database is unavailable."
     elif request.app.state.auth is None:
         message = "Authentication is unavailable."
-    elif local_demo(request) and not database.schema_is_current():
+    elif showcase_workflow(request) and not database.schema_is_current():
         message = "The database schema needs to be updated."
-    elif local_demo(request) and request.app.state.otp_key is None:
+    elif showcase_workflow(request) and request.app.state.otp_key is None:
         message = "Pickup confirmation is unavailable."
     else:
         return ReadinessResponse()

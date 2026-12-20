@@ -1,5 +1,7 @@
 from base64 import urlsafe_b64decode, urlsafe_b64encode
+from os import environ
 from pathlib import Path
+from re import fullmatch
 from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, StringConstraints, field_validator
@@ -7,6 +9,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+SHOWCASE_SCHEMA = "foodbridge_showcase"
+SHOWCASE_APP_USER = "foodbridge_app"
+SHOWCASE_MIGRATION_USER = "foodbridge_migrate"
 
 
 class DatabaseSettings(BaseSettings):
@@ -53,6 +58,44 @@ class DemoSettings(BaseSettings):
         hide_input_in_errors=True,
     )
     demo_mode: bool = False
+
+
+class HostedSettings(BaseSettings):
+    # Railway process variables are authoritative. Never load local .env here.
+    model_config = SettingsConfigDict(
+        env_prefix="FOODBRIDGE_", hide_input_in_errors=True
+    )
+    hosted_mode: Literal["true"]
+    public_host: str
+
+    @field_validator("public_host")
+    @classmethod
+    def railway_public_host(cls, host: str) -> str:
+        if not fullmatch(
+            r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.up\.railway\.app", host
+        ):
+            raise ValueError("Use the generated Railway public hostname")
+        return host
+
+
+def hosted_requested() -> bool:
+    return (
+        environ.get("FOODBRIDGE_HOSTED_MODE", "false") != "false"
+        or "RAILWAY_ENVIRONMENT_ID" in environ
+    )
+
+
+def load_showcase_database_settings(*, migration: bool = False) -> DatabaseSettings:
+    HostedSettings()
+    settings = DatabaseSettings(
+        _env_file=None, _env_prefix="MIGRATION_DB_" if migration else "DB_"
+    )
+    user = SHOWCASE_MIGRATION_USER if migration else SHOWCASE_APP_USER
+    if not fullmatch(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.railway\.internal", settings.host
+    ) or (settings.port, settings.name, settings.user) != (3306, SHOWCASE_SCHEMA, user):
+        raise ValueError("Use the dedicated private Railway showcase database")
+    return settings
 
 
 class AuthSettings(BaseSettings):

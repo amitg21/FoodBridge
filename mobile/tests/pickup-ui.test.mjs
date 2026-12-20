@@ -120,7 +120,7 @@ test('owners edit Location beside its saved preview and members only preview it'
       session: { authorized: (request) => request('test-token') },
     }) },
     '../services/secure-operation-key': { generateOperationKey: () => 'location-change' },
-    './form': { Button: 'Button', Checks: 'Checks', Copy: 'Copy', Field: 'Field',
+    './form': { Button: 'Button', Checks: 'Checks', Copy: 'Copy',
       Heading: 'Heading', Message: 'Message', SectionLabel: 'SectionLabel' },
     './geography-fields': { LocationPicker: 'Picker' },
     './geography-map': { GeographyMap: 'Map' },
@@ -129,9 +129,12 @@ test('owners edit Location beside its saved preview and members only preview it'
     cursor = 0;
     return elements(PrimaryLocation({ saved, membership: {
       organisation: { id: 'org-id', type, verification_status: type === 'DONOR' ? 'PENDING' : 'VERIFIED', verification_version: 2 },
-      membership_role: role, location_review: { review_state: type === 'DONOR' ? 'SUBMITTED' : 'APPROVED',
-        primary: { city_id: 'real', marker: original.point } },
-    }, refreshed: async () => { saved = { label: 'New location', point: newPoint, publish_coarse_area: true }; } }));
+      membership_role: role, location_review: { review_state: !saved ? 'NOT_SUBMITTED' : type === 'DONOR' ? 'SUBMITTED' : 'APPROVED',
+        primary: saved ? { city_id: 'real', marker: saved.point } : null },
+    }, refreshed: async () => {
+      const { label, fixture, publish_coarse_area } = submissions.at(-1);
+      saved = { label, point: { latitude: fixture.latitude, longitude: fixture.longitude }, publish_coarse_area };
+    } }));
   }
   const control = (nodes, type) => nodes.find((entry) => entry.type === type)?.props;
   const button = (nodes, label) => nodes.find((entry) => entry.type === 'Button' && entry.props.label === label)?.props;
@@ -145,11 +148,10 @@ test('owners edit Location beside its saved preview and members only preview it'
   nodes = render();
   assert.equal(control(nodes, 'Map'), undefined);
   assert.deepEqual(control(nodes, 'Picker').initialPoint, original.point);
-  assert.equal(control(nodes, 'Field').label, 'Location name');
-  assert.equal(control(nodes, 'Field').value, original.label);
+  assert.equal(control(nodes, 'Field'), undefined);
   assert.deepEqual(control(nodes, 'Checks').values, ['publish']);
   assert.equal(button(nodes, 'Confirm location').disabled, true);
-  control(nodes, 'Field').onChangeText('Updated entrance');
+  control(nodes, 'Checks').onChange([]);
   assert.equal(button(render(), 'Confirm location').disabled, false);
   button(nodes, 'Cancel location changes').onPress();
   assert.deepEqual(control(render(), 'Map').pin.point, original.point);
@@ -158,11 +160,10 @@ test('owners edit Location beside its saved preview and members only preview it'
   nodes = render();
   const fixture = { source: 'real', ...newPoint };
   control(nodes, 'Picker').onChange(newPoint);
-  control(nodes, 'Field').onChangeText('New location');
   button(render(), 'Confirm location').onPress();
   await setImmediate();
-  assert.deepEqual(submissions, [{ fixture, expected_verification_version: 2, label: 'New location', publish_coarse_area: true }]);
-  assert.deepEqual(control(render(), 'Map').pin, { point: newPoint, label: 'New location' });
+  assert.deepEqual(submissions, [{ fixture, expected_verification_version: 2, label: original.label, publish_coarse_area: true }]);
+  assert.deepEqual(control(render(), 'Map').pin, { point: newPoint, label: original.label });
   button(render(), 'Change location').onPress();
   assert.equal(button(render(), 'Confirm location').disabled, true);
 
@@ -174,6 +175,17 @@ test('owners edit Location beside its saved preview and members only preview it'
   button(nodes, 'Change location').onPress();
   assert.equal(control(donor(), 'Checks'), undefined);
   assert.equal(button(donor(), 'Confirm location').disabled, true);
+
+  saved = null;
+  slots.length = 0;
+  nodes = donor();
+  assert.equal(control(nodes, 'Field'), undefined);
+  assert.equal(button(nodes, 'Confirm location').disabled, true);
+  control(nodes, 'Picker').onChange(original.point);
+  button(donor(), 'Confirm location').onPress();
+  await setImmediate();
+  assert.deepEqual(submissions.at(-1), { fixture: { source: 'real', ...original.point },
+    expected_verification_version: 2, label: 'Primary location', publish_coarse_area: false });
 });
 
 test('the donation shows the code controls inline only for fresh, active and writable pickups', () => {

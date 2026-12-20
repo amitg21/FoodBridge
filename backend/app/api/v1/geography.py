@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
 
-from app.api.v1 import local_demo
+from app.api.v1 import local_demo, showcase_workflow
 from app.api.v1.auth import Authentication, AuthRoute, CurrentUser
 from app.core.auth_security import AuthError
 from app.schemas.geography import (
@@ -53,7 +53,7 @@ def place_search(
     user: CurrentUser,
     request: Request,
 ) -> list[PlaceSearchResult]:
-    if not local_demo(request):
+    if not showcase_workflow(request):
         raise not_found()
     if user.role not in {"DONOR", "RECIPIENT"}:
         raise forbidden()
@@ -88,7 +88,7 @@ def discover_recipients(
     request: Request,
 ) -> RecipientOrganisationPage:
     reject_duplicate_filters(request)
-    return RecipientDiscovery(auth.database, demo_mode=local_demo(request)).read(
+    return RecipientDiscovery(auth.database, demo_mode=showcase_workflow(request)).read(
         user.id, filters
     )
 
@@ -102,7 +102,7 @@ def discover_recipient(
     request: Request,
 ) -> RecipientOrganisationCard:
     reject_duplicate_filters(request)
-    page = RecipientDiscovery(auth.database, demo_mode=local_demo(request)).read(
+    page = RecipientDiscovery(auth.database, demo_mode=showcase_workflow(request)).read(
         user.id,
         filters.model_copy(update={"limit": 1, "offset": 0}),
         recipient_id,

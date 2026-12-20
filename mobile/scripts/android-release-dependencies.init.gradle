@@ -1,0 +1,26 @@
+gradle.beforeProject { project ->
+    if (project.rootProject.name == 'FoodBridge') {
+        project.configurations.configureEach {
+            resolutionStrategy.eachDependency { dependency ->
+                if (dependency.requested.group == 'com.google.android.material' &&
+                    dependency.requested.name == 'material' &&
+                    dependency.requested.version == '1.12.0') {
+                    dependency.useVersion('1.13.0')
+                    dependency.because('Material Components 1.13.0 is available in the offline Android build cache')
+                }
+                if (dependency.requested.group == 'androidx.transition' &&
+                    dependency.requested.name == 'transition' &&
+                    dependency.requested.version == '1.5.0') {
+                    dependency.useVersion('1.6.0')
+                    dependency.because('AndroidX Transition 1.6.0 is available in the offline Android build cache')
+                }
+                if (dependency.requested.group == 'androidx.fragment' &&
+                    dependency.requested.name == 'fragment' &&
+                    dependency.requested.version == '1.5.4') {
+                    dependency.useVersion('1.8.9')
+                    dependency.because('Align with the Fragment version used by react-native-screens')
+                }
+            }
+        }
+    }
+}

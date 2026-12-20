@@ -19,6 +19,7 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
   const router = useRouter();
   const [data, setData] = useState<OrganisationState>({ kind: 'loading' });
   const [name, setName] = useState('');
+  const [editingName, setEditingName] = useState(false);
   const [error, setError] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -28,6 +29,7 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
   const load = useCallback(async () => {
     const request = ++ticket.current;
     setData({ kind: 'loading' });
+    setEditingName(false);
     setError('');
     setSubmitted(false);
     try {
@@ -64,17 +66,18 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
     if (saving.current || (mode !== 'onboard' && mode !== 'owner')) return;
     setSubmitted(true);
     setError('');
-    if (invalidName) return;
+    if (membership && invalidName) return;
     saving.current = true;
     const request = ++ticket.current;
     setBusy(true);
     try {
       const organisation = await session.authorized((access) => membership
         ? api.renameOrganisation(access, membership.organisation.id, name.trim())
-        : api.createOrganisation(access, name.trim(), role));
+        : api.createOrganisation(access, account.display_name, role));
       if (ticket.current === request) {
         setData({ kind: 'ready', membership: membership ? { ...membership, organisation } : { organisation, membership_role: 'OWNER' } });
         setName(organisation.name);
+        setEditingName(false);
         setSubmitted(false);
       }
     } catch (failure) {
@@ -87,10 +90,7 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
 
   if (!membership) return <Card>
     <Heading>{role === 'DONOR' ? 'Set up your donor profile' : 'Set up your organisation'}</Heading>
-    <Copy>{role === 'DONOR' ? 'Choose the name recipients will see on your donations.' :
-      'Create your recipient organisation to request verification.'}</Copy>
-    <Field label={role === 'DONOR' ? 'Donor display name' : 'Organisation name'} value={name} onChangeText={setName} editable={!busy} maxLength={160}
-      error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
+    <Copy>{account.display_name}</Copy>
     {error ? <Message tone="error">{error} Check whether an organisation already exists before resubmitting.</Message> : null}
     <Button label={busy ? 'Creating…' : role === 'DONOR' ? 'Create donor profile' : 'Create organisation'} busy={busy} onPress={() => void save()} />
     {error ? <Button label="Check for an existing organisation" secondary disabled={busy} onPress={() => void load()} /> : null}
@@ -109,12 +109,18 @@ function OrganisationPanel({ account, role }: { account: Account; role: Organisa
     </>)}
     <Button label={needsLocation && mode === 'owner' ? 'Set location' : 'View location'} secondary
       onPress={() => router.push('/primary-location')} />
-    {mode === 'owner' && <>
-      <Field label={role === 'DONOR' ? 'Donor display name' : 'Organisation name'} value={name} onChangeText={setName} editable={!busy} maxLength={160}
+    {mode === 'owner' && (editingName ? <>
+      <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={160}
         error={submitted && invalidName ? 'Enter a name with 1–160 characters.' : undefined} />
       <Button label={busy ? 'Saving…' : 'Save name'} busy={busy}
         disabled={name.trim() === membership.organisation.name} onPress={() => void save()} />
-    </>}
+      <Button label="Cancel name changes" secondary disabled={busy} onPress={() => {
+        setName(membership.organisation.name);
+        setEditingName(false);
+        setSubmitted(false);
+        setError('');
+      }} />
+    </> : <Button label="Edit organisation name" secondary onPress={() => setEditingName(true)} />)}
     {error ? <Message tone="error">{error}</Message> : null}
     {verification && !verified && <>
       <Button label="Refresh verification status" secondary disabled={busy} onPress={() => void load()} />

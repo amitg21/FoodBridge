@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { Children, isValidElement } from 'react';
 import ts from 'typescript';
 
@@ -32,11 +33,23 @@ function organisationScreen(role, membershipRole = 'OWNER') {
   const account = { id: 'test-account', role, display_name: 'Synthetic Test Account' };
   const requests = [];
   const paths = [];
+  const creates = [];
+  const renames = [];
+  const organisation = (name, status, index) => ({ id: 'test-organisation', type: role, name,
+    verification_status: status, verification_version: index + 1 });
   const api = {
     ownOrganisation() {
       const request = Promise.withResolvers();
       requests.push(request);
       return request.promise;
+    },
+    async createOrganisation(access, name, type) {
+      creates.push({ access, name, type });
+      return organisation(name, 'PENDING', 0);
+    },
+    async renameOrganisation(access, id, name) {
+      renames.push({ access, id, name });
+      return organisation(name, 'VERIFIED', 0);
     },
   };
   const session = { authorized: (request) => request('synthetic-token') };
@@ -80,13 +93,19 @@ function organisationScreen(role, membershipRole = 'OWNER') {
     render,
     requests,
     paths,
+    creates,
+    renames,
     focus: () => focusEffect(),
+    async resolveEmpty() {
+      const request = requests.at(-1);
+      request.resolve(null);
+      await request.promise;
+    },
     async resolve(status, index = requests.length - 1, reviewState = 'SUBMITTED') {
       const request = requests[index];
       request.resolve({
         membership_role: membershipRole,
-        organisation: { id: 'test-organisation', type: role, name: 'Synthetic Test Organisation',
-          verification_status: status, verification_version: index + 1 },
+        organisation: organisation('Synthetic Test Organisation', status, index),
         location_review: { review_state: reviewState, verification_version: index + 1, primary: null },
       });
       await request.promise;
@@ -97,6 +116,22 @@ function organisationScreen(role, membershipRole = 'OWNER') {
 const refresh = 'Refresh verification status';
 const findButton = (nodes, label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label);
 const findBadge = (nodes) => nodes.find(({ props }) => props.accessibilityLabel === 'Organisation verified');
+
+test('donor and recipient setup use the registered name without asking for it again', async () => {
+  for (const [role, createButton] of [['DONOR', 'Create donor profile'], ['RECIPIENT', 'Create organisation']]) {
+    const screen = organisationScreen(role);
+    screen.focus();
+    await screen.resolveEmpty();
+    const nodes = screen.render();
+    assert.ok(nodes.some(({ type, props }) => type === 'Copy' && props.children === 'Synthetic Test Account'));
+    assert.equal(nodes.some(({ type }) => type === 'Field'), false);
+    findButton(nodes, createButton).props.onPress();
+    await setImmediate();
+    assert.deepEqual(screen.creates, [{ access: 'synthetic-token', name: 'Synthetic Test Account', type: role }]);
+    assert.ok(findButton(screen.render(), 'Set location'));
+    assert.equal(screen.render().some(({ type }) => type === 'Field'), false);
+  }
+});
 
 test('unsubmitted organisations see setup instructions ahead of administrator review', async () => {
   const screen = organisationScreen('RECIPIENT');
@@ -122,7 +157,8 @@ for (const membership of ['OWNER', 'MEMBER']) {
     assert.equal(badge.props.style.backgroundColor, colors.soft);
     assert.equal(badge.props.style.color, colors.primaryDark);
     assert.equal(findButton(nodes, refresh), undefined);
-    assert.equal(Boolean(findButton(nodes, 'Save name')), membership === 'OWNER');
+    assert.equal(Boolean(findButton(nodes, 'Edit organisation name')), membership === 'OWNER');
+    assert.equal(nodes.some(({ type }) => type === 'Field'), false);
   });
 }
 
@@ -180,23 +216,39 @@ test('donor management always links to Location without verification controls', 
     const nodes = screen.render();
     assert.equal(findBadge(nodes), undefined);
     assert.equal(findButton(nodes, refresh), undefined);
-    assert.ok(findButton(nodes, 'Save name'));
+    assert.ok(findButton(nodes, 'Edit organisation name'));
     assert.ok(nodes.every(({ props }) => !/verification/i.test(String(props.children))));
     findButton(nodes, 'View location').props.onPress();
     assert.deepEqual(screen.paths, ['/primary-location']);
   }
 });
 
-function renderOrganisationDashboard(screen, type, status) {
-  const account = { id: 'test-owner', role: type };
+test('an existing owner can explicitly edit the organisation name', async () => {
+  const screen = organisationScreen('RECIPIENT');
+  screen.focus();
+  await screen.resolve('VERIFIED');
+  findButton(screen.render(), 'Edit organisation name').props.onPress();
+  const field = screen.render().find(({ type }) => type === 'Field');
+  assert.equal(field.props.label, 'Organisation name');
+  assert.equal(field.props.value, 'Synthetic Test Organisation');
+  field.props.onChangeText('Updated Test Organisation');
+  findButton(screen.render(), 'Save name').props.onPress();
+  await setImmediate();
+  assert.deepEqual(screen.renames, [{ access: 'synthetic-token', id: 'test-organisation', name: 'Updated Test Organisation' }]);
+  assert.equal(screen.render().some(({ type }) => type === 'Field'), false);
+});
+
+function renderOrganisationDashboard(screen, type, status, data) {
+  const account = { id: 'test-owner', role: type, display_name: 'Registration name', email: 'registered@example.test' };
   const organisation = { id: 'test-organisation', name: 'Test organisation', type, verification_status: status };
-  const membership = { organisation, membership_role: 'OWNER', location_review: { review_state: 'APPROVED' } };
-  const view = { scope: { epoch: 1 }, lookup: { fresh: true }, access: supplyDemandAccess(account, membership, true),
+  const membership = status === null ? null :
+    { organisation, membership_role: 'OWNER', location_review: { review_state: 'APPROVED' } };
+  const view = { scope: { epoch: 1 }, lookup: { fresh: true, checked: true }, access: supplyDemandAccess(account, membership, true),
     supplyDemand: { scope: { membership: () => ({ value: membership }) } } };
   const form = Object.fromEntries(
     ['Busy', 'Button', 'Card', 'Checks', 'Copy', 'Field', 'Heading', 'Message', 'Screen', 'SectionLabel', 'Tag'].map((name) => [name, name]),
   );
-  const workflow = { useWorkflowAccess: () => view, useWorkflowDetail: () => ({}) };
+  const workflow = { useWorkflowAccess: () => view, useWorkflowDetail: () => ({ data }) };
   const session = { useSession: () => ({ api: {}, session: {}, state: { status: 'signed-in', account } }) };
   const common = {
     'expo-router': { useRouter: () => ({}) },
@@ -220,9 +272,38 @@ function renderOrganisationDashboard(screen, type, status) {
     '../../../components/use-workflow': workflow, '../../../constants/theme': { colors },
     '../../../services/form-policy': { recipientVerification }, '../../../services/session-provider': session,
   });
-  const panel = elements(Profile()).find(({ type }) => typeof type === 'function');
+  const nodes = elements(Profile());
+  if (!membership) return nodes;
+  const panel = nodes.find(({ type }) => typeof type === 'function');
   return elements(panel.type(panel.props));
 }
+
+test('Home distinguishes the number of active pickups from the number of available listings', () => {
+  const nodes = renderOrganisationDashboard('Home', 'DONOR', 'PENDING', {
+    role: 'DONOR', activity: { active_pickups: 0, active_listings: 2 }, confirmed_pickups: 0,
+  });
+  assert.ok(nodes.some(({ type, props }) => type === 'Tag' && props.children.join('') === '0 active pickups'));
+  assert.ok(nodes.some(({ type, props }) => type === 'Copy' && props.children === '2 donations available'));
+});
+
+test('Profile uses the registered email as the default for its single contact email field', () => {
+  for (const email of [null, 'pickup@example.test']) {
+    const nodes = renderOrganisationDashboard('Profile', 'RECIPIENT', 'VERIFIED', {
+      name: 'Pickup contact', email, phone: null, share_phone: false,
+    });
+    assert.ok(nodes.some(({ props }) => props.label === 'Organisation name' && props.value === 'Test organisation'));
+    assert.ok(nodes.some(({ props }) => props.label === 'Contact name' && props.value === 'Pickup contact'));
+    assert.deepEqual(nodes.filter(({ props }) => /email/i.test(props.label ?? ''))
+      .map(({ props }) => [props.label, props.value]), [['Email address', email ?? 'registered@example.test']]);
+  }
+});
+
+test('Profile shows the registered organisation name and email before setup is complete', () => {
+  const nodes = renderOrganisationDashboard('Profile', 'DONOR', null);
+  assert.ok(nodes.some(({ props }) => props.label === 'Organisation name' && props.value === 'Registration name'));
+  assert.ok(nodes.some(({ props }) => props.label === 'Email address' && props.value === 'registered@example.test'));
+  assert.ok(findButton(nodes, 'Set up your profile'));
+});
 
 for (const screen of ['Home', 'Profile']) {
   test(screen + ' only exposes verification badges for recipient organisations', () => {
