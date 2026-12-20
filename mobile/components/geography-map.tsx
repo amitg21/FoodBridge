@@ -8,11 +8,20 @@ import { Button, Message } from './form';
 
 export type MapPin = { id: string; label: string; point: GeoPoint };
 
-export function GeographyMap({ centre, pins, selected, onSelect, pin, zoomSpan }: {
+export type GeographyMapProps = {
   centre: GeoPoint; pins: readonly MapPin[]; selected?: string; onSelect?: (id: string) => void;
   pin?: { point?: GeoPoint; label?: string; onMove?: (point: GeoPoint) => void };
   zoomSpan?: number;
-}) {
+  cameraRevision?: number;
+};
+
+export function GeographyMap(props: GeographyMapProps) {
+  const { centre, cameraRevision } = props;
+  const key = cameraRevision === undefined ? undefined : `${centre.latitude}/${centre.longitude}/${cameraRevision}`;
+  return <GoogleGeographyMap key={key} {...props} />;
+}
+
+function GoogleGeographyMap({ centre, pins, selected, onSelect, pin, zoomSpan }: GeographyMapProps) {
   const supported = Platform.OS === 'android';
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);

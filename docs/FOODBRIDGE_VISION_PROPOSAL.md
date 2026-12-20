@@ -6,7 +6,7 @@
 
 When this vision was approved, the implementation baseline was `amitg21/FoodBridge` on `develop` at `b356a2b9ab8135c9211d4cb2ffad7f687807836a`. Checkpoints 1 and 2 had been accepted and frozen. The accepted evidence was 666 backend tests, 116 mobile tests, 25/25 physical Android checks, both MySQL schemas at `0008 (head)`, and 244 development rows preserved across ten application tables. Backup restoration remained untested, the original Android Back failure cause remained unconfirmed, and dependency updates were deferred. [Checkpoint 1](SHOWCASE_CHECKPOINT_1.md) · [Checkpoint 2](SHOWCASE_CHECKPOINT_2.md)
 
-The current accepted baseline includes Checkpoints 1 through 4. The handoff records the branch tips, schema revision and verification evidence for Checkpoint 5 planning. [Checkpoint 5 handoff](CHECKPOINT_5_HANDOFF.md)
+The accepted portfolio baseline now includes Checkpoints 1 through 5 and is tagged `v0.4.0`. The original handoff preserves the planning baseline. The standalone APK uses the separate hosting and device acceptance plan. [Checkpoint 5 handoff](CHECKPOINT_5_HANDOFF.md) · [Checkpoint 5 acceptance](SHOWCASE_CHECKPOINT_5.md) · [Hosted Android plan](ANDROID_APK_HOSTED_PLAN.md)
 
 ## Requirements traceability matrix
 
@@ -65,6 +65,8 @@ The Checkpoint 5 scope amendment changes rows **5, 7–8, 10, 15–16, 18, 20, 2
 | `README.md`, `ARCHITECTURE.md` and `DECISIONS.md` | README and decisions assign dashboards/polish to Checkpoint 4. The prototype's `home.tsx` handles organisation onboarding, not data dashboards. | Name it onboarding in active docs. Add dedicated scoped Home dashboards in Checkpoint 5. Update cross-references once the roadmap is approved. |
 
 ## Approved roadmap scope and acceptance criteria
+
+This table records the original checkpoint scope. The final Checkpoint 5 amendments cover whole donations, one saved location and recipient-only verification. Use the acceptance record for the released walkthrough and final results. [Checkpoint 5 acceptance](SHOWCASE_CHECKPOINT_5.md)
 
 | Checkpoint | Deliverables | Acceptance |
 | --- | --- | --- |

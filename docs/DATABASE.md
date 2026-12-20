@@ -8,6 +8,10 @@ Development and disposable MySQL reached `0009` for Checkpoint 3 with no Alembic
 
 Development and disposable MySQL reached `0010` for Checkpoint 4 with clean Alembic comparisons. The guarded development upgrade preserved 417 rows across 13 original tables and verified the protected backup coverage and SHA-256. [Checkpoint 4 evidence](SHOWCASE_CHECKPOINT_4.md)
 
+The `v0.4.0` local showcase uses schema revision `0013`. The final disposable MySQL run reported a clean Alembic comparison. The `app` and `test` migration targets guard the dedicated local schemas. The hosted operator CLI selects target `showcase` on a fresh `foodbridge_showcase` schema. It verifies the private MySQL endpoint and authenticated migration identity and supports forward upgrade, head verification and schema comparison. The API has a separate DML-only account and leaves no pooled idle connections. [Checkpoint 5 acceptance](SHOWCASE_CHECKPOINT_5.md) · [Railway runbook](RAILWAY_DEPLOYMENT.md)
+
+The owner confirmed D3's Windows test schema at `0013`. D4 verified a fresh private Railway MySQL 8.4.13 schema at `0013`, the effective separate grants, and a locked migration account after the upgrade. The hosted workflow passed, and active and completed records were visible after the API redeploy. [D4 acceptance](RAILWAY_DEPLOYMENT.md#d4-acceptance-on-railway-trial)
+
 ## Checkpoint 5 whole donations
 
 Revision `0011` adds ordered `donations.food_items` JSON for synthetic donations. The array has one to ten objects with a name and optional category. A whole donation uses a null legacy name, category and total. Legacy counters stay zero on new listings and are used only by legacy data and compatibility handlers. New reservation rows have no serving quantity. The generated `whole_slot` is one for new active or completed reservations. Unique `(donation_id, whole_slot)` guards the complete listing across all recipients and allows terminal cancellation and expiry records to coexist.

@@ -24,7 +24,9 @@ function ProfileRow({ icon, title, caption, onPress, danger = false }: {
   </Pressable>;
 }
 
-function OrganisationProfile({ membership, view }: { membership: Membership; view: ScopedView }) {
+function OrganisationProfile({ membership, view, registeredEmail }: {
+  membership: Membership; view: ScopedView; registeredEmail: string;
+}) {
   const { api, session } = useSession();
   const router = useRouter();
   const { refresh, lookup } = view;
@@ -72,22 +74,23 @@ function OrganisationProfile({ membership, view }: { membership: Membership; vie
     {verification && <Tag tone={verification.state === 'VERIFIED' ? 'success' : 'neutral'}>
       {verification.state === 'VERIFIED' ? 'Verified organisation' : verification.title}
     </Tag>}
-    <Copy>{organisation.name} · {donor ? 'Donor' : 'Recipient'}</Copy>
+    <Copy>{donor ? 'Donor' : 'Recipient'}</Copy>
     <Card>
       <View style={styles.cardHeading}>
-        <Text style={styles.label}>Contact details</Text>
+        <Text style={styles.label}>Name and contact info</Text>
         {canEdit && !draft && <Pressable style={styles.edit} accessibilityRole="button" onPress={() => {
           if (contact) setDraft(contact);
           setNotice('');
         }}><Text style={styles.editText}>Edit</Text></Pressable>}
       </View>
+      <ContactValue label="Organisation name" value={organisation.name} />
       {contactError ? <Message tone="error">{contactError}</Message> : !contact && <Busy label="Loading contact details" />}
       {draft && canEdit ? <>
-        <Field label="Name" value={draft.name ?? ''} maxLength={160} editable={!busy}
+        <Field label="Contact name" value={draft.name ?? ''} maxLength={160} editable={!busy}
           onChangeText={(name) => setDraft({ ...draft, name })} />
         <Field label="Phone number" value={draft.phone ?? ''} maxLength={24} keyboardType="phone-pad" editable={!busy}
           onChangeText={(phone) => setDraft({ ...draft, phone })} />
-        <Field label="Email address" value={draft.email ?? ''} maxLength={254} keyboardType="email-address"
+        <Field label="Email address" value={draft.email ?? registeredEmail} maxLength={254} keyboardType="email-address"
           autoCapitalize="none" autoCorrect={false} editable={!busy} onChangeText={(email) => setDraft({ ...draft, email })} />
         <Checks label="Pickup phone sharing" values={draft.share_phone ? ['phone'] : []} disabled={busy}
           options={[{ value: 'phone', label: 'Share phone with the assigned pickup partner' }]}
@@ -97,11 +100,13 @@ function OrganisationProfile({ membership, view }: { membership: Membership; vie
           <Button label="Cancel" secondary disabled={busy} onPress={() => { setDraft(undefined); setNotice(''); }} />
           <Button label="Save changes" busy={busy} onPress={() => void save()} />
         </View>
-      </> : contact && <>
-        <ContactValue label="Name" value={contact.name} />
-        <ContactValue label="Phone number" value={contact.phone} />
-        <ContactValue label="Email address" value={contact.email} last />
-        {contact.share_phone && <Copy>Phone sharing is on for active pickups.</Copy>}
+      </> : <>
+        {contact && <>
+          <ContactValue label="Contact name" value={contact.name} />
+          <ContactValue label="Phone number" value={contact.phone} />
+        </>}
+        <ContactValue label="Email address" value={contact?.email ?? registeredEmail} last />
+        {contact?.share_phone && <Copy>Phone sharing is on for active pickups.</Copy>}
       </>}
     </Card>
     <ProfileRow icon="place" title="Location" caption={contact?.primary_location_label ?? 'Set or change your location'}
@@ -121,14 +126,23 @@ export default function ProfileScreen() {
   const { state, session } = useSession();
   const view = useWorkflowAccess();
   if (state.status !== 'signed-in') return null;
+  const { account } = state;
   const membership = view.scope && view.supplyDemand.scope.membership().value;
   return <Screen aboveTabs>
     <Heading>Profile</Heading>
-    {membership && view.scope ? <OrganisationProfile key={view.scope.epoch} membership={membership} view={{ ...view, scope: view.scope }} /> :
+    {membership && view.scope ? <OrganisationProfile key={view.scope.epoch} membership={membership}
+      view={{ ...view, scope: view.scope }} registeredEmail={account.email} /> :
       view.lookup.error ? <>
         <Message tone="error">{view.lookup.error}</Message>
         <Button label="Try again" secondary onPress={() => void view.refresh()} />
-      </> : view.lookup.checked ? <Button label="Set up your profile" onPress={() => router.push('/manage-organisation')} /> :
+      </> : view.lookup.checked ? <>
+        <Card>
+          <Text style={styles.label}>Name and contact info</Text>
+          <ContactValue label="Organisation name" value={account.display_name} />
+          <ContactValue label="Email address" value={account.email} last />
+        </Card>
+        <Button label="Set up your profile" onPress={() => router.push('/manage-organisation')} />
+      </> :
         <Busy label="Loading profile" />}
     <ProfileRow icon="logout" title="Sign out" danger onPress={() => void session.logout()} />
   </Screen>;

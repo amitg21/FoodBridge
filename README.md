@@ -1,11 +1,11 @@
 # FoodBridge
 **Bridging surplus and need.** FoodBridge connects food donors with nearby verified recipient organisations. A donor posts surplus food, a recipient reserves the whole donation, and a six-digit code confirms the handover.
 
+**`v0.4.0` is the Checkpoint 5 source release.** The Android walkthrough passed on Expo Go. The redesign adds role-specific Home dashboards, editable profile contact details, optional phone sharing during pickups and a single saved location. The backend also passed hosted showcase acceptance on Railway Trial. The signed APK is tracked separately. [GitHub release](https://github.com/amitg21/FoodBridge/releases/tag/v0.4.0) · [Checkpoint 5 acceptance](docs/SHOWCASE_CHECKPOINT_5.md) · [D4 acceptance](docs/RAILWAY_DEPLOYMENT.md#d4-acceptance-on-railway-trial)
+
 **Checkpoint 4 accepted on 2026-12-12.** Both roles configure a validated primary location, discover eligible organisations or donations in map and list views, and use authorised directions tied to the original pickup. The Android walkthrough passed and both MySQL schemas reached `0010`. The development migration preserved 417 rows across 13 original tables. [Checkpoint 4 acceptance](docs/SHOWCASE_CHECKPOINT_4.md)
 
 **Checkpoint 3 accepted and frozen on 2026-12-11.** At that checkpoint, verified donor owners issued OTPs and verified recipient owners confirmed simulated pickup exactly once. Donors manage actionable listings in Donations and view completed, expired, cancelled and closed listings in History. A valid donor OTP can return after backgrounding or switching back to the issuing account once the server confirms it is current. Both MySQL schemas reached `0009`, the latest mobile regression passed 124 tests, and all ten final Android retention checks passed. [Roadmap](ROADMAP.md#active-roadmap--direct-pickup-showcase) · [Checkpoint 3 acceptance](docs/SHOWCASE_CHECKPOINT_3.md) · [Checkpoint 2 acceptance](docs/SHOWCASE_CHECKPOINT_2.md)
-
-**Checkpoint 5 passed the Android walkthrough.** The redesigned app opens on role-specific Home dashboards with confirmed pickup totals and recent activity. Profile has editable contact details, optional pickup phone sharing and a Location screen with inline map editing. [Checkpoint 5 acceptance](docs/SHOWCASE_CHECKPOINT_5.md) · [Product specification](docs/PROJECT_SPEC.md#approved-product-vision) · [Approved requirements and final screen inventory](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
 
 ## Showcase walkthrough
 
@@ -117,7 +117,11 @@ The first request checks the process. The second checks MySQL, authentication co
 
 ### Standalone Android configuration
 
-The repository defines the Android application ID as `com.amitg21.foodbridge` and includes the launcher icon. A standalone build requires a FoodBridge HTTPS API endpoint and a Google Maps SDK key restricted to the application ID and signing certificate. Supply the URL as `EXPO_PUBLIC_API_BASE_URL` and the key as `FOODBRIDGE_ANDROID_MAPS_KEY` in the build environment. Set `FOODBRIDGE_ANDROID_RELEASE=1` to require these settings during config evaluation. The current backend walkthrough runs on the local loopback connection with fictional data. A hosted service and a signed installable build have separate acceptance. [Expo Maps configuration](https://docs.expo.dev/versions/v58.0.0/sdk/map-view/)
+The owner confirmed D3 local acceptance on Windows with 740 backend and 143 mobile tests passing. D4 closed on Railway Trial after the private Linux and MySQL checks, public HTTPS, a hosted walkthrough in Expo Go and persistence after an API redeploy. Donors and recipients can register in the hosted portfolio showcase. Recipients need administrator approval before browsing or reserving. The recurring Free transition remains open. [Railway runbook](docs/RAILWAY_DEPLOYMENT.md#d4-acceptance-on-railway-trial)
+
+D5 closed on 2026-12-20. The signed ARM64 APK uses package `com.amitg21.foodbridge`, version name `0.4.0` and Android version code `7`. It uses MapLibre with keyless OpenFreeMap tiles and the hosted Railway HTTPS API. On physical Android 13, the owner confirmed posting, reservation, code-confirmed handover, and one new history entry and confirmed pickup on each account. The [D5 acceptance record](docs/RAILWAY_DEPLOYMENT.md#d5-acceptance-and-local-delivery) lists the APK filename, SHA-256 and installation steps.
+
+The default Expo Go walkthrough uses `react-native-maps`, the loopback API, and fictional data. For a standalone Android build, `FOODBRIDGE_ANDROID_RELEASE=1` selects the tested MapLibre renderer and requires an HTTPS `EXPO_PUBLIC_API_BASE_URL` ending in `/api/v1`. The build generates an unsigned ARM64 APK that can be signed separately with the owner's FoodBridge key. [Windows build from source](docs/ANDROID_APK_HOSTED_PLAN.md#windows-build-from-source)
 
 Gate 0 was verified on 2026-11-29 with Expo Go on a physical Android 13 phone using USB. The phone reported successful connectivity, a stopped backend and recovery after restarting FastAPI. See the [roadmap](ROADMAP.md#phase-0--foundation-week-1) for the regression results.
 

@@ -28,6 +28,7 @@ function Dashboard({ view, membership, role }: { view: ScopedView; membership: M
   const verification = recipientVerification(membership.organisation);
   const verified = verification?.state === 'VERIFIED';
   const active = data?.active_pickup;
+  const activePickups = data?.activity.active_pickups ?? 0;
   const donor = role === 'DONOR';
   const pending = verification?.state === 'PENDING';
   const donorRestricted = donor && !isDonorActive(membership.organisation);
@@ -61,7 +62,9 @@ function Dashboard({ view, membership, role }: { view: ScopedView; membership: M
     {stale && <Message>Showing last confirmed data from {new Date(data.server_time).toLocaleString()}.</Message>}
     {!data && !failure && <Busy label="Loading your Home summary." />}
     {data && !pending && <Card style={styles.highlight}>
-      <View style={styles.between}><SectionLabel>Current activity</SectionLabel><Tag>{data.activity.active_pickups} active</Tag></View>
+      <View style={styles.between}><SectionLabel>Current activity</SectionLabel>
+        <Tag>{activePickups} active {activePickups === 1 ? 'pickup' : 'pickups'}</Tag>
+      </View>
       {active ? <>
         <Text style={styles.partner}>{active.organisation_name}</Text>
         <Copy>{foodItemNames(active.items)} · Pickup by {displayLocalTime(active.expires_at)}</Copy>

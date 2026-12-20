@@ -4,6 +4,7 @@ import { Keyboard, Linking, StyleSheet, Text } from 'react-native';
 
 import { colors } from '../constants/theme';
 import { authMessage } from '../services/form-policy';
+import { pinPoint } from '../services/geography-contracts';
 import type { GeoPoint, placeResults } from '../services/geography-contracts';
 import { useSession } from '../services/session-provider';
 import { Button, Copy, Field, Message } from './form';
@@ -17,14 +18,14 @@ export function RealPlacePicker({ centre, disabled, point, onMove, zoomSpan = 20
   const { api, session } = useSession();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Place[]>([]);
-  const [focusedPlace, setFocusedPlace] = useState<Place>();
+  const [focus, setFocus] = useState<{ place: Place; revision: number }>();
   const [pinLabel, setPinLabel] = useState<string>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
   const pending = useRef(false);
   const term = query.trim();
-  const mapCentre = focusedPlace?.point ?? centre;
+  const mapCentre = focus?.place.point ?? centre;
 
   useFocusEffect(useCallback(() => () => {
     generation.current += 1;
@@ -32,8 +33,12 @@ export function RealPlacePicker({ centre, disabled, point, onMove, zoomSpan = 20
     setBusy(false);
   }, []));
 
+  function focusPlace(place: Place) {
+    setFocus((previous) => ({ place, revision: (previous?.revision ?? 0) + 1 }));
+  }
+
   function selectPlace(place: Place) {
-    setFocusedPlace(place);
+    focusPlace(place);
     setPinLabel(place.label);
     onMove(place.point);
   }
@@ -48,8 +53,9 @@ export function RealPlacePicker({ centre, disabled, point, onMove, zoomSpan = 20
     try {
       const found = await session.authorized((access) => api.placeSearch(access, term));
       if (ticket !== generation.current) return;
-      setResults(found);
-      if (found[0]) setFocusedPlace(found[0]);
+      const places = found.map((place) => ({ ...place, point: pinPoint(place.point) }));
+      setResults(places);
+      if (places[0]) focusPlace(places[0]);
       else setError('No matching places. Try another search or tap the map.');
     } catch (failure) {
       if (ticket === generation.current) setError(authMessage(failure));
@@ -72,13 +78,13 @@ export function RealPlacePicker({ centre, disabled, point, onMove, zoomSpan = 20
     <Button label="Search" secondary busy={busy} disabled={disabled || term.length < 2} onPress={() => void search()} />
     {error && <Message tone="error">{error}</Message>}
     {results.length > 0 && !error && <Copy>Choose a result, then place the pin at the pickup entrance.</Copy>}
-    <GeographyMap key={`${mapCentre.latitude}/${mapCentre.longitude}`} centre={mapCentre} pins={pins}
-      zoomSpan={focusedPlace ? 0.045 : zoomSpan} onSelect={!disabled && !busy ? (id) => selectPlace(results[Number(id)]) : undefined}
+    <GeographyMap centre={mapCentre} pins={pins} cameraRevision={focus?.revision ?? 0}
+      zoomSpan={focus ? 0.045 : zoomSpan} onSelect={!disabled && !busy ? (id) => selectPlace(results[Number(id)]) : undefined}
       pin={{ point, label: pinLabel, onMove: disabled || busy ? undefined : (coordinates) => {
         setPinLabel(undefined);
         onMove(coordinates);
       } }} />
-    {focusedPlace && <Text style={styles.attribution} accessibilityRole="link" onPress={() => {
+    {focus && <Text style={styles.attribution} accessibilityRole="link" onPress={() => {
       void Linking.openURL('https://www.openstreetmap.org/copyright').catch(() => undefined);
     }}>{'\u00a9 OpenStreetMap contributors'}</Text>}
   </>;

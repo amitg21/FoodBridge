@@ -68,16 +68,44 @@ const browse = 'browse/index';
 const pickups = 'pickups/index';
 const homeTab = 'home';
 
-test('signed-in entry and restored sessions route to the Home tab', () => {
-  for (const [status, path] of [['signed-out', '/login'], ['signed-in', '/home'], ['restoring', undefined]]) {
-    const entry = readComponent('app/index.tsx', (name) => {
-      if (name === 'expo-router') return { Redirect: 'Redirect' };
-      if (name.endsWith('/session-provider')) return { useSession: () => ({ state: { status } }) };
-      if (name.endsWith('/form')) return { Brand: 'Brand', Busy: 'Busy', Copy: 'Copy', Screen: 'Screen' };
-      return require(name);
-    }).default();
-    assert.equal(entry.type, path ? 'Redirect' : 'Screen');
-    assert.equal(entry.props.href, path);
+test('entry redirects after restore and when an auth transition returns focus to the entry screen', () => {
+  let status;
+  let focused;
+  let previousDependencies;
+  let pendingEffect;
+  const paths = [];
+  const router = { replace: (path) => paths.push(path) };
+  const { default: EntryScreen } = readComponent('app/index.tsx', (name) => {
+    if (name === 'expo-router') return { useIsFocused: () => focused, useRouter: () => router };
+    if (name === 'react') return { useEffect(effect, dependencies) {
+      if (!previousDependencies || dependencies.some((value, index) => !Object.is(value, previousDependencies[index]))) {
+        pendingEffect = effect;
+      }
+      previousDependencies = dependencies;
+    } };
+    if (name.endsWith('/session-provider')) return { useSession: () => ({ state: { status } }) };
+    if (name.endsWith('/form')) return { Brand: 'Brand', Busy: 'Busy', Copy: 'Copy', Screen: 'Screen' };
+    return require(name);
+  });
+
+  for (const [nextStatus, nextFocus, path] of [
+    ['restoring', true, undefined],
+    ['signed-in', true, '/home'],
+    ['signed-out', false, undefined],
+    ['signed-out', true, '/login'],
+    ['signed-in', false, undefined],
+    ['signed-in', true, '/home'],
+    ['signed-in', true, undefined],
+  ]) {
+    status = nextStatus;
+    focused = nextFocus;
+    const entry = EntryScreen();
+    assert.equal(entry.type, 'Screen');
+    assert.equal(entry.props.children[2].props.label,
+      status === 'restoring' ? 'Restoring your session…' : 'Opening FoodBridge…');
+    pendingEffect?.();
+    pendingEffect = undefined;
+    assert.deepEqual(paths.splice(0), path ? [path] : []);
   }
 });
 

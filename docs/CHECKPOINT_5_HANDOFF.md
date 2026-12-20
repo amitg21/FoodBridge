@@ -2,7 +2,7 @@
 
 The original handoff below records the baseline and planning scope. The whole-donation amendment supersedes its serving-based flow and split acceptance criteria. The final scope uses one location per organisation and recipient-only verification. Use the current [decisions](DECISIONS.md) and [walkthrough](SHOWCASE_CHECKPOINT_5.md) for implementation and verification.
 
-**Status:** Ready for planning and approval. Checkpoints 1 through 4 are accepted and frozen. Checkpoint 5 remains open in the [active roadmap](../ROADMAP.md#active-roadmap--direct-pickup-showcase).
+**Current status:** Checkpoint 5 was accepted and tagged `v0.4.0` at `d6ccd03` on `main`. The following sections preserve the original planning handoff. Use the acceptance record for the released scope and the hosted Android plan for the next milestone. [Checkpoint 5 acceptance](SHOWCASE_CHECKPOINT_5.md) · [Hosted Android plan](ANDROID_APK_HOSTED_PLAN.md)
 
 ## Accepted starting point
 

@@ -9,7 +9,7 @@ import { realGeographyId } from '../services/geography-contracts';
 import type { GeoPoint } from '../services/geography-contracts';
 import { generateOperationKey } from '../services/secure-operation-key';
 import { useSession } from '../services/session-provider';
-import { Button, Checks, Copy, Field, Heading, Message, SectionLabel } from './form';
+import { Button, Checks, Copy, Heading, Message, SectionLabel } from './form';
 import { LocationPicker } from './geography-fields';
 import { GeographyMap } from './geography-map';
 
@@ -22,7 +22,6 @@ export function PrimaryLocation({ membership, refreshed, disabled = false, saved
   const recipient = organisation.type === 'RECIPIENT';
   const [editing, setEditing] = useState(state === 'NOT_SUBMITTED');
   const [selection, setSelection] = useState<GeoPoint | null>(null);
-  const [label, setLabel] = useState('');
   const [published, setPublished] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -32,8 +31,7 @@ export function PrimaryLocation({ membership, refreshed, disabled = false, saved
   const currentPoint = location_review?.primary?.city_id === realGeographyId ? saved?.point : undefined;
   const point = selection ?? currentPoint;
   const pinChanged = !!selection && (selection.latitude !== currentPoint?.latitude || selection.longitude !== currentPoint?.longitude);
-  const changed = pinChanged || label.trim() !== saved?.label ||
-    (recipient && published !== !!saved?.publish_coarse_area);
+  const changed = pinChanged || (recipient && published !== !!saved?.publish_coarse_area);
 
   useFocusEffect(useCallback(() => {
     const listener = AppState.addEventListener('change', (next) => { if (next !== 'active') change.current += 1; });
@@ -50,13 +48,8 @@ export function PrimaryLocation({ membership, refreshed, disabled = false, saved
   async function submit() {
     const version = organisation.verification_version;
     if (disabled || !changed || !point || version === undefined || saving.current || membership_role !== 'OWNER') return;
-    const cleaned = label.trim();
-    if (!cleaned || Array.from(cleaned).length > 120 || /[\p{Cc}\p{Cs}]/u.test(cleaned)) {
-      setError('Enter a location name with 1-120 characters.');
-      return;
-    }
     const body: VerificationSubmission = { fixture: { source: 'real', ...point }, expected_verification_version: version,
-      label: cleaned, publish_coarse_area: recipient && published };
+      label: saved?.label ?? 'Primary location', publish_coarse_area: recipient && published };
     const fingerprint = JSON.stringify(body);
     const ticket = change.current;
     saving.current = true;
@@ -102,7 +95,6 @@ export function PrimaryLocation({ membership, refreshed, disabled = false, saved
     </>}
     {membership_role === 'OWNER' && !editing && <Button label={state === 'LEGACY_UNMAPPED' ? 'Set location' : 'Change location'}
       secondary disabled={disabled} onPress={() => {
-        setLabel(saved?.label ?? '');
         setPublished(saved?.publish_coarse_area ?? false);
         setEditing(true);
       }} />}
@@ -110,14 +102,13 @@ export function PrimaryLocation({ membership, refreshed, disabled = false, saved
       {recipient && organisation.verification_status === 'SUSPENDED' && <Copy>You can submit a correction while your organisation remains suspended.</Copy>}
       {saved?.point && <Copy>Search for a place or move the pin to choose a new location.</Copy>}
       <LocationPicker value={selection} initialPoint={saved?.point ?? undefined} onChange={setSelection} disabled={busy || disabled} />
-      <Field label="Location name" value={label} maxLength={120} editable={!busy && !disabled} onChangeText={setLabel} />
       {recipient && <Checks label="Discovery visibility" values={published ? ['publish'] : []}
         disabled={busy || disabled}
         options={[{ value: 'publish', label: 'Share this approximate area with donors' }]}
         onChange={(values) => setPublished(values.length > 0)} />}
       {error && <Message tone="error">{error}</Message>}
       <Button label="Confirm location" icon="check-circle" busy={busy}
-        disabled={disabled || !changed || !point || !label.trim()} onPress={() => void submit()} />
+        disabled={disabled || !changed || !point} onPress={() => void submit()} />
       {state !== 'NOT_SUBMITTED' && <Button label="Cancel location changes" secondary disabled={busy} onPress={closeEditor} />}
     </>}
   </>;

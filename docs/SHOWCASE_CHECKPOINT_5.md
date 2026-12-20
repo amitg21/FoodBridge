@@ -1,6 +1,6 @@
 # Checkpoint 5 - final showcase release
 
-Implementation candidate on `develop`. The current acceptance covers multi-item whole donations, exclusive reservations, OTP confirmation and the Stitch redesign. It requires MySQL revision `0013` and uses Expo Go SDK 58. The earlier evidence below records accepted behaviour and its refinements. Checkpoints 1-4 retain their recorded acceptance.
+**Accepted source release `v0.4.0`.** PR #3 merged into `main` at `d6ccd03`. The local Android 13 acceptance covers multi-item whole donations, exclusive reservations, OTP confirmation and the Stitch redesign using MySQL revision `0013` and Expo Go SDK 58. The Railway backend and standalone APK have a separate acceptance plan. [GitHub release](https://github.com/amitg21/FoodBridge/releases/tag/v0.4.0) · [Hosted Android plan](ANDROID_APK_HOSTED_PLAN.md)
 
 ## Release hardening
 

@@ -77,7 +77,7 @@ export function DateTimeField({ label, selection, original, onChange, disabled, 
       value={selection.offset} options={status.offsets.map((offset) => ({ value: offset, label: `UTC${offset}` }))}
       onChange={(offset) => { if (ticket()()) onChange({ ...selection, offset }); }} disabled={disabled} />}
     {status?.offsets.length === 0 && <Message tone="error">That local time is skipped. Choose another time.</Message>}
-    {failure && <Message tone="error">The date or time picker could not open. Try again in Expo Go.</Message>}
+    {failure && <Message tone="error">The date or time picker could not open. Tap again to retry.</Message>}
   </View>;
 }
 

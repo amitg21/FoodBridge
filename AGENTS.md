@@ -7,7 +7,9 @@ Read this file, `ROADMAP.md`, and the relevant documents in `docs/` before chang
 
 Reference the applicable rows of the [approved requirements traceability matrix](docs/FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix) in every checkpoint plan and in final release acceptance. Preserve accepted requirements, checkpoint evidence, and historical decisions.
 
-For Checkpoint 5, start with the [handoff](docs/CHECKPOINT_5_HANDOFF.md), verify the current Git baseline, and return the technical plan for approval before implementation.
+Checkpoint 5 is accepted as `v0.4.0`. Use the [acceptance record](docs/SHOWCASE_CHECKPOINT_5.md) for the released local workflow and the [D5 acceptance record](docs/RAILWAY_DEPLOYMENT.md#d5-acceptance-and-local-delivery) for the signed Android APK. Verify the current Git baseline before implementation.
+
+D3 local and D4 hosted evidence are recorded in the [Railway runbook](docs/RAILWAY_DEPLOYMENT.md#d4-acceptance-on-railway-trial). D4 closed on Railway Trial after private Linux and MySQL checks, public HTTPS and hosted workflow acceptance. Follow the runbook for the recurring Free transition. Continue local testing with native Windows and physical Android.
 
 ## Environment and stack
 - Windows native development; PowerShell, Git, VS Code, Node 24, npm, Python launcher (`py`), JDK 17, Android SDK 36 (37 also installed), ADB, and native MySQL on localhost:3306. Physical Android 13 phone; no emulator, Docker, WSL or virtualization required locally.
@@ -40,6 +42,7 @@ For Checkpoint 5, start with the [handoff](docs/CHECKPOINT_5_HANDOFF.md), verify
 6. Never commit secrets, real addresses, tokens, passwords, signing keys, OTP values or personal data. Do not print them in logs. Never delete existing MySQL data or reset a non-test database. Do not push or merge without user direction.
 
 ## Git version control policy
+- For Railway preparation on `develop`, wait for explicit owner approval before committing or pushing. See the [Railway runbook](docs/RAILWAY_DEPLOYMENT.md) for the separate D4 deployment and D5 APK approvals.
 - Create a focused Git commit after each successfully completed roadmap task. Verify the task's acceptance criteria and run the relevant tests, lint checks and type checks before committing. Leave failed or unverified implementations uncommitted.
 - Update `ROADMAP.md` only when the task is genuinely complete.
 - Review `git status` and `git diff`, including the staged diff, to ensure the commit includes only task-related changes. Keep unrelated changes out of the commit.

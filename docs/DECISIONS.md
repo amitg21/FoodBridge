@@ -1,5 +1,17 @@
 # FoodBridge — architectural decision log
 
+## D5 Android map provider
+
+On 2026-12-19, the owner approved MapLibre React Native `11.5.2` with OpenFreeMap's Liberty basemap for the signed Android APK. The isolated Windows build passed physical Android 13 tests for map loading, attribution, post-search gestures, pin placement and dragging, and discovery marker selection. OpenFreeMap serves public tiles without account or billing setup and offers the service as-is. This fits the synthetic portfolio showcase. Preserve the existing Expo Go source walkthrough, Photon place search and external pickup directions. This decision covers matrix rows **4, 8–11, 30, 34 and 37**. [D5 map trial](RAILWAY_DEPLOYMENT.md#d5-isolated-map-trial-2026-12-19) · [OpenFreeMap terms](https://openfreemap.org/tos/)
+
+## Source release and hosted Android scope
+
+`v0.4.0` records the accepted Checkpoint 5 source release on `main`. The Railway portfolio showcase allows donor and recipient self-registration, with recipient approval and restricted administrator provisioning. Public authentication quotas are shared across the one worker and independent of forwarded IP claims. The isolated `foodbridge_showcase` schema uses separate runtime and migration identities. Hosted cleanup runs in response to authenticated activity so both services can sleep. D4 closed on Trial after hosted workflow and API redeploy verification. The recurring Free transition and signed device acceptance are pending. This follows matrix rows **2-4, 35-37**. [Checkpoint 5 acceptance](SHOWCASE_CHECKPOINT_5.md) · [D4 acceptance](RAILWAY_DEPLOYMENT.md#d4-acceptance-on-railway-trial) · [Hosted Android plan](ANDROID_APK_HOSTED_PLAN.md)
+
+## D3 local closure and Railway verification
+
+The owner confirmed 740 backend and 143 mobile tests on the Windows stack, with both the local test database and source head at `0013`. Keep the Expo pins for this baseline. The newly published minimatch advisory is tracked for a separate approved mobile dependency update before the APK build. Perform D4's Linux build, MySQL 8.4 LTS, fresh schema, grants and startup checks directly on Railway with private networking before allowing public HTTPS. Hosted workflow and resource acceptance follow during D4. Physical APK acceptance remains D5. This keeps the local Windows and Expo Go workflow independent of virtualization. [D3 evidence and D4 checklist](RAILWAY_DEPLOYMENT.md#d3-local-acceptance)
+
 ## Checkpoint 5 primary location for pickup
 
 New showcase donations use the donor's confirmed location. Post Food displays it and offers a setup link when the owner still needs to confirm it. The server checks the location ID when publishing, so a concurrent change cannot silently move a draft. Earlier donations and reservations keep their saved pickup places. Both roles use **Location** on Profile to manage their one saved pin. This updates matrix rows **8–11, 17 and 30** for the final showcase. [Publication contract](API.md#whole-donations-and-direct-reservations)

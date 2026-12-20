@@ -20,9 +20,9 @@ export default function RegistrationScreen() {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const fields = credentialsFields(email, password, true);
-  const displayName = name.trim();
-  const nameError = !displayName || Array.from(displayName).length > 120 || /[\p{Cc}\p{Cs}]/u.test(displayName)
-    ? 'Enter a name with 1–120 characters.' : undefined;
+  const organisationName = name.trim();
+  const nameError = !organisationName || Array.from(organisationName).length > 120 ||
+    /[\p{Cc}\p{Cs}]/u.test(organisationName) ? 'Enter an organisation name with 1-120 characters.' : undefined;
 
   async function submit() {
     if (inFlight.current) return;
@@ -32,7 +32,7 @@ export default function RegistrationScreen() {
     inFlight.current = true;
     setBusy(true);
     try {
-      await api.register({ display_name: displayName, email: email.trim(), password, role });
+      await api.register({ display_name: organisationName, email: email.trim(), password, role });
       setPassword('');
       router.dismissTo({ pathname: '/login', params: { registered: '1' } });
     } catch (failure) {
@@ -48,7 +48,7 @@ export default function RegistrationScreen() {
     <Heading>Create an account</Heading>
     <Copy>Choose your role and enter your account details.</Copy>
     <Choice label="Account role" value={role} options={roles} onChange={setRole} disabled={busy} />
-    <Field label="Display name" value={name} onChangeText={setName} editable={!busy} maxLength={128}
+    <Field label="Organisation name" value={name} onChangeText={setName} editable={!busy} maxLength={128}
       error={submitted ? nameError : undefined} />
     <Field label="Email" placeholder="you@example.com" value={email} onChangeText={setEmail} editable={!busy} autoCapitalize="none"
       autoCorrect={false} autoComplete="email" keyboardType="email-address" maxLength={320}

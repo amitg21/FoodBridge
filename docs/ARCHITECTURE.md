@@ -14,9 +14,12 @@ flowchart TD
   S --> R[SQLAlchemy repositories and transactions]
   R --> D[(Native MySQL)]
 ```
-Mobile calls FastAPI, which uses the local classic MySQL listener at `127.0.0.1:3306`. The verified Windows setup disables X Protocol. Run integration tests against the guarded disposable schema. The showcase uses a single API and a native MySQL service. [Verified MySQL configuration](../README.md#verified-loopback-only-configuration)
+Mobile calls FastAPI, which uses the local classic MySQL listener at `127.0.0.1:3306`. The verified Windows setup disables X Protocol. Run integration tests against the guarded disposable schema. The accepted `v0.4.0` showcase uses a single API and a native MySQL service. The pending hosted design uses one FastAPI service and private MySQL on Railway Free, with separate migration, reviewer access and cold-start acceptance. [Verified MySQL configuration](../README.md#verified-loopback-only-configuration) · [Hosted Android plan](ANDROID_APK_HOSTED_PLAN.md)
 
 ## Showcase source tree
+
+The Railway showcase selects hosted mode explicitly and validates the generated HTTPS hostname. It serves the active workflow with donor/recipient self-registration, preserves recipient approval, and keeps archived write routes offline. MySQL uses a private persistent service with separate runtime and forward-only operator migration configuration. One worker enforces shared authentication quotas, and authenticated traffic schedules bounded cleanup. The API closes database connections on return to support idle sleep. D4 builds and verifies the API privately on Railway before assigning a public domain. [Railway deployment contract and limits](RAILWAY_DEPLOYMENT.md)
+
 ```text
 FoodBridge/
   AGENTS.md
@@ -69,7 +72,7 @@ Alembic shares the application's MySQL settings and declarative metadata. The ba
 
 Authentication routes use typed schemas and a service over the existing SQLAlchemy sessions. The bearer dependency verifies the JWT and loads the user's current account. JWTs carry only an internal user ID, issuer, audience, and timestamps. Argon2id uses 19 MiB, two passes and one lane per operation. Each process permits four concurrent password operations and uses a dummy hash for unknown accounts. Fixed one-minute windows cap registration at 8 per source IP, login at 30 per IP and 10 per normalized email, and refresh and logout at 120 each per IP. Limiter state is bounded, process-local and resets on restart. Keep one worker for the local prototype.
 
-Use loopback or USB forwarding for synthetic local auth tests and HTTPS for deployed credentials and tokens. Disable raw URL access logging locally. Shared throttling for multiple workers, trusted reverse-proxy configuration, account recovery, email ownership verification, signing-key rotation with overlap, and refresh record cleanup remain deferred. Existing access tokens expire naturally after logout or replay. Account checks still apply on each protected request. Before public deployment, apply compatible upstream fixes for the remaining build-tooling advisories and repeat the security assessment for the intended runtime and build environment. See the [P1.5 maintenance decision](DECISIONS.md#p15-security-maintenance).
+Use loopback or USB forwarding for synthetic local auth tests and HTTPS for hosted credentials and tokens. Disable raw URL access logging locally. Local background maintenance prunes expired refresh sessions and idempotency records. The hosted plan addresses proxy trust, single-worker throttling and cleanup compatible with Railway sleep. Account recovery, email ownership verification and signing-key rotation with overlap remain deferred. Existing access tokens expire naturally after logout or replay. Account checks still apply on each protected request. Recheck runtime and build-tooling dependencies before hosted acceptance. [Hosted Android plan](ANDROID_APK_HOSTED_PLAN.md) · [Historical P1.5 maintenance decision](DECISIONS.md#p15-security-maintenance)
 
 Organisation routes reuse the bearer dependency. The service reloads the actor inside each transaction and locks the actor before writes. A global role controls what sort of organisation a user can onboard and whether the user can verify profiles. A membership controls access to a particular organisation. Location writes lock the organisation before the location row to serialize against suspension. Exact location fields are returned only to matching organisation members in P1.3. Verification compares the expected status and version under the organisation lock. A new decision increments the version and stores the versioned audit event and hashed idempotency key in the same transaction. See the [organisation API](API.md#organisation-onboarding-and-verification) for the request contracts and [database contract](DATABASE.md#p13-onboarding-and-verification-transactions) for retention and lock order.
 
@@ -80,6 +83,8 @@ npm ci
 npm exec -- expo start --go --localhost --port 8081 --clear
 ```
 Use USB forwarding and Expo Go for SDK 58 on the physical Android 13 phone. The walkthrough also documents the explicit local demo flag for the backend. [Showcase launch instructions](SHOWCASE_CHECKPOINT_1.md#physical-android-13-walkthrough)
+
+Expo Go uses the existing `react-native-maps` renderer. The Android release flag selects MapLibre at bundle time and excludes the Google Maps package from the generated native release. Both renderers use the same server discovery, place search, and pickup contracts. [Windows build from source](ANDROID_APK_HOSTED_PLAN.md#windows-build-from-source)
 
 The mobile Fetch client reads `EXPO_PUBLIC_API_BASE_URL` through Expo and validates JSON responses from `/health` and `/ready`, with a five-second deadline per request. The connection panel appears only in development mode, including Expo Go. Android 10 (API 29) is the minimum supported target and Android 13 is the primary physical test device.
 

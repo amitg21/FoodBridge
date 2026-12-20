@@ -1,11 +1,30 @@
 module.exports = ({ config }) => {
   const mapsKey = process.env.FOODBRIDGE_ANDROID_MAPS_KEY?.trim();
   if (process.env.FOODBRIDGE_ANDROID_RELEASE === '1') {
+    if (config.android?.package !== 'com.amitg21.foodbridge') {
+      throw new Error('The Android release requires the FoodBridge package ID.');
+    }
     const api = process.env.EXPO_PUBLIC_API_BASE_URL?.trim();
     if (!isHostedApi(api)) {
       throw new Error('The Android release requires an HTTPS FoodBridge API URL.');
     }
-    if (!mapsKey) throw new Error('The Android release requires a restricted Google Maps SDK key.');
+    return {
+      ...config,
+      android: {
+        ...config.android,
+        versionCode: 7,
+        blockedPermissions: [...new Set([
+          ...(config.android.blockedPermissions ?? []),
+          'android.permission.ACCESS_COARSE_LOCATION',
+          'android.permission.ACCESS_FINE_LOCATION',
+        ])],
+      },
+      plugins: [
+        ...(config.plugins ?? []),
+        '@maplibre/maplibre-react-native',
+        './plugins/with-release-android.cjs',
+      ],
+    };
   }
   if (!mapsKey) return config;
 

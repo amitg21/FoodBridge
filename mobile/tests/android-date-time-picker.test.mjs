@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { createRequire, registerHooks } from 'node:module';
 import test from 'node:test';
 
 const source = new URL('../services/android-date-time-picker.ts', import.meta.url).href;
@@ -17,6 +17,15 @@ const registration = registerHooks({
 const { openAndroidPicker, dismissAndroidPicker } = await import(source);
 registration.deregister();
 const { modules } = await import(stub);
+
+test('standalone Android declares the same date and time picker version as Expo Go', () => {
+  const require = createRequire(import.meta.url);
+  const picker = '@react-native-community/datetimepicker';
+  const manifest = require('../package.json');
+  const expoModules = require('expo/bundledNativeModules.json');
+  assert.ok(expoModules[picker]);
+  assert.equal(manifest.dependencies[picker], expoModules[picker]);
+});
 
 test('picker opens the SDK 58 calendar and clock with the confirmed wall time payload', async () => {
   const seed = Date.UTC(2026, 11, 7, 14, 30);

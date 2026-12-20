@@ -1,4 +1,10 @@
-FROM python:3.14.6-slim
+FROM python:3.14.11-slim-trixie
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade login.defs passwd \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' login.defs)" ge 1:4.17.5-0+deb13u1 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" ge 1:4.17.5-0+deb13u1 \
+    && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -6,7 +12,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt ./
-RUN python -m pip install --no-cache-dir -r requirements.txt && python -m pip check
+RUN python -m pip install --no-cache-dir pip==26.3.1 \
+    && python -m pip install --no-cache-dir -r requirements.txt \
+    && python -m pip check
 
 COPY alembic.ini ./
 COPY alembic/ ./alembic/

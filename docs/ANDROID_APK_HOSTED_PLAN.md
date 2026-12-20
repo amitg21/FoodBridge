@@ -22,9 +22,7 @@ The hosted backend uses explicit HTTPS ingress, shared registration/auth quotas,
 
 ## Build and acceptance
 
-Configure `EXPO_PUBLIC_API_BASE_URL` with the verified hosted URL ending in `/api/v1`. Enable `FOODBRIDGE_ANDROID_RELEASE=1` and supply the restricted `FOODBRIDGE_ANDROID_MAPS_KEY` for the APK's package and signing certificate. Expo Go's bundled map configuration does not carry over to a standalone build. Generate the native project from the locked dependencies, build the release APK with its JS bundle embedded, sign it with the FoodBridge key, then verify the package identity and certificate with `apksigner verify --print-certs`. Record a SHA-256 file checksum. [Expo Maps configuration](https://docs.expo.dev/versions/v58.0.0/sdk/map-view/) · [Android APK signing](https://developer.android.com/tools/apksigner)
-
-Google requires a billing account for the Maps SDK for Android. The current map uses the standard native SDK without a cloud map ID. Google lists the standard India Maps SDK SKU at zero cost and bills cloud-styled maps with a map ID under a separate SKU. [Maps SDK billing](https://developers.google.com/maps/documentation/android-sdk/usage-and-billing) · [India pricing](https://developers.google.com/maps/billing-and-pricing/india) · [Cloud styling billing](https://developers.google.com/maps/documentation/android-sdk/cloud-customization/setup)
+Package the approved MapLibre React Native renderer and OpenFreeMap Liberty basemap for D5 after reviewing mobile dependencies. Set `EXPO_PUBLIC_API_BASE_URL` to the verified Railway HTTPS URL ending in `/api/v1` and retain the release URL guard. The approved tile endpoint needs no key or billing account. Generate the Android project from the locked dependencies, build the release APK with its JS bundle embedded, sign it with the FoodBridge key, then verify the package identity and certificate with `apksigner verify --print-certs`. Record a SHA-256 file checksum. [MapLibre Expo setup](https://maplibre.org/maplibre-react-native/docs/setup/expo/) · [OpenFreeMap](https://openfreemap.org/) · [Android APK signing](https://developer.android.com/tools/apksigner)
 
 | Check | Acceptance |
 | --- | --- |
@@ -33,6 +31,49 @@ Google requires a billing account for the Maps SDK for Android. The current map 
 | Installed APK | Install the signed file on physical Android 13 and launch it from the app icon with the USB cable disconnected, Expo Go closed and Metro stopped. Use mobile data to sign in, load real map tiles, search for a location, and verify the donor-to-recipient flow. |
 | Delivery | Provide the signed APK and checksum with sign-in and installation instructions. Get approval before attaching the APK to the GitHub release or sharing reviewer credentials outside the project. |
 
+## Windows build from source
+
+The default Expo Go configuration uses `react-native-maps`. The explicit `FOODBRIDGE_ANDROID_RELEASE=1` setting switches Metro to the tested MapLibre component and limits native autolinking to that map provider. It applies the MapLibre plugin, the accepted package ID and version code, the release permissions, and the Windows CMake path limit. The release requires an HTTPS API URL ending in `/api/v1` and uses keyless OpenFreeMap tiles. This build setup covers matrix rows **4, 8–11, 30, 34 and 37**. [Requirements matrix](FOODBRIDGE_VISION_PROPOSAL.md#requirements-traceability-matrix)
+
+In Windows PowerShell, create a short-path build copy from the reviewed mobile source. The copy includes Git-tracked and non-ignored mobile source files. Generated Android files, installed dependencies and local environment files stay outside the inputs.
+
+~~~powershell
+$repo = 'C:\Users\amitg\Projects\FoodBridge'
+$release = Join-Path 'C:\workspace' ('b' + [Guid]::NewGuid().ToString('N').Substring(0, 3))
+$sourceFiles = git -C $repo ls-files --cached --others --exclude-standard -- mobile/ |
+    Sort-Object -Unique
+if ($LASTEXITCODE -ne 0 -or -not $sourceFiles) { throw 'Could not list the mobile source.' }
+New-Item -ItemType Directory -Path $release -ErrorAction Stop | Out-Null
+foreach ($file in $sourceFiles) {
+    $output = Join-Path $release ($file.Substring('mobile/'.Length))
+    New-Item -ItemType Directory -Path (Split-Path -Parent $output) -Force -ErrorAction Stop | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $output -ErrorAction Stop
+}
+Set-Location -LiteralPath $release -ErrorAction Stop
+npm ci
+if ($LASTEXITCODE -ne 0) { throw 'Could not install the locked mobile dependencies.' }
+~~~
+
+Use JDK 17 and the installed Android SDK with NDK `27.1.12297006`, CMake `3.22.1`, and Build-Tools `37.0.0`. Keep the short build-folder name above so Reanimated's nested native object paths fit the installed Windows Ninja limit. From that build copy, keep the release flag set through both prebuild and Gradle.
+
+~~~powershell
+$env:JAVA_HOME = 'C:\Program Files\Microsoft\jdk-17.0.21.102-hotspot'
+$env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+$env:FOODBRIDGE_ANDROID_RELEASE = '1'
+$env:EXPO_PUBLIC_API_BASE_URL = 'https://api-production-26378186.up.railway.app/api/v1'
+npx expo prebuild --platform android --no-install
+if ($LASTEXITCODE -ne 0) { throw 'Android prebuild failed.' }
+Set-Location -LiteralPath 'android'
+.\gradlew.bat :app:assembleRelease --init-script '..\scripts\android-release-dependencies.init.gradle' '-PreactNativeArchitectures=arm64-v8a'
+if ($LASTEXITCODE -ne 0) { throw 'Android release build failed.' }
+~~~
+
+The Gradle init script retains the Android dependency versions used by the accepted D5 build. For a machine with the Gradle distribution and all dependencies already cached, the Gradle command also supports `--offline`. Find the unsigned output at `android/app/build/outputs/apk/release/app-release-unsigned.apk` relative to the build copy. Keep the accepted signed D5 APK and its checksum for local delivery. Release signing and publication follow the owner's approval.
+
+Run Expo Go from the repository's `mobile/` directory in a separate PowerShell session. Clear `FOODBRIDGE_ANDROID_RELEASE` in that session and use the existing USB launch workflow. [Windows and Expo Go setup](../README.md#test-mobile-authentication-on-android-13)
+
 ## Current status
 
-Railway Free is selected. The owner confirmed D3 local regression of 740 backend and 143 mobile tests at the existing Expo pins. D4 will verify Linux and the isolated hosted database privately on Railway before public HTTPS. Cloud provisioning and D5 APK acceptance are pending. Expo previously generated the native project in an isolated Windows build directory, and the FoodBridge signing certificate is available locally. APK acceptance requires the hosted API, an approved map setup, successful native compilation and the mobile-data walkthrough. See the runbook for the MapLibre/OpenFreeMap card-free candidate. The `v0.4.0` Expo Go walkthrough remains available from the source release. [D3 local evidence](RAILWAY_DEPLOYMENT.md#d3-local-acceptance)
+Railway Free is the intended ongoing plan. D4 closed on Railway Trial after private Linux and MySQL verification, public HTTPS checks, the hosted Expo Go walkthrough and persistence across an API redeploy. Resource samples fit the published Free ceilings. The actual Free transition, sleep and wake checks, and database restore validation are pending. [D4 acceptance](RAILWAY_DEPLOYMENT.md#d4-acceptance-on-railway-trial) · [Trial to Free handover](RAILWAY_DEPLOYMENT.md#trial-to-free-handover)
+
+D5 closed on 2026-12-20. Signed Android version code `7` passed the consolidated native module and signature checks. The owner confirmed the standalone mobile-data walkthrough on physical Android 13, including posting, reservation, handover, and exactly one confirmed pickup and history entry per account. The accepted APK and checksum are available for local delivery. Attaching the APK to a public release requires separate owner approval. The `v0.4.0` Expo Go walkthrough remains available from the source release. [D5 acceptance and local delivery](RAILWAY_DEPLOYMENT.md#d5-acceptance-and-local-delivery)
