@@ -4,7 +4,7 @@ FoodBridge is an Android app that connects food donors with nearby verified reci
 
 This portfolio showcase uses fictional organisations, listings, and simulated handovers.
 
-[Download the signed Android APK](https://github.com/amitg21/FoodBridge/releases/download/v0.4.0/FoodBridge-arm64-v7.apk) · [View release v0.4.0](https://github.com/amitg21/FoodBridge/releases/tag/v0.4.0)
+[Download the signed Android APK](https://github.com/amitg21/FoodBridge/releases/latest/download/FoodBridge-arm64-v7.apk) · [View the latest release](https://github.com/amitg21/FoodBridge/releases/latest)
 
 ## Get started
 
