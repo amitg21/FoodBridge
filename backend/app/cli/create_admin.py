@@ -19,12 +19,6 @@ from app.services.auth import create_account
 def provision_admin(
     database: Database, account: NewAccount, *, hosted: bool = False
 ) -> Account:
-    if not account.email.rpartition("@")[2].endswith(".invalid"):
-        raise AuthError(
-            422,
-            "INVALID_INPUT",
-            "Synthetic administrator email must use a .invalid domain.",
-        )
     passwords = Passwords(AuthLimits())
     return create_account(
         database,
@@ -80,12 +74,8 @@ def read_password() -> str:
     with warnings.catch_warnings():
         # Abort rather than using the getpass fallback that can echo input.
         warnings.simplefilter("error", GetPassWarning)
-        password = getpass(
-            "Synthetic administrator password (8-128 characters): ", echo_char="*"
-        )
-        confirmation = getpass(
-            "Confirm synthetic administrator password: ", echo_char="*"
-        )
+        password = getpass("Administrator password (8-128 characters): ", echo_char="*")
+        confirmation = getpass("Confirm administrator password: ", echo_char="*")
     if password != confirmation:
         raise AuthError(422, "INVALID_INPUT", "Passwords do not match.")
     return password
@@ -93,7 +83,7 @@ def read_password() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Create a synthetic administrator in the selected showcase database."
+        description="Create an administrator in the selected FoodBridge database."
     )
     parser.add_argument("--email", required=True)
     parser.add_argument("--display-name", required=True)
@@ -136,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
     else:
-        print(f"Created synthetic administrator {created.id}.")
+        print(f"Created administrator {created.id}.")
         return 0
     return 1
 
