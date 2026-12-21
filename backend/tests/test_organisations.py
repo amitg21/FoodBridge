@@ -139,14 +139,20 @@ def test_cli_needs_the_local_development_database(monkeypatch):
     assert rejected.value.status == 403
 
 
-def test_cli_rejects_a_non_synthetic_domain():
+def test_admin_provisioning_accepts_a_regular_email(monkeypatch):
     data = create_admin.NewAccount.model_validate(
         {
-            "email": "fixture@example.com",
-            "display_name": "Synthetic",
-            "password": "synthetic CLI password fixture",
+            "email": "admin@example.com",
+            "display_name": "Admin fixture",
+            "password": "admin CLI password fixture",
         }
     )
-    with pytest.raises(AuthError) as rejected:
-        create_admin.provision_admin(None, data)
-    assert rejected.value.status == 422
+    database = Mock()
+    create = Mock()
+    monkeypatch.setattr(create_admin, "create_account", create)
+    result = create_admin.provision_admin(database, data, hosted=True)
+    assert result is create.return_value
+    create.assert_called_once()
+    args, kwargs = create.call_args
+    assert args[0] is database and args[2] is data
+    assert kwargs == {"role": "ADMIN", "event": "HOSTED_ADMIN_CREATED"}
